@@ -13,13 +13,19 @@ public partial class App : Application
         Page start = ConnectionStore.HasPc ? new AppShell() : new NavigationPage(new ConnectPage());
         if (ConnectionStore.HasPc) _ = LiveService.Instance.StartAsync();
         DeviceDisplay.Current.KeepScreenOn = ConnectionStore.KeepScreenOn;
+        AppUpdater.OnStart();
         return new Window(start);
     }
 
-    protected override void OnSleep() => LiveService.Instance.Stop();
+    protected override void OnSleep()
+    {
+        LiveService.Instance.Stop();
+        AppUpdater.OnSleep();
+    }
 
     protected override void OnResume()
     {
+        AppUpdater.OnResume();
         if (ConnectionStore.HasPc && Windows.FirstOrDefault()?.Page is Shell)
             _ = LiveService.Instance.StartAsync();
     }

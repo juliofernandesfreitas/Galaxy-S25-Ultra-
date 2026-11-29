@@ -44,6 +44,7 @@ public sealed class ConnectPage : ContentPage
                 {
                     new Image { Source = "logo_ventoinha.png", WidthRequest = 64, HeightRequest = 64, HorizontalOptions = LayoutOptions.Start },
                     Ui.Bold("CENTRAL DO PC", 30),
+                    new UpdateCard(),
                     Ui.Sub("O celular e o PC precisam estar no mesmo Wi‑Fi, e no PC a opção Configurações → Celular → \"Permitir controlar pelo celular\" precisa estar ligada.", 14),
                     scan,
                     Ui.Sub("O jeito mais fácil: lê o QR code da tela Celular do PC e pareia sozinho.", 12),

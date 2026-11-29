@@ -6,5 +6,6 @@
     <Compile Include="../../ControleVentoinhasMobile/Services/ApiClient.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/Discovery.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/QrPairing.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/CloudRelease.cs" />
   </ItemGroup>
 </Project>

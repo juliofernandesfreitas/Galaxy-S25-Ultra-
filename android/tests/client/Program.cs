@@ -160,5 +160,33 @@ Check(up.VersionCode == 99 && new FileInfo(file).Length == up.Size && sha == up.
 try { await old.GetAsync<AppUpdateDto>("/api/app"); Check(false, "servidor antigo /api/app"); }
 catch (ApiException e) { Check(e.Status == HttpStatusCode.NotFound, "atualização: servidor sem APK -> 404 (o app esconde)"); }
 
+// Atualizar o app pela nuvem (Releases do GitHub): escolhe o release do celular, não o do PC
+var releases = """
+[
+  { "tag_name": "v3.5.1", "draft": false, "prerelease": false, "assets": [ { "name": "CentralDoPC-v3.5.1.zip", "browser_download_url": "https://x/pc.zip", "size": 1 } ] },
+  { "tag_name": "celular-v2.3.0", "draft": true, "prerelease": false, "assets": [ { "name": "CentralDoPC.apk", "browser_download_url": "https://x/rascunho.apk", "size": 1 }, { "name": "CentralDoPC.apk.json", "browser_download_url": "https://x/r.json", "size": 1 } ] },
+  { "tag_name": "celular-v2.2.1", "draft": false, "prerelease": true, "assets": [] },
+  { "tag_name": "celular-v2.2.0", "draft": false, "prerelease": false, "assets": [ { "name": "CentralDoPC.apk" , "browser_download_url": "https://x/sem-json.apk", "size": 5 } ] },
+  { "tag_name": "celular-v2.1.2", "draft": false, "prerelease": false, "body": "## Novidades\r\n- **Atualiza pela nuvem**\r\n\r\n- Instala sozinho", "html_url": "https://x/rel",
+    "assets": [ { "name": "CentralDoPC.apk.json", "browser_download_url": "https://x/a.json", "size": 70 }, { "name": "CentralDoPC.apk", "browser_download_url": "https://x/a.apk", "size": 17484497 } ] },
+  { "tag_name": "v3.5.0", "assets": [] }
+]
+""";
+var rel = CloudRelease.Pick(releases);
+Check(rel?.Tag == "celular-v2.1.2" && rel.ApkUrl == "https://x/a.apk" && rel.InfoUrl == "https://x/a.json" && rel.Size == 17484497,
+    "nuvem: pula release do PC, rascunho, pré-versão e release sem .json");
+Check(CloudRelease.ShortNotes(rel?.Notes) == "Novidades\nAtualiza pela nuvem\nInstala sozinho", "nuvem: notas curtas sem marcação");
+Check(CloudRelease.Pick("[]") == null && CloudRelease.Pick("""{"message":"API rate limit exceeded"}""") == null, "nuvem: lista vazia ou erro do GitHub -> nada");
+var infoJson = System.Text.Json.JsonSerializer.Deserialize<AppUpdateDto>("""{"versionCode":6,"versionName":"2.1.2","size":17484497,"sha256":"AB12"}""", Json.Options)!;
+Check(infoJson.VersionCode == 6 && infoJson.VersionName == "2.1.2" && infoJson.Size == 17484497 && infoJson.Sha256 == "AB12" && !infoJson.FromCloud, "nuvem: CentralDoPC.apk.json");
+try
+{
+    using var gh = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+    gh.DefaultRequestHeaders.UserAgent.ParseAdd("CentralDoPC-teste");
+    var live = CloudRelease.Pick(await gh.GetStringAsync(CloudRelease.ListUrl));
+    Console.WriteLine($"info  GitHub de verdade: {(live == null ? "nenhum release do celular ainda" : live.Tag + " " + live.Size + " bytes")}");
+}
+catch (Exception e) { Console.WriteLine("info  GitHub de verdade inacessível: " + e.Message); }
+
 Console.WriteLine(failures == 0 ? "TUDO OK" : $"{failures} FALHA(S)");
 return failures;

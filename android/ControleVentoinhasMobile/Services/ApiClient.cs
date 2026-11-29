@@ -104,25 +104,31 @@ public sealed class ApiClient
         {
             if (!res.IsSuccessStatusCode)
                 throw new ApiException(res.StatusCode, ErrorMessage(res.StatusCode, await res.Content.ReadAsStringAsync(ct)));
-            long total = res.Content.Headers.ContentLength ?? expected;
-            await using var src = await res.Content.ReadAsStreamAsync(ct);
-            await using var dst = File.Create(file);
-            var buf = new byte[81920];
-            long done = 0;
-            int n;
-            var last = DateTime.MinValue;
-            while ((n = await src.ReadAsync(buf, ct)) > 0)
-            {
-                await dst.WriteAsync(buf.AsMemory(0, n), ct);
-                done += n;
-                if (total > 0 && (DateTime.UtcNow - last).TotalMilliseconds > 150)
-                {
-                    last = DateTime.UtcNow;
-                    progress?.Invoke(Math.Min(1, done / (double)total));
-                }
-            }
-            progress?.Invoke(1);
+            await SaveAsync(res, file, expected, progress, ct);
         }
+    }
+
+    /// <summary>Grava a resposta num arquivo, informando o progresso (0 a 1). Usado também para baixar do GitHub.</summary>
+    public static async Task SaveAsync(HttpResponseMessage res, string file, long expected, Action<double>? progress, CancellationToken ct)
+    {
+        long total = res.Content.Headers.ContentLength ?? expected;
+        await using var src = await res.Content.ReadAsStreamAsync(ct);
+        await using var dst = File.Create(file);
+        var buf = new byte[81920];
+        long done = 0;
+        int n;
+        var last = DateTime.MinValue;
+        while ((n = await src.ReadAsync(buf, ct)) > 0)
+        {
+            await dst.WriteAsync(buf.AsMemory(0, n), ct);
+            done += n;
+            if (total > 0 && (DateTime.UtcNow - last).TotalMilliseconds > 150)
+            {
+                last = DateTime.UtcNow;
+                progress?.Invoke(Math.Min(1, done / (double)total));
+            }
+        }
+        progress?.Invoke(1);
     }
 
     static readonly HttpClient Big = new() { Timeout = Timeout.InfiniteTimeSpan };
