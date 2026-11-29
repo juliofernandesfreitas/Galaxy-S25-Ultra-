@@ -143,13 +143,42 @@ public static class AppUpdater
         return Best();
     }
 
+    /// <summary>
+    /// Só olha os releases do celular (celular-v*), direto no GitHub: não depende do programa do PC
+    /// nem do release "latest" (que é o do PC). Usa primeiro o caminho sem a API do GitHub
+    /// (o .json da main e os arquivos do release daquela versão), que não tem limite e não gasta
+    /// as 60 consultas por hora que o PC usa na mesma casa. A API fica só como reserva.
+    /// </summary>
     static async Task<AppUpdateDto?> CloudAsync()
+    {
+        try { return await CloudDirectAsync(); }
+        catch (Exception) { return await CloudApiAsync(); }
+    }
+
+    static async Task<AppUpdateDto?> CloudDirectAsync()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var main = JsonSerializer.Deserialize<AppUpdateDto>(await Web.GetStringAsync(CloudRelease.RawInfoUrl, cts.Token), Json.Options);
+        if (main?.VersionCode == null || string.IsNullOrEmpty(main.VersionName)) return null;
+        // O .json do release traz o tamanho e o sha256; se o release ainda não saiu, não oferece
+        using var res = await Web.GetAsync(CloudRelease.FileUrl(main.VersionName, CloudRelease.InfoAsset), cts.Token);
+        if (res.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        res.EnsureSuccessStatusCode();
+        var info = JsonSerializer.Deserialize<AppUpdateDto>(await res.Content.ReadAsStringAsync(cts.Token), Json.Options);
+        if (info?.VersionCode == null || string.IsNullOrEmpty(info.VersionName)) return null;
+        info.FromCloud = true;
+        info.Url = CloudRelease.FileUrl(info.VersionName, CloudRelease.ApkAsset);
+        try { info.Notes = CloudRelease.ShortNotes(await Web.GetStringAsync(CloudRelease.RawNotesUrl, cts.Token)); } catch { }
+        return info;
+    }
+
+    static async Task<AppUpdateDto?> CloudApiAsync()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using var req = new HttpRequestMessage(HttpMethod.Get, CloudRelease.ListUrl);
         req.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var res = await Web.SendAsync(req, cts.Token);
-        res.EnsureSuccessStatusCode(); // limite do GitHub (403/429) conta como "sem internet" e tenta mais tarde
+        res.EnsureSuccessStatusCode(); // limite do GitHub (403/429): cai no caminho sem API
         var found = CloudRelease.Pick(await res.Content.ReadAsStringAsync(cts.Token));
         if (found == null) return null;
         var info = JsonSerializer.Deserialize<AppUpdateDto>(await Web.GetStringAsync(found.InfoUrl, cts.Token), Json.Options);

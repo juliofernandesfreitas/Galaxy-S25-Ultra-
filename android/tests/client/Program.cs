@@ -223,6 +223,7 @@ try
     Console.WriteLine($"info  GitHub de verdade: {(live == null ? "nenhum release do celular ainda" : live.Tag + " " + live.Size + " bytes")}");
 }
 catch (Exception e) { Console.WriteLine("info  GitHub de verdade inacessível: " + e.Message); }
+Check(CloudRelease.RawInfoUrl.StartsWith("https://raw.githubusercontent.com/") && CloudRelease.FileUrl("2.2.0", CloudRelease.ApkAsset).EndsWith("/releases/download/celular-v2.2.0/CentralDoPC.apk"), "nuvem: caminho sem a API (quando o GitHub dá 403)");
 
 Console.WriteLine(failures == 0 ? "TUDO OK" : $"{failures} FALHA(S)");
 return failures;
