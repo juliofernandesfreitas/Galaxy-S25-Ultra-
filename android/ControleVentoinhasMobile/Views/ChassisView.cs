@@ -26,7 +26,7 @@ public sealed class ChassisView : GraphicsView, IDrawable
         Drawable = this;
         BackgroundColor = Colors.Transparent;
         HeightRequest = H;
-        SizeChanged += (_, _) => { if (Width > 0) HeightRequest = Math.Min(Width, W * 1.15) * H / W; };
+        SizeChanged += (_, _) => { if (Width > 0 && Math.Abs(HeightRequest - Width * H / W) > 1) HeightRequest = Width * H / W; };
         Loaded += (_, _) => Start();
         Unloaded += (_, _) => Stop();
     }
@@ -75,7 +75,7 @@ public sealed class ChassisView : GraphicsView, IDrawable
         var roles = s.Fans.Select(f => (f, role: FanRoles.Of(f))).ToList();
         _cpuRpm = roles.FirstOrDefault(x => x.role == "cpu").f?.Rpm;
         _gpuRpm = roles.FirstOrDefault(x => x.role == "gpu").f?.Rpm;
-        _intake = roles.Where(x => x.role == "intake").Select(x => x.f.Rpm).Take(3).ToList();
+        _intake = roles.Where(x => x.role is "intake" or "other").Select(x => x.f.Rpm).Take(3).ToList();
         _exhaust = roles.Where(x => x.role == "exhaust").Select(x => x.f.Rpm).Take(3).ToList();
         var disk = s.Disks.FirstOrDefault();
         _ssdText = disk is { Temp: { } dt } ? $"SSD · {dt:0}°C" : "";
@@ -98,7 +98,7 @@ public sealed class ChassisView : GraphicsView, IDrawable
         canvas.Translate(r.Left + (r.Width - W * scale) / 2, r.Top);
         canvas.Scale(scale, scale);
 
-        var box = new RectF(22, 10, W - 44, H - 46);
+        var box = new RectF(22, 6, W - 44, H - 12);
         // Gabinete
         canvas.FillColor = Ui.Teal.WithAlpha(0.06f);
         canvas.FillRoundedRectangle(box, 14);

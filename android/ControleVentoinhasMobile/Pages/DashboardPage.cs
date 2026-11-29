@@ -11,7 +11,7 @@ namespace ControleVentoinhasMobile.Pages;
 public sealed class DashboardPage : LivePage
 {
     readonly ChassisView _chassis = new();
-    readonly Label _ssd = new() { FontFamily = Ui.FontMono, FontSize = 13, TextColor = Ui.SubText, HorizontalTextAlignment = TextAlignment.Center, Margin = new Thickness(0, 4, 0, 6) };
+    readonly Label _ssd = new() { FontFamily = Ui.FontMono, FontSize = 11, TextColor = Ui.SubText, HorizontalTextAlignment = TextAlignment.Center, Margin = new Thickness(0, 2, 0, 6), MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation };
     readonly Grid _legend = new() { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 10, RowSpacing = 2 };
     readonly Mini _cpu = new("CPU", Ui.Cpu), _gpu = new("GPU", Ui.Gpu), _power = new("ENERGIA", Ui.Power);
     readonly Grid _profiles = new() { ColumnSpacing = 8, RowSpacing = 8 };
@@ -26,13 +26,13 @@ public sealed class DashboardPage : LivePage
     {
         var head = new Grid { ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star) }, ColumnSpacing = 10 };
         head.Add(new Ellipse { WidthRequest = 12, HeightRequest = 12, Fill = Ui.Teal, VerticalOptions = LayoutOptions.Center }, 0, 0);
-        head.Add(new Label { Text = "FLUXO TÉRMICO DO GABINETE", FontFamily = Ui.FontHudBold, FontSize = 18, CharacterSpacing = 1.8, TextColor = Ui.Text }, 1, 0);
-        var sub = new Label { Text = "Caminho do ar · leituras reais dos sensores", FontFamily = Ui.FontMono, FontSize = 12, TextColor = Ui.SubText, Margin = new Thickness(0, 2, 0, 6) };
+        head.Add(new Label { Text = "FLUXO TÉRMICO DO GABINETE", FontFamily = Ui.FontHudBold, FontSize = 16, CharacterSpacing = 1.2, TextColor = Ui.Text, MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation }, 1, 0);
+        var sub = new Label { Text = "Caminho do ar · leituras reais", FontFamily = Ui.FontMono, FontSize = 11, TextColor = Ui.SubText, Margin = new Thickness(0, 2, 0, 4), MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation };
 
         Body.Add(new ContentView
         {
             Margin = new Thickness(0, 0, 0, 10),
-            Content = Ui.Card(new VerticalStackLayout { Spacing = 0, Children = { head, sub, _chassis, _ssd, _legend } }, 12, Ui.Teal)
+            Content = Ui.Card(new VerticalStackLayout { Spacing = 0, Children = { head, sub, _chassis, _ssd, _legend } }, 8, Ui.Teal)
         });
 
         var minis = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 8 };
@@ -78,7 +78,7 @@ public sealed class DashboardPage : LivePage
 
         public void Set(string value, string unit, Color valueColor, float? bar, string foot)
         {
-            _value.FormattedText = Ui.Big(value, unit, valueColor, 34);
+            _value.FormattedText = Ui.Big(value, unit, valueColor, 30);
             _bar.Progress = Math.Clamp((bar ?? 0) / 100.0, 0, 1);
             _foot.Text = foot.ToUpperInvariant();
         }
@@ -88,7 +88,7 @@ public sealed class DashboardPage : LivePage
     {
         _chassis.Update(s);
         var disk = s.Disks.FirstOrDefault();
-        _ssd.Text = disk == null ? "" : $"SSD · {disk.Name.ToUpperInvariant()}" + (disk.Temp is { } dt ? $" ({dt:0}°C)" : "");
+        _ssd.Text = disk == null ? "" : disk.Name.ToUpperInvariant() + (disk.LifePercent is { } life ? $" · vida {life:0}%" : "");
         _ssd.IsVisible = disk != null;
         RenderLegend(s);
 
@@ -115,8 +115,8 @@ public sealed class DashboardPage : LivePage
                 if (i % cols == 0) _profiles.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
                 string name = s.Profiles[i];
                 var b = Ui.ProfileTile(name.StartsWith("BIOS", StringComparison.OrdinalIgnoreCase) ? "BIOS" : name);
-                b.FontSize = 14;
-                b.CharacterSpacing = 0.8;
+                b.FontSize = 12.5;
+                b.CharacterSpacing = 0.3;
                 b.HeightRequest = 56;
                 b.Padding = new Thickness(2, 2);
                 b.Clicked += async (_, _) => await SetProfileAsync(name);
@@ -146,8 +146,8 @@ public sealed class DashboardPage : LivePage
             _legend.Clear();
             _legend.RowDefinitions.Clear();
             for (int i = 0; i < rows; i++) _legend.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            for (int i = 0; i < left.Count; i++) _legend.Add(new Label { FontFamily = Ui.FontMono, FontSize = 13, LineBreakMode = LineBreakMode.TailTruncation }, 0, i);
-            for (int i = 0; i < right.Count; i++) _legend.Add(new Label { FontFamily = Ui.FontMono, FontSize = 13, LineBreakMode = LineBreakMode.TailTruncation }, 1, i);
+            for (int i = 0; i < left.Count; i++) _legend.Add(LegendLabel(), 0, i);
+            for (int i = 0; i < right.Count; i++) _legend.Add(LegendLabel(), 1, i);
         }
         int k = 0;
         foreach (var (f, _) in left.Concat(right))
@@ -160,10 +160,24 @@ public sealed class DashboardPage : LivePage
                 Spans =
                 {
                     new Span { Text = "● ", TextColor = color },
-                    new Span { Text = $"{f.Name.ToUpperInvariant()}: {(f.Rpm is { } r ? $"{r:0} RPM" : "--")}", TextColor = color },
+                    new Span { Text = ShortName(f) + " ", TextColor = color },
+                    new Span { Text = f.Rpm is { } r ? $"{r:0}" : "--", TextColor = Ui.Text, FontFamily = Ui.FontMonoBold },
+                    new Span { Text = " rpm", TextColor = Ui.SubText },
                 }
             };
         }
+    }
+
+    static Label LegendLabel() => new() { FontFamily = Ui.FontMono, FontSize = 12, MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation, Margin = new Thickness(0, 1) };
+
+    /// <summary>Nome curto para caber em meia linha ("Placa de vídeo" vira "GPU").</summary>
+    static string ShortName(FanDto f)
+    {
+        string n = f.Name.Trim();
+        if (f.IsGpu || n.StartsWith("Placa de v", StringComparison.OrdinalIgnoreCase)) return "GPU";
+        if (n.Equals("CPU Fan", StringComparison.OrdinalIgnoreCase) || n.Equals("CPU_FAN", StringComparison.OrdinalIgnoreCase)) return "CPU";
+        n = n.Replace("Fan ", "", StringComparison.OrdinalIgnoreCase).Replace(" Fan", "", StringComparison.OrdinalIgnoreCase);
+        return n.Length > 12 ? n[..12] : n;
     }
 
     async Task SetProfileAsync(string name)

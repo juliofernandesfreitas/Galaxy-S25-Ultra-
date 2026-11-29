@@ -14,9 +14,9 @@ public abstract class LivePage : ContentPage
 {
     protected readonly VerticalStackLayout Body = new() { Padding = new Thickness(16, 0, 16, 24), Spacing = 0 };
     protected readonly View Header;
-    readonly Label _link = new() { FontSize = 14, FontFamily = Ui.FontHud, CharacterSpacing = 1, TextColor = Ui.SubText, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation };
+    readonly Label _link = new() { FontSize = 13, FontFamily = Ui.FontHud, CharacterSpacing = 0.6, TextColor = Ui.SubText, VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 };
     readonly Ellipse _dot = new() { WidthRequest = 8, HeightRequest = 8, Fill = Ui.Good, VerticalOptions = LayoutOptions.Center };
-    readonly Label _pill = new() { FontFamily = Ui.FontHudBold, FontSize = 13, CharacterSpacing = 1.6, TextColor = Ui.Accent, LineBreakMode = LineBreakMode.TailTruncation };
+    readonly Label _pill = new() { FontFamily = Ui.FontHudBold, FontSize = 13, CharacterSpacing = 1.2, TextColor = Ui.Accent, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 };
     readonly Border _pillBox;
     readonly ContentView _banner = new(), _notice = new();
     readonly RefreshView _refresh;
@@ -32,7 +32,7 @@ public abstract class LivePage : ContentPage
         _pillBox = new Border
         {
             Stroke = Ui.Accent, StrokeThickness = 1.2, StrokeShape = new RoundRectangle { CornerRadius = 4 },
-            Padding = new Thickness(10, 6), Content = _pill, VerticalOptions = LayoutOptions.Center, MaximumWidthRequest = 150,
+            Padding = new Thickness(10, 6), Content = _pill, VerticalOptions = LayoutOptions.Center, MaximumWidthRequest = 130,
             BackgroundColor = Ui.Accent.WithAlpha(0.06f),
         };
         _pillBox.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await Shell.Current.GoToAsync("//painel")) });
@@ -58,17 +58,25 @@ public abstract class LivePage : ContentPage
 
     View BuildHeader()
     {
-        var logo = new Image { Source = "logo_ventoinha.png", WidthRequest = 46, HeightRequest = 46, VerticalOptions = LayoutOptions.Center };
-        var title = new Label { Text = "CENTRAL DO PC", FontFamily = Ui.FontHudBold, FontSize = 22, CharacterSpacing = 3, TextColor = Ui.Text };
-        var status = new HorizontalStackLayout { Spacing = 6, Children = { _dot, _link } };
+        var logo = new Image { Source = "logo_ventoinha.png", WidthRequest = 42, HeightRequest = 42, VerticalOptions = LayoutOptions.Center };
+        var title = new Label { Text = "CENTRAL DO PC", FontFamily = Ui.FontHudBold, FontSize = 19, CharacterSpacing = 1.5, TextColor = Ui.Text, MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation };
+        var status = new Grid { ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star) }, ColumnSpacing = 6 };
+        status.Add(_dot, 0, 0);
+        status.Add(_link, 1, 0);
+        // Linha 1: logo, título e perfil; linha 2: status por baixo do título e do perfil (largura toda)
         var g = new Grid
         {
             ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto) },
-            ColumnSpacing = 12, Padding = new Thickness(16, 12, 16, 10),
+            RowDefinitions = { new(GridLength.Auto), new(GridLength.Auto) },
+            ColumnSpacing = 10, RowSpacing = 0, Padding = new Thickness(14, 10, 14, 8),
         };
         g.Add(logo, 0, 0);
-        g.Add(new VerticalStackLayout { Spacing = 0, VerticalOptions = LayoutOptions.Center, Children = { title, status } }, 1, 0);
+        Grid.SetRowSpan(logo, 2);
+        title.VerticalOptions = LayoutOptions.Center;
+        g.Add(title, 1, 0);
         g.Add(_pillBox, 2, 0);
+        g.Add(status, 1, 1);
+        Grid.SetColumnSpan(status, 2);
         return g;
     }
 
@@ -80,9 +88,9 @@ public abstract class LivePage : ContentPage
             {
                 Spans =
                 {
-                    new Span { Text = "‹  " + back.ToUpperInvariant(), TextColor = Ui.Accent, FontFamily = Ui.FontHudBold, FontSize = 20, CharacterSpacing = 2.5 },
-                    new Span { Text = "  /  ", TextColor = Ui.Accent, FontFamily = Ui.FontHudBold, FontSize = 20 },
-                    new Span { Text = title.ToUpperInvariant(), TextColor = Ui.Text, FontFamily = Ui.FontHudBold, FontSize = 20, CharacterSpacing = 2.5 },
+                    new Span { Text = "‹  " + back.ToUpperInvariant(), TextColor = Ui.Accent, FontFamily = Ui.FontHudBold, FontSize = 18, CharacterSpacing = 1.5 },
+                    new Span { Text = "  /  ", TextColor = Ui.Accent, FontFamily = Ui.FontHudBold, FontSize = 18 },
+                    new Span { Text = title.ToUpperInvariant(), TextColor = Ui.Text, FontFamily = Ui.FontHudBold, FontSize = 18, CharacterSpacing = 1.5 },
                 }
             },
             VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation,
@@ -199,7 +207,8 @@ public abstract class LivePage : ContentPage
                 _link.Text = $"SEM CONEXÃO · {pc.ToUpperInvariant()}";
                 break;
         }
-        _pill.Text = (s?.Paused == true ? "BIOS" : s?.ActiveProfile is { Length: > 0 } p ? p : "--").ToUpperInvariant();
+        _pill.Text = (s?.Paused == true || s?.ActiveProfile?.StartsWith("BIOS", StringComparison.OrdinalIgnoreCase) == true ? "BIOS"
+            : s?.ActiveProfile is { Length: > 0 } p ? p : "--").ToUpperInvariant();
         _pillBox.Stroke = s?.Paused == true ? Ui.Warn : Ui.Accent;
         _pill.TextColor = s?.Paused == true ? Ui.Warn : Ui.Accent;
 

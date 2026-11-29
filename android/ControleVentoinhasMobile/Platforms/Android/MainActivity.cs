@@ -12,6 +12,20 @@ namespace ControleVentoinhasMobile;
     DataScheme = "cventoinhas", DataHost = "pair")]
 public class MainActivity : MauiAppCompatActivity
 {
+    /// <summary>
+    /// Ignora a "fonte grande" do sistema: o painel tem medidas fixas e, com a fonte ampliada,
+    /// os títulos quebravam e os números eram cortados.
+    /// </summary>
+    protected override void AttachBaseContext(Context? @base)
+    {
+        if (@base?.Resources?.Configuration is { } cfg && cfg.FontScale > 1f)
+        {
+            var fixedCfg = new Android.Content.Res.Configuration(cfg) { FontScale = 1f };
+            @base = @base.CreateConfigurationContext(fixedCfg);
+        }
+        base.AttachBaseContext(@base);
+    }
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
