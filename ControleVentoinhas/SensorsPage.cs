@@ -55,6 +55,7 @@ public class SensorsPage : Panel
         LibreHardwareMonitor.Hardware.HardwareType.Cpu => "Processador",
         LibreHardwareMonitor.Hardware.HardwareType.GpuNvidia or LibreHardwareMonitor.Hardware.HardwareType.GpuAmd or LibreHardwareMonitor.Hardware.HardwareType.GpuIntel => "Placa de vídeo",
         _ when SensorNames.IsBoard(h) => "Placa-mãe",
+        LibreHardwareMonitor.Hardware.HardwareType.Storage => SensorNames.DriveName(h),
         _ => h.Name
     };
 
@@ -76,7 +77,7 @@ public class SensorsPage : Panel
     void AddRow(TableLayoutPanel t, TempSource src)
     {
         _cfg.Sensors.TryGetValue(src.Id, out var p);
-        var label = new Label { Text = src.DefaultLabel.Replace("Placa-mãe: ", "").Replace("CPU: ", "").Replace("GPU: ", ""), AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 8, 8, 4) };
+        var label = new Label { Text = src.DefaultLabel.Replace("Placa-mãe: ", "").Replace("CPU: ", "").Replace("GPU: ", "").Replace(SensorNames.DriveName(src.Sensor!.Hardware) + ": ", ""), AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 8, 8, 4) };
         var value = new Label { Text = "—", AutoSize = true, Font = Ui.Semi(10f), ForeColor = Theme.Text, Margin = new Padding(0, 6, 8, 4) };
         var name = new TextBox
         {
@@ -126,6 +127,7 @@ public class SensorsPage : Panel
     }
 
     static float DefaultAlert(TempSource s) =>
+        s.Sensor?.Hardware.HardwareType == LibreHardwareMonitor.Hardware.HardwareType.Storage ? 70 :
         s.DefaultLabel.Contains("VRM") ? 95 : s.DefaultLabel.Contains("Chipset") ? 85 : 80;
 
     public void RefreshValues(HardwareSnapshot snap)

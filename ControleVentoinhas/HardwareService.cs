@@ -152,7 +152,9 @@ public sealed class HardwareService : IDisposable
         IsGpuEnabled = true,
         IsMotherboardEnabled = true,
         IsControllerEnabled = true,
+        IsStorageEnabled = true,
     };
+    DateTime _lastStorage = DateTime.MinValue;
 
     public List<FanChannel> Fans { get; } = new();
     public List<TempSource> Temps { get; } = new();
@@ -256,6 +258,9 @@ public sealed class HardwareService : IDisposable
         foreach (var t in Temps) _tempById.TryAdd(t.Id, t);
         // Entradas "Auxiliar" (AUXTIN) muitas vezes não têm nada ligado e mostram valores sem sentido: ficam fora do padrão.
         DefaultChartTemps.AddRange(Temps.Where(t => t.Sensor != null && SensorNames.IsBoard(t.Sensor.Hardware) && !t.DefaultLabel.Contains("AUXTIN")).Take(3));
+        // Uma temperatura por SSD/HD (a principal) também entra no gráfico padrão.
+        DefaultChartTemps.AddRange(Temps.Where(t => t.Sensor?.Hardware.HardwareType == HardwareType.Storage)
+            .GroupBy(t => t.Sensor!.Hardware).Select(g => g.FirstOrDefault(t => t.DefaultLabel.EndsWith(": Temperatura")) ?? g.First()));
         ApplySensorNames(cfg);
 
         foreach (var hw in _all)
@@ -378,8 +383,12 @@ public sealed class HardwareService : IDisposable
             if (!_running) return;
             if (!ReferenceEquals(plan, _usedFor)) RefreshUsed(plan);
 
+            // SSD/HD: a leitura (SMART) é mais lenta e a temperatura muda devagar; a cada 10 s basta.
+            bool storageNow = DateTime.UtcNow - _lastStorage >= TimeSpan.FromSeconds(10);
+            if (storageNow) _lastStorage = DateTime.UtcNow;
             foreach (var hw in _used)
             {
+                if (hw.HardwareType == HardwareType.Storage && !storageNow) continue;
                 try { hw.Update(); } catch { }
             }
 
