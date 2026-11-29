@@ -22,6 +22,12 @@ public sealed class FanCard : ContentView
     DateTime _ignoreUntil;
     FanDto? _fan;
 
+    /// <summary>Espaço embaixo dos controles (o editor de curva da aba Ventoinhas).</summary>
+    public ContentView Extra { get; } = new();
+    /// <summary>Modo mostrado nos botões mudou (inclui o clique antes de o PC confirmar).</summary>
+    public event Action<string>? ModeShown;
+    public FanDto? Fan => _fan;
+
     public FanCard(FanDto fan, bool withControls)
     {
         FanId = fan.Id;
@@ -74,7 +80,7 @@ public sealed class FanCard : ContentView
             {
                 var b = new Button
                 {
-                    Text = (m == FanModes.Auto ? "Auto (BIOS)" : m).ToUpperInvariant(),
+                    Text = m.ToUpperInvariant(),
                     FontSize = 14, CornerRadius = 3, FontFamily = Ui.FontHud, CharacterSpacing = 0.8, Padding = new Thickness(4, 0), MinimumHeightRequest = 36, HeightRequest = 36,
                     BackgroundColor = Colors.Transparent, TextColor = Ui.SubText
                 };
@@ -106,6 +112,7 @@ public sealed class FanCard : ContentView
             _manualRow.Add(_slider, 0, 0);
             _manualRow.Add(_sliderValue, 1, 0);
             body.Add(_manualRow);
+            body.Add(Extra);
         }
 
         var row = new Grid { ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star) } };
@@ -138,9 +145,9 @@ public sealed class FanCard : ContentView
         _percent.Text = fan.Applied is { } a ? $"{a:0}%" : "BIOS";
         _bar.Progress = Math.Clamp((fan.Applied ?? 0) / 100.0, 0, 1);
 
-        bool bios = fan.Mode == FanModes.Auto;
-        _stripe.Color = fan.Alert ? Ui.Danger : bios ? Ui.HudBorder : fan.IsGpu ? Ui.Gpu : Ui.Cpu;
-        _bar.ProgressColor = fan.IsGpu ? Ui.Gpu : Ui.Cpu;
+        var roleColor = FanRoles.ColorOf(fan);
+        _stripe.Color = fan.Alert ? Ui.Danger : roleColor;
+        _bar.ProgressColor = roleColor;
         _alertFrame.Stroke = fan.Alert ? Ui.Danger : Colors.Transparent;
         _alertFrame.StrokeThickness = fan.Alert ? 2 : 0;
 
@@ -161,6 +168,7 @@ public sealed class FanCard : ContentView
             b.FontFamily = on ? Ui.FontHudBold : Ui.FontHud;
         }
         if (_manualRow != null) _manualRow.IsVisible = mode == FanModes.Manual;
+        ModeShown?.Invoke(mode);
     }
 
     async Task ChangeModeAsync(string mode, float? percent)

@@ -37,6 +37,8 @@ public class FanDto
     public float ManualPercent { get; set; } = 50;
     public string Status { get; set; } = "";
     public bool Alert { get; set; }
+    /// <summary>intake | exhaust | cpu | gpu | other (servidor v3.5; senão o app deduz pelo nome).</summary>
+    public string? Role { get; set; }
 }
 
 /// <summary>Desempenho (servidor v3.5+). Tudo pode vir null.</summary>
@@ -80,6 +82,8 @@ public class StatusDto
     public PerfDto? Perf { get; set; }
     public List<DiskDto> Disks { get; set; } = new();
     public int? IntervalMs { get; set; }
+    public HardwareDto? Hardware { get; set; }
+    public RecordingDto? Recording { get; set; }
 
     public TempDto? Temp(string id) => Temps.FirstOrDefault(t => t.Id == id);
 }

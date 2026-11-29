@@ -29,10 +29,23 @@ public static class Ui
     public static readonly Color Good = Color.FromArgb("#10B981");
 
     /// <summary>Cor de cada componente (igual ao PC).</summary>
+    public static readonly Color Orange = Color.FromArgb("#FB923C");
+    public static readonly Color Teal = Color.FromArgb("#2DD4BF");
+    public static readonly Color Yellow = Color.FromArgb("#FACC15");
+    public static readonly Color Blue = Color.FromArgb("#60A5FA");
+    public static readonly Color Slate = Color.FromArgb("#94A3B8");
+
     public static readonly Color Cpu = Accent;
-    public static readonly Color Gpu = Good;
+    public static readonly Color Gpu = Orange;
+    public static readonly Color Power = Yellow;
     public static readonly Color Fps = Warn;
-    public static readonly Color Ram = Color.FromArgb("#60A5FA");
+    public static readonly Color Ram = Blue;
+
+    /// <summary>Cores das linhas dos gráficos (mesma ordem do PC, sem rosa/roxo).</summary>
+    public static readonly Color[] Series =
+    {
+        Accent, Orange, Teal, Blue, Yellow, Good, Warn, Slate, Color.FromArgb("#84CC16"), Danger
+    };
 
     public const string FontBody = "Body", FontHud = "Hud", FontHudBold = "HudBold", FontMono = "Mono", FontMonoBold = "MonoBold";
 

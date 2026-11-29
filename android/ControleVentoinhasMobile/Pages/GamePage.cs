@@ -22,7 +22,7 @@ public sealed class GamePage : LivePage
     bool _busy, _fullScreen, _wide;
     double _gaugeSize;
 
-    public GamePage() : base("Modo jogo")
+    public GamePage() : base("Modo jogo", "Mais")
     {
         _gaugeSize = 160;
         _cpuTemp = new ArcGauge(_gaugeSize);
@@ -103,7 +103,7 @@ public sealed class GamePage : LivePage
     {
         _fullScreen = on;
         Shell.SetTabBarIsVisible(this, !on);
-        Shell.SetNavBarIsVisible(this, !on);
+        Header.IsVisible = !on;
         _full.Text = on ? "✕  SAIR DA TELA CHEIA" : "⛶  TELA CHEIA";
 #if ANDROID
         try

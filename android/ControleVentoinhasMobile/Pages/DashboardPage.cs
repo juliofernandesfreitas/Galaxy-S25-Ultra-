@@ -1,129 +1,168 @@
+using Microsoft.Maui.Controls.Shapes;
 using ControleVentoinhasMobile.Services;
 using ControleVentoinhasMobile.Views;
 
 namespace ControleVentoinhasMobile.Pages;
 
-/// <summary>Painel: CPU/GPU (temperatura e uso), troca rápida de perfil, ventoinhas, discos e pausar.</summary>
+/// <summary>
+/// Painel (cabe numa tela): fluxo térmico do gabinete animado, RPM de cada ventoinha,
+/// CPU/GPU/energia, troca rápida de perfil, pausar e modo jogo.
+/// </summary>
 public sealed class DashboardPage : LivePage
 {
-    readonly Label _cpu = new(), _gpu = new();
-    readonly Label _cpuLoad = Ui.Sub(), _gpuLoad = Ui.Sub();
-    readonly ProgressBar _cpuBar = Ui.Meter(Ui.Cpu), _gpuBar = Ui.Meter(Ui.Gpu);
-    readonly Grid _profiles = new() { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 10, RowSpacing = 10 };
-    readonly VerticalStackLayout _fans = new();
-    readonly Dictionary<string, FanCard> _fanCards = new();
-    readonly VerticalStackLayout _temps = new() { Spacing = 0 };
-    readonly VerticalStackLayout _disks = new() { Spacing = 0 };
-    readonly View _disksSection;
-    readonly View _disksCard;
-    readonly Button _pause = Ui.Outline("❚❚  Pausar (devolver à BIOS)");
+    readonly ChassisView _chassis = new();
+    readonly Label _ssd = new() { FontFamily = Ui.FontMono, FontSize = 13, TextColor = Ui.SubText, HorizontalTextAlignment = TextAlignment.Center, Margin = new Thickness(0, 4, 0, 6) };
+    readonly Grid _legend = new() { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 10, RowSpacing = 2 };
+    readonly Mini _cpu = new("CPU", Ui.Cpu), _gpu = new("GPU", Ui.Gpu), _power = new("ENERGIA", Ui.Power);
+    readonly Grid _profiles = new() { ColumnSpacing = 8, RowSpacing = 8 };
+    readonly Button _pause;
     readonly Dictionary<string, Button> _profileButtons = new();
     List<string> _profileNames = new();
+    string _legendKey = "";
     string? _pendingProfile;
     bool _busy;
 
     public DashboardPage() : base("Painel")
     {
-        var temps = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 10 };
-        temps.Add(Ui.Card(new VerticalStackLayout { Children = { Ui.Caption("CPU", Ui.Cpu), _cpu, _cpuLoad, _cpuBar } }, 14, Ui.Cpu), 0, 0);
-        temps.Add(Ui.Card(new VerticalStackLayout { Children = { Ui.Caption("GPU", Ui.Gpu), _gpu, _gpuLoad, _gpuBar } }, 14, Ui.Gpu), 1, 0);
+        var head = new Grid { ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star) }, ColumnSpacing = 10 };
+        head.Add(new Ellipse { WidthRequest = 12, HeightRequest = 12, Fill = Ui.Teal, VerticalOptions = LayoutOptions.Center }, 0, 0);
+        head.Add(new Label { Text = "FLUXO TÉRMICO DO GABINETE", FontFamily = Ui.FontHudBold, FontSize = 18, CharacterSpacing = 1.8, TextColor = Ui.Text }, 1, 0);
+        var sub = new Label { Text = "Caminho do ar · leituras reais dos sensores", FontFamily = Ui.FontMono, FontSize = 12, TextColor = Ui.SubText, Margin = new Thickness(0, 2, 0, 6) };
 
-        var game = new Button { Text = "🎮  MODO JOGO", FontFamily = Ui.FontHudBold, CharacterSpacing = 2, CornerRadius = 4, HeightRequest = 52, Margin = new Thickness(0, 12, 0, 0) };
-        game.Clicked += async (_, _) => await Shell.Current.GoToAsync("//jogo");
+        Body.Add(new ContentView
+        {
+            Margin = new Thickness(0, 0, 0, 10),
+            Content = Ui.Card(new VerticalStackLayout { Spacing = 0, Children = { head, sub, _chassis, _ssd, _legend } }, 12, Ui.Teal)
+        });
 
-        _pause.Margin = new Thickness(0, 10, 0, 0);
-        _pause.Clicked += async (_, _) => await TogglePauseAsync();
+        var minis = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 8 };
+        minis.Add(_cpu.View, 0, 0);
+        minis.Add(_gpu.View, 1, 0);
+        minis.Add(_power.View, 2, 0);
+        Body.Add(minis);
 
-        _disksSection = Ui.Section("Discos", Ui.Ram);
-        _disksCard = Ui.Card(_disks, 12);
-        _disksSection.IsVisible = _disksCard.IsVisible = false;
-
-        Body.Add(temps);
-        Body.Add(game);
         Body.Add(Ui.Section("Perfil · troca rápida"));
         Body.Add(_profiles);
-        Body.Add(_pause);
-        Body.Add(Ui.Section("Ventoinhas"));
-        Body.Add(_fans);
-        Body.Add(Ui.Section("Temperaturas"));
-        Body.Add(Ui.Card(_temps, 12));
-        Body.Add(_disksSection);
-        Body.Add(_disksCard);
+
+        _pause = Ui.Outline("❚❚  Pausar");
+        _pause.HeightRequest = 56;
+        _pause.FontSize = 17;
+        _pause.Clicked += async (_, _) => await TogglePauseAsync();
+        var game = new Button
+        {
+            Text = "🎮  MODO JOGO", FontFamily = Ui.FontHudBold, FontSize = 17, CharacterSpacing = 2.5, CornerRadius = 4, HeightRequest = 56,
+            BackgroundColor = Ui.Accent, TextColor = Ui.OnAccent,
+        };
+        game.Clicked += async (_, _) => await Shell.Current.GoToAsync("jogo");
+        var actions = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 10, Margin = new Thickness(0, 10, 0, 0) };
+        actions.Add(_pause, 0, 0);
+        actions.Add(game, 1, 0);
+        Body.Add(actions);
+    }
+
+    /// <summary>Mini cartão "CPU 66°C / uso 34%".</summary>
+    sealed class Mini
+    {
+        public readonly View View;
+        readonly Label _value = new() { LineBreakMode = LineBreakMode.NoWrap };
+        readonly Label _foot = new() { FontFamily = Ui.FontBody, FontSize = 13, TextColor = Ui.SubText };
+        readonly ProgressBar _bar;
+        readonly Color _color;
+
+        public Mini(string title, Color color)
+        {
+            _color = color;
+            _bar = Ui.Meter(color);
+            View = Ui.Card(new VerticalStackLayout { Spacing = 0, Children = { Ui.Caption(title, color), _value, _bar, _foot } }, 12, color);
+        }
+
+        public void Set(string value, string unit, Color valueColor, float? bar, string foot)
+        {
+            _value.FormattedText = Ui.Big(value, unit, valueColor, 34);
+            _bar.Progress = Math.Clamp((bar ?? 0) / 100.0, 0, 1);
+            _foot.Text = foot.ToUpperInvariant();
+        }
     }
 
     protected override void Render(StatusDto s)
     {
+        _chassis.Update(s);
+        var disk = s.Disks.FirstOrDefault();
+        _ssd.Text = disk == null ? "" : $"SSD · {disk.Name.ToUpperInvariant()}" + (disk.Temp is { } dt ? $" ({dt:0}°C)" : "");
+        _ssd.IsVisible = disk != null;
+        RenderLegend(s);
+
         var cpu = s.Temp("virtual:cpu")?.Value;
         var gpu = s.Temp("virtual:gpu")?.Value;
-        _cpu.FormattedText = Ui.Big(Ui.Temp(cpu), " °C", Ui.Heat(cpu));
-        _gpu.FormattedText = Ui.Big(Ui.Temp(gpu), " °C", Ui.Heat(gpu));
-        _cpuLoad.Text = s.Perf?.CpuLoad is { } cl ? $"USO {cl:0}%" : "USO --";
-        _gpuLoad.Text = s.Perf?.GpuLoad is { } gl ? $"USO {gl:0}%" : "USO --";
-        _cpuBar.Progress = (s.Perf?.CpuLoad ?? 0) / 100.0;
-        _gpuBar.Progress = (s.Perf?.GpuLoad ?? 0) / 100.0;
+        var p = s.Perf;
+        _cpu.Set(Ui.Temp(cpu), "°C", Ui.Heat(cpu) == Ui.Good ? Ui.Good : Ui.Heat(cpu), p?.CpuLoad, p?.CpuLoad is { } cl ? $"uso {cl:0}%" : "uso --");
+        _gpu.Set(Ui.Temp(gpu), "°C", Ui.Heat(gpu), p?.GpuLoad, p?.GpuLoad is { } gl ? $"uso {gl:0}%" : "uso --");
+        float? watts = p?.PcPowerW ?? (p?.CpuPowerW + p?.GpuPowerW);
+        _power.Set(Ui.Num(watts), "W", Ui.Text, watts is { } w ? Math.Min(100, w / 4) : null, p?.PcPowerW != null ? "PC todo" : "CPU + GPU");
 
-        // Perfis: botões grandes 2 por linha
+        // Perfis: até 4 por linha
         if (!s.Profiles.SequenceEqual(_profileNames))
         {
             _profileNames = s.Profiles.ToList();
             _profiles.Clear();
             _profiles.RowDefinitions.Clear();
+            _profiles.ColumnDefinitions.Clear();
             _profileButtons.Clear();
+            int cols = Math.Clamp(s.Profiles.Count, 1, 4);
+            for (int c = 0; c < cols; c++) _profiles.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
             for (int i = 0; i < s.Profiles.Count; i++)
             {
-                if (i % 2 == 0) _profiles.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                if (i % cols == 0) _profiles.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
                 string name = s.Profiles[i];
-                var b = Ui.ProfileTile(name);
+                var b = Ui.ProfileTile(name.StartsWith("BIOS", StringComparison.OrdinalIgnoreCase) ? "BIOS" : name);
+                b.FontSize = 14;
+                b.CharacterSpacing = 0.8;
+                b.HeightRequest = 56;
+                b.Padding = new Thickness(2, 2);
                 b.Clicked += async (_, _) => await SetProfileAsync(name);
                 _profileButtons[name] = b;
-                _profiles.Add(b, i % 2, i / 2);
+                _profiles.Add(b, i % cols, i / cols);
             }
         }
         string active = _pendingProfile ?? s.ActiveProfile;
         foreach (var (name, b) in _profileButtons) Ui.StyleTile(b, name == active);
 
-        SyncFans(_fans, _fanCards, s.Fans, withControls: false);
-
-        _pause.Text = s.Paused ? "▶  RETOMAR CONTROLE" : "❚❚  PAUSAR (DEVOLVER À BIOS)";
+        _pause.Text = s.Paused ? "▶  RETOMAR" : "❚❚  PAUSAR";
         _pause.BorderColor = s.Paused ? Ui.Warn : Ui.HudBorder;
         _pause.TextColor = s.Paused ? Ui.Warn : Ui.Text;
-
-        SyncRows(_temps, s.Temps.Select(t => (t.Label, t.Value is { } v ? $"{v:0.0} °C" : "--", Ui.Heat(t.Value))).ToList());
-
-        bool hasDisks = s.Disks.Count > 0;
-        _disksSection.IsVisible = _disksCard.IsVisible = hasDisks;
-        if (hasDisks)
-            SyncRows(_disks, s.Disks.Select(d => (
-                d.Name,
-                string.Join(" · ", new[]
-                {
-                    d.LifePercent is { } l ? $"vida {l:0}%" : null,
-                    d.WrittenTb is { } w ? $"{w:0.0} TB" : null,
-                    d.Temp is { } t ? $"{t:0} °C" : null,
-                    d.Health is { Length: > 0 } h ? h : null,
-                }.Where(x => x != null)),
-                d.Alert || d.Health == "Crítica" ? Ui.Danger : d.Health == "Atenção" ? Ui.Warn : Ui.Good)).ToList());
     }
 
-    /// <summary>Linhas "nome ........ valor" reaproveitadas a cada atualização.</summary>
-    static void SyncRows(VerticalStackLayout list, List<(string Name, string Value, Color Color)> rows)
+    void RenderLegend(StatusDto s)
     {
-        while (list.Count > rows.Count) list.RemoveAt(list.Count - 1);
-        for (int i = 0; i < rows.Count; i++)
+        // Admissão à esquerda; CPU, exaustão e GPU à direita (como na maquete)
+        var fans = s.Fans.Select(f => (f, role: FanRoles.Of(f))).ToList();
+        var left = fans.Where(x => x.role is "intake" or "other").ToList();
+        var right = fans.Where(x => x.role is "cpu" or "exhaust" or "gpu").OrderBy(x => x.role == "cpu" ? 0 : x.role == "exhaust" ? 1 : 2).ToList();
+        string key = string.Join("|", left.Select(x => x.f.Id)) + "#" + string.Join("|", right.Select(x => x.f.Id));
+        int rows = Math.Max(left.Count, right.Count);
+        if (key != _legendKey)
         {
-            Grid row;
-            if (i < list.Count) row = (Grid)list[i];
-            else
+            _legendKey = key;
+            _legend.Clear();
+            _legend.RowDefinitions.Clear();
+            for (int i = 0; i < rows; i++) _legend.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            for (int i = 0; i < left.Count; i++) _legend.Add(new Label { FontFamily = Ui.FontMono, FontSize = 13, LineBreakMode = LineBreakMode.TailTruncation }, 0, i);
+            for (int i = 0; i < right.Count; i++) _legend.Add(new Label { FontFamily = Ui.FontMono, FontSize = 13, LineBreakMode = LineBreakMode.TailTruncation }, 1, i);
+        }
+        int k = 0;
+        foreach (var (f, _) in left.Concat(right))
+        {
+            if (k >= _legend.Count) break;
+            var lbl = (Label)_legend[k++];
+            var color = FanRoles.ColorOf(f);
+            lbl.FormattedText = new FormattedString
             {
-                row = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 8, Padding = new Thickness(4, 6) };
-                row.Add(new Label { FontSize = 15, FontFamily = Ui.FontBody, LineBreakMode = LineBreakMode.TailTruncation }, 0, 0);
-                row.Add(new Label { FontSize = 14, FontFamily = Ui.FontMono }, 1, 0);
-                list.Add(row);
-            }
-            ((Label)row[0]).Text = rows[i].Name;
-            var v = (Label)row[1];
-            v.Text = rows[i].Value;
-            v.TextColor = rows[i].Color;
+                Spans =
+                {
+                    new Span { Text = "● ", TextColor = color },
+                    new Span { Text = $"{f.Name.ToUpperInvariant()}: {(f.Rpm is { } r ? $"{r:0} RPM" : "--")}", TextColor = color },
+                }
+            };
         }
     }
 
