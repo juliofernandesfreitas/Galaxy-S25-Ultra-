@@ -16,11 +16,18 @@ public class FanPanel : Card
     // Cabeçalho
     readonly Panel _head = new() { Height = 46, BackColor = Theme.Surface };
     readonly FanBadge _badge = new() { Location = new Point(0, 2) };
-    readonly TextBox _name = new() { Width = 220, Font = Ui.Semi(12f), BorderStyle = BorderStyle.None, Location = new Point(52, 3) };
-    readonly Label _sub = new() { AutoSize = true, Font = Ui.F(8.5f), Location = new Point(53, 26) };
-    readonly Label _rpm = new() { AutoSize = true, Font = Ui.Mono(17f), TextAlign = ContentAlignment.MiddleRight };
+    readonly TextBox _name = new() { Width = 230, Font = Ui.Hud(12.5f), BorderStyle = BorderStyle.None, Location = new Point(54, 3) };
+    readonly Label _sub = new() { AutoSize = true, Font = Ui.F(8.5f), Location = new Point(55, 27) };
+    readonly Label _rpm = new() { AutoSize = true, Font = Ui.Hud(19f), TextAlign = ContentAlignment.MiddleRight };
     readonly Pill _status = new();
+    readonly Sparkline _spark = new();
     readonly PercentBar _bar = new() { Height = 6, Margin = new Padding(0, 6, 0, 10) };
+
+    // Títulos das seções (tema CyberHUD)
+    readonly HudTitle _manualTitle = new("Controle manual // PWM") { Dot = Theme.ModeManual, Badge = "CLIQUE OU ARRASTE", BadgeColor = Theme.ModeManual, Margin = new Padding(0, 4, 0, 4) };
+    readonly HudTitle _curveTitle = new("Curva dinâmica // temperatura") { Dot = Theme.ModeCurve, Badge = "ARRASTE OS PONTOS", BadgeColor = Theme.ModeCurve, Margin = new Padding(0, 4, 0, 4) };
+    readonly FlowLayoutPanel _quickRow = Row();
+    readonly Panel _modeSpacer = new() { Height = 1, Width = 1, BackColor = Theme.Surface, Margin = new Padding(0) };
 
     // Modo
     readonly FlowLayoutPanel _modeRow = Row();
@@ -76,14 +83,29 @@ public class FanPanel : Card
         _name.BackColor = Theme.Surface; _name.ForeColor = Theme.Text;
         _sub.ForeColor = Theme.SubText; _sub.BackColor = Theme.Surface;
         _rpm.BackColor = Theme.Surface;
+        _spark.Tint = FanAccent; _spark.BackColor = Theme.Surface;
+        _track.Tint = FanAccent; _track.Height = 30;
+        _curve.Tint = FanAccent;
         foreach (var c in new Control[] { _source, _manualNum }) { c.BackColor = Theme.Surface2; c.ForeColor = Theme.Text; }
         _calInfo.ForeColor = Theme.SubText;
         _zeroOn.ForeColor = Theme.Text;
 
         // Cabeçalho: ícone, nome, rotação e status
-        _head.Controls.AddRange(new Control[] { _badge, _name, _sub, _rpm, _status });
+        _head.Controls.AddRange(new Control[] { _badge, _name, _sub, _spark, _rpm, _status });
 
-        _modeRow.Controls.AddRange(new Control[] { _mode, _advBtn, _identify, _hide });
+        _modeRow.Controls.AddRange(new Control[] { _mode, _modeSpacer, _advBtn, _identify, _hide });
+        _modeRow.Margin = new Padding(0, 10, 0, 0);
+
+        // Atalhos do modo manual: 25/50/75/100% e ajuste fino
+        foreach (var (txt, val, rel) in new[] { ("25% SILENCIOSO", 25, false), ("50% NORMAL", 50, false), ("75% FORTE", 75, false), ("100% MÁXIMO", 100, false),
+                                                ("-5%", -5, true), ("-1%", -1, true), ("+1%", 1, true), ("+5%", 5, true) })
+        {
+            var b = new NiceButton(txt, NiceButton.Kind.Secondary) { Height = 26, Font = Ui.Mono(7.5f), Margin = new Padding(0, 2, rel ? 4 : 6, 2), Radius = 6 };
+            if (txt == "-5%") b.Margin = new Padding(18, 2, 4, 2);
+            int v = val; bool relative = rel;
+            b.Click += (_, _) => SetManual(Math.Clamp(relative ? _track.Value + v : v, _track.Minimum, 100));
+            _quickRow.Controls.Add(b);
+        }
 
         _manualRow.Controls.Add(_track);
         _manualNum.Margin = new Padding(6, 3, 2, 0);
@@ -120,7 +142,7 @@ public class FanPanel : Card
         tip.SetToolTip(_identify, "Coloca esta ventoinha em 100% por 5 segundos para você descobrir qual é");
         tip.SetToolTip(_calBtn, "Testa a ventoinha de 100% a 0% (1 a 2 minutos) para descobrir a rotação máxima e o % mínimo em que ela gira");
 
-        _body.Controls.AddRange(new Control[] { _head, _bar, _modeRow, _manualRow, _sourcesRow, _curveRow, _curve, _advBox });
+        _body.Controls.AddRange(new Control[] { _head, _bar, _manualTitle, _manualRow, _quickRow, _curveTitle, _sourcesRow, _curveRow, _curve, _advBox, _modeRow });
         Controls.Add(_body);
 
         foreach (var t in hw.Temps) if (!_cfg.SensorHidden(t.Id) || t.Id == S.TempSource) _source.Items.Add(t);
@@ -339,6 +361,7 @@ public class FanPanel : Card
         _zeroTemp.Enabled = _zeroOn.Checked;
         _hide.Text = _fan.Info.Visible ? "Ocultar" : "Mostrar";
         _hide.Glyph = _fan.Info.Visible ? Icon2.EyeOff : Icon2.Eye;
+        LayoutModeRow();
         _loading = false;
         _selCurve = Math.Min(_selCurve, s.ExtraCurves.Count);
         LoadSelectedCurve();
@@ -373,8 +396,8 @@ public class FanPanel : Card
     {
         SuspendLayout();
         var m = S.Mode;
-        _manualRow.Visible = m == FanMode.Manual;
-        _sourcesRow.Visible = _curveRow.Visible = _curve.Visible = m == FanMode.Curva;
+        _manualRow.Visible = _manualTitle.Visible = _quickRow.Visible = m == FanMode.Manual;
+        _sourcesRow.Visible = _curveRow.Visible = _curve.Visible = _curveTitle.Visible = m == FanMode.Curva;
         _advBox.Visible = _advOpen;
         _advBtn.Style = _advOpen ? NiceButton.Kind.Secondary : NiceButton.Kind.Ghost;
         _advBtn.Invalidate();
@@ -390,9 +413,20 @@ public class FanPanel : Card
         _bar.Width = inner;
         _curve.Width = inner;
         _track.Width = Math.Max(200, inner - 110);
+        _manualTitle.Width = _curveTitle.Width = inner;
         foreach (Control c in _advBox.Controls) if ((c.Tag as string) == "divider") c.Width = inner;
+        LayoutModeRow();
         LayoutHead();
         FitHeight();
+    }
+
+    /// <summary>Modo à esquerda e Avançado/Identificar/Ocultar encostados à direita.</summary>
+    void LayoutModeRow()
+    {
+        int inner = Width - 36;
+        int used = _mode.Width + _mode.Margin.Horizontal;
+        foreach (var b in new Control[] { _advBtn, _identify, _hide }) used += b.Width + b.Margin.Horizontal;
+        _modeSpacer.Width = Math.Max(1, inner - used - 2);
     }
 
     void LayoutHead()
@@ -400,7 +434,9 @@ public class FanPanel : Card
         int right = _head.Width;
         _status.Location = new Point(right - _status.Width, 11);
         var sz = TextRenderer.MeasureText(_rpm.Text, _rpm.Font);
-        _rpm.Location = new Point(right - _status.Width - 14 - sz.Width, 4);
+        _rpm.Location = new Point(right - _status.Width - 14 - sz.Width, 5);
+        _spark.Location = new Point(_rpm.Left - 18 - _spark.Width, 2);
+        _spark.Visible = _spark.Left > _name.Right + 10;
     }
 
     void FitHeight()
@@ -424,9 +460,13 @@ public class FanPanel : Card
         string st = string.IsNullOrEmpty(pct) ? r.Status : $"{pct} · {r.Status}";
         if (_status.Text != st) { _status.Text = st; relayout = true; }
         _status.Color = r.Alert ? Theme.Danger : r.Calibrating ? Theme.Yellow : r.ZeroRpm ? Theme.Good : ModeColor;
+        if (_manualTitle.Visible && r.Applied is float ap) _manualTitle.Set("", $"{ap:0}% DUTY CYCLE");
         _bar.Value = r.Applied ?? r.ControlPercent;
         _bar.Muted = false;
         _badge.Spin(rpm ?? 0, true);
+        _spark.Push(rpm);
+        string cap = $"HISTÓRICO {30 * _cfg.IntervalMs / 1000}S";
+        if (_spark.Caption != cap) _spark.Caption = cap;
         if (relayout) LayoutHead();
 
         if (_curve.Visible)

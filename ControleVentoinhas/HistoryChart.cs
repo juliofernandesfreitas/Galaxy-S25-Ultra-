@@ -71,12 +71,17 @@ public class HistoryChart : Control
     public float? FixedMin { get; set; }
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int IntervalMs { get; set; } = 1000;
+    /// <summary>Linha de limite (ex.: temperatura de segurança). null = sem linha.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public float? Limit { get; set; }
 
     int _mouseX = -1;
 
     // Reaproveitados entre pinturas (o gráfico redesenha a cada leitura).
-    static readonly Font TitleFont = new(Theme.FontSemibold, 10.5f);
-    static readonly Font SmallFont = new("Segoe UI", 8f);
+    static readonly Font TitleFont = new(Theme.FontHud, 10.5f, FontStyle.Bold);
+    static readonly Font SmallFont = new(Theme.FontSemibold, 8.25f);
+    static readonly Font AxisFont = new(Theme.FontMono, 7.25f);
+    static readonly Font BadgeFont = new(Theme.FontMono, 7f, FontStyle.Bold);
     readonly List<(ChartSeries s, float[] vals)> _data = new();
     readonly Dictionary<string, float[]> _buffers = new();
     PointF[] _points = Array.Empty<PointF>();
@@ -89,37 +94,60 @@ public class HistoryChart : Control
         ResizeRedraw = true;
     }
 
-    Rectangle Plot => new(52, 46, Math.Max(10, Width - 66), Math.Max(10, Height - 72));
+    bool _legendOneRow;
+    Rectangle Plot => new(48, _legendOneRow ? 38 : 50, Math.Max(10, Width - 60), Math.Max(10, Height - (_legendOneRow ? 62 : 74)));
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.Clear(Theme.Surface);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var r = Plot;
         var titleFont = TitleFont;
         var small = SmallFont;
         using var textB = new SolidBrush(Theme.Text);
         using var subB = new SolidBrush(Theme.SubText);
         using var gridPen = new Pen(Theme.Grid);
-        g.DrawString(Title, titleFont, textB, 10, 6);
+        string title = Title.ToUpperInvariant();
+        g.DrawString(title, titleFont, textB, 6, 6);
+        float titleRight = 6 + g.MeasureString(title, titleFont).Width;
+        if (Limit is float lim)
+        {
+            string bt = $"LIMITE SEGURANÇA: {lim:0}{Unit}C";
+            var bs = g.MeasureString(bt, BadgeFont);
+            var br = new RectangleF(titleRight + 6, 6, bs.Width + 8, 18);
+            using (var bp = Ui.Round(br, 4))
+            {
+                using (var bb = new SolidBrush(Theme.Alpha(Theme.Danger, 30))) g.FillPath(bb, bp);
+                using (var bpen = new Pen(Theme.Alpha(Theme.Danger, 150))) g.DrawPath(bpen, bp);
+            }
+            using (var tb = new SolidBrush(Theme.Danger)) g.DrawString(bt, BadgeFont, tb, br.X + 4, br.Y + 3);
+            titleRight = br.Right;
+        }
 
-        // Legenda clicável
+        // Legenda clicável (à direita do título quando cabe; senão numa linha embaixo)
         _legendHits.Clear();
-        float lx = 12;
+        var items = new List<(ChartSeries s, string text, float w)>();
+        float total = 0;
         foreach (var s in Series)
         {
-            bool off = _hidden.Contains(s.Key);
             float last = Source?.Latest(s.Key) ?? float.NaN;
-            string cur = !float.IsNaN(last) ? $" {last:0}{Unit}" : "";
-            string text = s.Label + cur;
-            var sz = g.MeasureString(text, small);
-            using var cb = new SolidBrush(off ? Theme.Grid : s.Color);
-            g.FillEllipse(cb, lx, 30, 10, 10);
-            g.DrawString(text, small, off ? subB : textB, lx + 13, 27);
-            _legendHits.Add((new Rectangle((int)lx, 26, (int)sz.Width + 16, 16), s.Key));
-            lx += sz.Width + 24;
+            string text = s.Label + (!float.IsNaN(last) ? $" {last:0}{Unit}" : "");
+            float w = g.MeasureString(text, small).Width + 14;
+            items.Add((s, text, w));
+            total += w + 12;
         }
+        _legendOneRow = titleRight + 24 + total < Width - 8;
+        float lx = _legendOneRow ? Width - 8 - total + 12 : 8, ly = _legendOneRow ? 9 : 31;
+        foreach (var (s, text, w) in items)
+        {
+            bool off = _hidden.Contains(s.Key);
+            using var cb = new SolidBrush(off ? Theme.Grid : s.Color);
+            g.FillEllipse(cb, lx, ly + 3, 8, 8);
+            g.DrawString(text, small, off ? subB : textB, lx + 11, ly - 1);
+            _legendHits.Add((new Rectangle((int)lx, (int)ly - 3, (int)w + 2, 18), s.Key));
+            lx += w + 12;
+        }
+        var r = Plot;
 
         if (Source == null || Source.Count < 2) { g.DrawString("Coletando dados…", small, subB, r.Left + 10, r.Top + 10); return; }
 
@@ -155,7 +183,7 @@ public class HistoryChart : Control
             float v = lo + (hi - lo) * i / 4f;
             float y = r.Bottom - r.Height * i / 4f;
             g.DrawLine(gridPen, r.Left, y, r.Right, y);
-            g.DrawString($"{v:0}", small, subB, 4, y - 7);
+            g.DrawString($"{v:0}", AxisFont, subB, 4, y - 7);
         }
         int totalSec = n * IntervalMs / 1000;
         for (int i = 0; i <= 4; i++)
@@ -164,28 +192,52 @@ public class HistoryChart : Control
             g.DrawLine(gridPen, x, r.Top, x, r.Bottom);
             int secAgo = totalSec - totalSec * i / 4;
             string lbl = secAgo == 0 ? "agora" : secAgo >= 60 ? $"-{secAgo / 60}min{(secAgo % 60 > 0 ? $"{secAgo % 60}s" : "")}" : $"-{secAgo}s";
-            g.DrawString(lbl, small, subB, x - 14, r.Bottom + 4);
+            g.DrawString(lbl, AxisFont, subB, x - 14, r.Bottom + 4);
         }
 
         float X(int i) => r.Left + (n <= 1 ? 0 : r.Width * i / (float)(n - 1));
         float Y(float v) => r.Bottom - (v - lo) / (hi - lo) * r.Height;
 
+        if (Limit is float lv && lv > lo && lv < hi)
+        {
+            using var lp = new Pen(Theme.Alpha(Theme.Danger, 170), 1.2f) { DashStyle = DashStyle.Dash };
+            g.DrawLine(lp, r.Left, Y(lv), r.Right, Y(lv));
+        }
+
         if (_points.Length < n) _points = new PointF[n];
+        bool firstSeries = true;
         foreach (var (s, vals) in data)
         {
             using var pen = new Pen(s.Color, 2f) { LineJoin = LineJoin.Round };
+            bool area = firstSeries;
+            firstSeries = false;
+            void Flush(int count)
+            {
+                if (count < 2) return;
+                if (area)
+                {
+                    // Área sombreada sob a primeira linha (estilo CyberHUD)
+                    var poly = new PointF[count + 2];
+                    _points.AsSpan(0, count).CopyTo(poly);
+                    poly[count] = new PointF(_points[count - 1].X, r.Bottom);
+                    poly[count + 1] = new PointF(_points[0].X, r.Bottom);
+                    using var ab = new LinearGradientBrush(new RectangleF(r.Left, r.Top - 1, r.Width, r.Height + 2), Theme.Alpha(s.Color, Theme.Dark ? 70 : 50), Theme.Alpha(s.Color, 0), 90f);
+                    g.FillPolygon(ab, poly);
+                }
+                g.DrawLines(pen, _points.AsSpan(0, count));
+            }
             int count = 0;
             for (int i = 0; i < vals.Length; i++)
             {
                 if (float.IsNaN(vals[i]))
                 {
-                    if (count > 1) g.DrawLines(pen, _points.AsSpan(0, count));
+                    Flush(count);
                     count = 0;
                     continue;
                 }
                 _points[count++] = new PointF(X(i), Y(vals[i]));
             }
-            if (count > 1) g.DrawLines(pen, _points.AsSpan(0, count));
+            Flush(count);
         }
 
         // Cursor com valores

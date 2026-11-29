@@ -661,7 +661,7 @@ public class SessionsPage : Panel
         _cfg = cfg; _hw = hw; _ctl = ctl; _save = save;
         BackColor = Theme.Back;
         AutoScroll = true;
-        Padding = new Padding(24, 0, 24, 18);
+        Padding = new Padding(16, 14, 16, 18);
 
         _stack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Back };
         Controls.Add(_stack);
@@ -670,7 +670,7 @@ public class SessionsPage : Panel
         // ---- Opções ----
         var opt = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 14) };
         var of = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface };
-        of.Controls.Add(new Label { Text = "Datalog dos jogos", AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 4) });
+        of.Controls.Add(new Label { Text = "DATALOG DOS JOGOS", AutoSize = true, Font = Ui.Hud(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 4) });
         of.Controls.Add(new Label
         {
             AutoSize = true, MaximumSize = new Size(740, 0), ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 10),
@@ -791,7 +791,7 @@ public class SessionsPage : Panel
         var f = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface };
 
         var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Surface, Margin = new Padding(0) };
-        head.Controls.Add(new Label { Text = r.Name, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 2, 10, 0) });
+        head.Controls.Add(new Label { Text = r.Name, AutoSize = true, Font = Ui.Hud(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 2, 10, 0) });
         var pill = new Pill
         {
             Text = worst == 2 ? "Problema encontrado" : worst == 1 ? $"{r.Problems} ponto(s) de atenção" : "Tudo certo",

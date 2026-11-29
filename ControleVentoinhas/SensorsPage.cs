@@ -17,7 +17,7 @@ public class SensorsPage : Panel
         _cfg = cfg; _hw = hw; _changed = changed;
         BackColor = Theme.Back;
         AutoScroll = true;
-        Padding = new Padding(24, 0, 24, 18);
+        Padding = new Padding(16, 14, 16, 18);
         _debounce.Tick += (_, _) => { _debounce.Stop(); _changed(); };
 
         var stack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Back };
@@ -41,7 +41,7 @@ public class SensorsPage : Panel
             var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 12) };
             var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 7, BackColor = Theme.Surface };
             foreach (var w in new[] { 230, 70, 220, 90, 170, 110, 80 }) t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, w));
-            var title = new Label { Text = grp.Key.Name, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 8) };
+            var title = new Label { Text = grp.Key.Name.ToUpperInvariant(), AutoSize = true, Font = Ui.Hud(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 8) };
             t.Controls.Add(title); t.SetColumnSpan(title, 7);
             foreach (var h in new[] { "Sensor", "Agora", "Nome que você quer ver", "No gráfico", "Avisar acima de", "Tudo em 100%", "Ocultar" })
                 t.Controls.Add(new Label { Text = h, AutoSize = true, Font = Ui.Semi(8f), ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 4) });
@@ -87,7 +87,7 @@ public class SensorsPage : Panel
     {
         _cfg.Sensors.TryGetValue(src.Id, out var p);
         var label = new Label { Text = src.DefaultLabel.Replace("Placa-mãe: ", "").Replace("CPU: ", "").Replace("GPU: ", "").Replace(SensorNames.DriveName(src.Sensor!.Hardware) + ": ", ""), AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 8, 8, 4) };
-        var value = new Label { Text = "—", AutoSize = true, Font = Ui.Semi(10f), ForeColor = Theme.Text, Margin = new Padding(0, 6, 8, 4) };
+        var value = new Label { Text = "—", AutoSize = true, Font = Ui.Hud(10.5f), ForeColor = Theme.Text, Margin = new Padding(0, 6, 8, 4) };
         var name = new TextBox
         {
             Width = 200, Text = p?.Name ?? "", PlaceholderText = "(automático)", Margin = new Padding(0, 5, 8, 4),

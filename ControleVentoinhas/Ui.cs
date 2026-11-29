@@ -32,6 +32,101 @@ public static class Ui
     public static Font F(float size, FontStyle style = FontStyle.Regular) => new(Theme.FontName, size, style);
     public static Font Semi(float size) => new(Theme.FontSemibold, size);
     public static Font Mono(float size, bool bold = true) => new(Theme.FontMono, size, bold ? FontStyle.Bold : FontStyle.Regular);
+    /// <summary>Fonte dos títulos/números grandes do tema CyberHUD.</summary>
+    public static Font Hud(float size, bool bold = true) => new(Theme.FontHud, size, bold ? FontStyle.Bold : FontStyle.Regular);
+
+    // ===== Fundo "HUD": quadriculado + brilhos, alinhado pela janela inteira =====
+    // Os painéis registrados pintam o mesmo fundo em coordenadas da janela, então não aparecem emendas.
+    static readonly HashSet<Control> HudSet = new();
+
+    /// <summary>Registra um painel com fundo HUD. paintSelf=false quando o próprio painel chama PaintHud no seu Paint.</summary>
+    public static void HudBackground(Control c, bool paintSelf = true)
+    {
+        if (!HudSet.Add(c)) return;
+        c.Disposed += (_, _) => HudSet.Remove(c);
+        try { typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.SetValue(c, true); } catch { }
+        if (paintSelf) c.Paint += (_, e) => PaintHud(e.Graphics, c);
+        c.Resize += (_, _) => c.Invalidate();
+        c.ControlAdded += (_, e) => { if (e.Control != null) Adopt(e.Control); };
+        foreach (Control ch in c.Controls) Adopt(ch);
+    }
+
+    /// <summary>Filhos com o fundo da janela: painéis viram HUD também; textos ficam transparentes.</summary>
+    static void Adopt(Control ch)
+    {
+        bool onBack = ch.BackColor.ToArgb() == Theme.Back.ToArgb();
+        if (!onBack) return;
+        if (ch is Label or CheckBox or RadioButton) { ch.BackColor = Color.Transparent; return; }
+        if (ch.GetType() == typeof(Panel) || ch is FlowLayoutPanel || ch is TableLayoutPanel) HudBackground(ch);
+    }
+
+    public static bool IsHud(Control? c) => c != null && HudSet.Contains(c);
+
+    /// <summary>Limpa o fundo de um controle: com o HUD se o pai for HUD, senão com a cor do pai.</summary>
+    public static void ClearBg(Graphics g, Control c, Color fallback)
+    {
+        if (IsHud(c.Parent)) PaintHud(g, c);
+        else g.Clear(c.Parent?.BackColor ?? fallback);
+    }
+
+    /// <summary>Desenha o fundo HUD na área do controle (fundo escuro, brilhos e quadriculado).</summary>
+    public static void PaintHud(Graphics g, Control c)
+    {
+        Point o = Point.Empty;
+        try
+        {
+            var form = c.FindForm();
+            if (form != null && c.IsHandleCreated && form.IsHandleCreated) o = form.PointToClient(c.PointToScreen(Point.Empty));
+            // Em painéis com rolagem o fundo acompanha o conteúdo (assim a rolagem não deixa emendas)
+            if (c is ScrollableControl { AutoScroll: true } sc) { o.X += sc.AutoScrollPosition.X; o.Y += sc.AutoScrollPosition.Y; }
+        }
+        catch { }
+        g.Clear(Theme.Back);
+        var st = g.Save();
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TranslateTransform(-o.X, -o.Y);
+        var view = new RectangleF(o.X, o.Y, c.Width, c.Height);
+        Glow(g, view, new PointF(330, 150), 620, Theme.Accent, Theme.Dark ? 30 : 16);
+        Glow(g, view, new PointF(1050, 820), 560, Theme.Good, Theme.Dark ? 20 : 10);
+        g.Restore(st);
+        const int step = 34;
+        using var pen = new Pen(Theme.HudGrid);
+        for (int x = ((-o.X) % step + step) % step; x < c.Width; x += step) g.DrawLine(pen, x, 0, x, c.Height);
+        for (int y = ((-o.Y) % step + step) % step; y < c.Height; y += step) g.DrawLine(pen, 0, y, c.Width, y);
+    }
+
+    static void Glow(Graphics g, RectangleF view, PointF center, float radius, Color color, int alpha)
+    {
+        var box = new RectangleF(center.X - radius, center.Y - radius, radius * 2, radius * 2);
+        if (!box.IntersectsWith(view)) return;
+        using var path = new GraphicsPath();
+        path.AddEllipse(box);
+        using var br = new PathGradientBrush(path) { CenterColor = Color.FromArgb(alpha, color), SurroundColors = new[] { Color.FromArgb(0, color) } };
+        g.FillPath(br, path);
+    }
+
+    /// <summary>Cantoneiras claras no canto superior esquerdo e inferior direito (marca do tema CyberHUD).</summary>
+    public static void HudCorners(Graphics g, RectangleF r, float rad, Color c)
+    {
+        float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
+        if (d < 4) return;
+        float len = 12;
+        using var pen = new Pen(c, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using (var p = new GraphicsPath())
+        {
+            p.AddLine(r.X, r.Y + d / 2 + len, r.X, r.Y + d / 2);
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddLine(r.X + d / 2, r.Y, r.X + d / 2 + len, r.Y);
+            g.DrawPath(pen, p);
+        }
+        using (var p = new GraphicsPath())
+        {
+            p.AddLine(r.Right, r.Bottom - d / 2 - len, r.Right, r.Bottom - d / 2);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddLine(r.Right - d / 2, r.Bottom, r.Right - d / 2 - len, r.Bottom);
+            g.DrawPath(pen, p);
+        }
+    }
 
     /// <summary>Desenha um ícone simples de linhas dentro do retângulo.</summary>
     public static void DrawIcon(Graphics g, Icon2 icon, RectangleF r, Color c, float stroke = 1.7f)
@@ -192,7 +287,7 @@ public class NiceButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Back);
+        Ui.ClearBg(g, this, Theme.Back);
         Ui.Smooth(g);
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         Color bg, fg, border;
@@ -212,7 +307,7 @@ public class NiceButton : Button
                 break;
             default:
                 bg = _down ? Theme.Border : _hover ? Theme.Hover : Theme.Surface2;
-                fg = Theme.Text; border = Theme.Border;
+                fg = Theme.Text; border = _hover ? Theme.Alpha(Theme.Accent, 150) : Theme.HudBorder;
                 break;
         }
         if (!Enabled) { fg = Theme.SubText; }
@@ -257,6 +352,9 @@ public class Card : Panel
     public Color? Stripe { get; set; }
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Color? BorderColor { get; set; }
+    /// <summary>Cantoneiras claras nos cantos (tema CyberHUD).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Corners { get; set; } = true;
     /// <summary>Cor que tinge levemente o fundo do cartão (null = fundo normal).</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Color? Glow { get => _glow; set { _glow = value; Retint(this); Invalidate(); } }
@@ -310,20 +408,24 @@ public class Card : Panel
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Back);
+        Ui.ClearBg(g, this, Theme.Back);
         Ui.Smooth(g);
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        if (Corners) r = new RectangleF(1.5f, 1.5f, Width - 3.5f, Height - 3.5f);
         using var path = Ui.Round(r, Radius);
         using (var b = new SolidBrush(FillColor)) g.FillPath(b, path);
-        var bc = BorderColor ?? (Glow is Color gb2 ? Theme.Mix(Theme.Border, gb2, Theme.Dark ? .35f : .25f) : Theme.Border);
+        var tint = Stripe ?? Glow;
+        var bc = BorderColor ?? (tint is Color gb2 ? Theme.Mix(Theme.HudBorder, gb2, Theme.Dark ? .45f : .3f) : Theme.HudBorder);
         using (var p = new Pen(bc, BorderColor.HasValue ? 1.6f : 1f)) g.DrawPath(p, path);
         if (Stripe is Color sc)
         {
+            // Borda esquerda acesa na cor do cartão (como no CyberHUD)
             var st = g.Save();
-            g.SetClip(path);
-            using (var sb = new SolidBrush(sc)) g.FillRectangle(sb, 0, 0, 3.5f, Height);
+            g.SetClip(new RectangleF(0, 0, Radius + 2, Height));
+            using (var sp = new Pen(sc, 2f)) g.DrawPath(sp, path);
             g.Restore(st);
         }
+        if (Corners) Ui.HudCorners(g, r, Radius, Theme.Alpha(BorderColor ?? Theme.HudCorner, 210));
     }
 }
 
@@ -365,11 +467,11 @@ public class Segmented : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Surface);
+        Ui.ClearBg(g, this, Theme.Surface);
         Ui.Smooth(g);
         using (var path = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 9))
         using (var b = new SolidBrush(Theme.Surface2))
-        using (var p = new Pen(Theme.Border))
+        using (var p = new Pen(Theme.HudBorder))
         { g.FillPath(b, path); g.DrawPath(p, path); }
         for (int i = 0; i < _items.Length; i++)
         {
@@ -381,12 +483,12 @@ public class Segmented : Control
                 if (on)
                 {
                     var ic = ItemColor(i);
-                    using (var eb = new SolidBrush(Theme.Mix(Theme.Elevated, ic, Theme.Dark ? .10f : .08f))) g.FillPath(eb, path);
-                    using (var ep = new Pen(Theme.Alpha(ic, Theme.Dark ? 110 : 140))) g.DrawPath(ep, path);
+                    using (var eb = new SolidBrush(Theme.Mix(Theme.Elevated, ic, Theme.Dark ? .24f : .16f))) g.FillPath(eb, path);
+                    using (var ep = new Pen(Theme.Alpha(ic, Theme.Dark ? 210 : 190), 1.2f)) g.DrawPath(ep, path);
                 }
                 else { using var hb = new SolidBrush(Theme.Hover); g.FillPath(hb, path); }
             }
-            TextRenderer.DrawText(g, _items[i], Font, Rectangle.Round(r), on ? Theme.Text : i == _hover ? Theme.Text : Theme.SubText,
+            TextRenderer.DrawText(g, _items[i], Font, Rectangle.Round(r), on ? (Theme.Dark ? Color.White : Theme.Text) : i == _hover ? Theme.Text : Theme.SubText,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }
@@ -408,13 +510,13 @@ public class Segmented : Control
     }
 }
 
-/// <summary>Item do menu lateral.</summary>
+/// <summary>Aba da barra de abas de baixo (ícone num quadradinho e o nome embaixo).</summary>
 public class NavItem : Control
 {
     bool _hover, _selected;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Icon2 Glyph { get; set; }
-    /// <summary>Cor do ícone deste item.</summary>
+    /// <summary>Cor do ícone desta aba.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Color Tint { get; set; } = Theme.Accent;
 
@@ -425,10 +527,10 @@ public class NavItem : Control
     {
         Text = text; Glyph = icon;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        Font = Ui.Semi(10.5f);
-        Height = 58;
+        Font = Ui.Semi(8.25f);
+        Size = new Size(84, 66);
         Cursor = Cursors.Hand;
-        Margin = new Padding(0, 4, 0, 4);
+        Margin = new Padding(2, 0, 2, 0);
     }
 
     protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
@@ -437,31 +539,31 @@ public class NavItem : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Theme.Sidebar);
+        Ui.ClearBg(g, this, Theme.Sidebar);
         Ui.Smooth(g);
-        var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        var bgc = Parent?.BackColor ?? Theme.Sidebar;
         if (_selected || _hover)
         {
-            using var path = Ui.Round(r, 12);
-            using (var b = new SolidBrush(_selected ? Theme.Mix(Theme.Elevated, Tint, Theme.Dark ? .07f : .06f) : Theme.Hover)) g.FillPath(b, path);
-            if (_selected)
-            {
-                using (var p = new Pen(Theme.Alpha(Tint, Theme.Dark ? 80 : 110))) g.DrawPath(p, path);
-                var st = g.Save(); g.SetClip(path);
-                using (var ab = new SolidBrush(Tint)) g.FillRectangle(ab, 0, 0, 3.5f, Height);
-                g.Restore(st);
-            }
+            using var path = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 12);
+            using (var b = new SolidBrush(_selected ? Theme.Mix(bgc, Tint, Theme.Dark ? .12f : .10f) : Theme.Hover)) g.FillPath(b, path);
+            if (_selected) { using var p = new Pen(Theme.Alpha(Tint, 120)); g.DrawPath(p, path); }
         }
-        // Quadradinho do ícone com fundo e borda na cor da aba
-        var ir = new RectangleF(14, (Height - 38) / 2f, 38, 38);
-        using (var ip = Ui.Round(ir, 10))
+        // Quadradinho do ícone
+        var ir = new RectangleF((Width - 34) / 2f, 7, 34, 34);
+        using (var ip = Ui.Round(ir, 9))
         {
-            using (var ib = new SolidBrush(Theme.Mix(_selected ? Theme.Elevated : Theme.Sidebar, Tint, Theme.Dark ? (_selected ? .22f : .13f) : .12f))) g.FillPath(ib, ip);
-            using (var bp = new Pen(Theme.Alpha(Tint, _selected ? 150 : 70))) g.DrawPath(bp, ip);
+            using (var ib = new SolidBrush(Theme.Mix(bgc, Tint, Theme.Dark ? (_selected ? .30f : .12f) : .12f))) g.FillPath(ib, ip);
+            using (var bp = new Pen(Theme.Alpha(Tint, _selected ? 220 : 80), _selected ? 1.4f : 1f)) g.DrawPath(bp, ip);
         }
-        Ui.DrawIcon(g, Glyph, new RectangleF(ir.X + 9.5f, ir.Y + 9.5f, 19, 19), Tint, 1.7f);
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(66, 0, Width - 66, Height), _selected ? Theme.Text : _hover ? Theme.Text : Theme.Mix(Theme.Text, Theme.SubText, .55f),
-            TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+        Ui.DrawIcon(g, Glyph, new RectangleF(ir.X + 8, ir.Y + 8, 18, 18), _selected ? Theme.Mix(Tint, Color.White, .25f) : Tint, 1.7f);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 43, Width, 16), _selected || _hover ? Theme.Text : Theme.SubText,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPadding);
+        if (_selected)
+        {
+            using var ub = new SolidBrush(Tint);
+            using var up = Ui.Round(new RectangleF(Width / 2f - 12, Height - 5, 24, 3), 1.5f);
+            g.FillPath(ub, up);
+        }
     }
 }
 
@@ -492,44 +594,192 @@ public class Gauge : Control
 
     public void SetSub(string sub) { if (SubCaption == sub) return; SubCaption = sub; Invalidate(); }
 
+    /// <summary>Desenha o próprio "ladrilho" escuro em volta (painel de telemetria).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Tile { get; set; }
+
     Color ArcColor(float v) => v >= 85 ? Theme.Danger : v >= 75 ? Theme.Warn : Tint;
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Surface);
+        Ui.ClearBg(g, this, Theme.Surface);
         Ui.Smooth(g);
+        var bgc = Parent?.BackColor ?? Theme.Surface;
+        if (Tile)
+        {
+            using var tp = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 10);
+            using (var tb = new SolidBrush(Theme.Surface2)) g.FillPath(tb, tp);
+            using (var tpen = new Pen(Theme.HudBorder)) g.DrawPath(tpen, tp);
+        }
         bool wide = Width > Height * 1.5f;
-        float s = (wide ? Height : Math.Min(Width, Height)) - 14;
-        var r = new RectangleF(wide ? 8 : (Width - s) / 2, 8, s, s);
-        float pw = Math.Max(6, s / 11f);
-        using (var bp = new Pen(Theme.Dark ? Color.FromArgb(22, 255, 255, 255) : Theme.Grid, pw) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        float s = wide ? Height - 18 : Math.Min(Width - 26, Height - 58);
+        s = Math.Max(30, s);
+        var r = wide ? new RectangleF(12, 9, s, s) : new RectangleF((Width - s) / 2f, 12, s, s);
+        float pw = Math.Max(5, s / 12f);
+        // Pontinhos em volta (régua)
+        using (var db = new SolidBrush(Theme.Alpha(Theme.SubText, Theme.Dark ? 55 : 80)))
+        {
+            float cx = r.X + s / 2, cy = r.Y + s / 2, rr = s / 2 + pw / 2 + 4;
+            for (int a = 135; a <= 405; a += 15)
+            {
+                double rad = a * Math.PI / 180;
+                g.FillEllipse(db, (float)(cx + rr * Math.Cos(rad)) - 1, (float)(cy + rr * Math.Sin(rad)) - 1, 2, 2);
+            }
+        }
+        using (var bp = new Pen(Theme.Dark ? Color.FromArgb(24, 255, 255, 255) : Theme.Grid, pw) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             g.DrawArc(bp, r, 135, 270);
         float? hv = _value is float vv && !float.IsNaN(vv) ? vv : null;
         if (hv is float v)
         {
             float frac = Math.Clamp((v - 20) / 80f, 0.01f, 1);
-            using var vp = new Pen(ArcColor(v), pw) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            var ac = ArcColor(v);
+            using var lg = new LinearGradientBrush(new RectangleF(r.X - pw, r.Y - pw, r.Width + pw * 2, r.Height + pw * 2), Theme.Mix(ac, Theme.Accent2, .55f), ac, 0f);
+            using var vp = new Pen(lg, pw) { StartCap = LineCap.Round, EndCap = LineCap.Round };
             g.DrawArc(vp, r, 135, 270 * frac);
         }
         string txt = hv is float t ? $"{t:0}°" : "—";
-        using var big = Ui.Mono(Math.Max(10, s / 4.6f));
-        TextRenderer.DrawText(g, txt, big, new Rectangle((int)r.X, (int)(r.Top + s * .30f), (int)s, (int)(s * .36f)), Theme.Text,
+        using var big = Ui.Hud(Math.Max(10, s / 4.4f));
+        TextRenderer.DrawText(g, txt, big, new Rectangle((int)r.X - 4, (int)(r.Top + s * .30f), (int)s + 8, (int)(s * .40f)), Theme.Text,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        using var cf = Ui.Hud(9.5f);
+        using var sf = Ui.Mono(7.5f);
         if (wide)
         {
             int x = (int)(r.Right + 18);
-            using var cf = Ui.Semi(12f);
-            TextRenderer.DrawText(g, Caption, cf, new Point(x, (int)(Height / 2f - 24)), Theme.Text, TextFormatFlags.NoPadding);
-            using var sf = Ui.Mono(9.5f);
-            TextRenderer.DrawText(g, SubCaption, sf, new Point(x + 1, (int)(Height / 2f + 2)), Tint, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, Caption.ToUpperInvariant(), cf, new Point(x, (int)(Height / 2f - 20)), Theme.Text, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, SubCaption, sf, new Point(x + 1, (int)(Height / 2f + 4)), Tint, TextFormatFlags.NoPadding);
         }
         else
         {
-            using var small = Ui.Semi(8.5f);
-            TextRenderer.DrawText(g, Caption, small, new Rectangle(0, (int)(r.Top + s * .66f), Width, 18), Tint,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            int y = (int)(r.Bottom + 4);
+            TextRenderer.DrawText(g, Caption.ToUpperInvariant(), cf, new Rectangle(0, y, Width, 18), Theme.Text,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, SubCaption, sf, new Rectangle(2, y + 18, Width - 4, 16), Tint,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         }
+    }
+}
+
+/// <summary>Título de cartão no estilo CyberHUD: bolinha, TÍTULO EM CAIXA ALTA, linha técnica embaixo e selo à direita.</summary>
+public class HudTitle : Control
+{
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Sub { get; set; } = "";
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Badge { get; set; } = "";
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color? Dot { get; set; }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color BadgeColor { get; set; } = Theme.Accent;
+
+    public HudTitle(string title, string sub = "")
+    {
+        Text = title; Sub = sub;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Height = string.IsNullOrEmpty(sub) ? 26 : 42;
+        Margin = new Padding(0, 0, 0, 6);
+    }
+
+    public void Set(string sub, string? badge = null)
+    {
+        if (Sub == sub && (badge == null || Badge == badge)) return;
+        Sub = sub; if (badge != null) Badge = badge; Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Ui.ClearBg(g, this, Theme.Surface);
+        Ui.Smooth(g);
+        int x = 0;
+        if (Dot is Color dc)
+        {
+            using (var gb = new SolidBrush(Theme.Alpha(dc, 50))) g.FillEllipse(gb, 0, 3, 12, 12);
+            using (var db = new SolidBrush(dc)) g.FillEllipse(db, 2.5f, 5.5f, 7, 7);
+            x = 18;
+        }
+        int right = Width;
+        if (!string.IsNullOrEmpty(Badge))
+        {
+            using var bf = Ui.Mono(7.25f);
+            var bs = TextRenderer.MeasureText(Badge, bf);
+            var br = new RectangleF(Width - bs.Width - 14.5f, 1.5f, bs.Width + 12, 19);
+            using (var bpth = Ui.Round(br, 4))
+            {
+                using (var bb = new SolidBrush(Theme.Alpha(BadgeColor, 26))) g.FillPath(bb, bpth);
+                using (var bp = new Pen(Theme.Alpha(BadgeColor, 120))) g.DrawPath(bp, bpth);
+            }
+            TextRenderer.DrawText(g, Badge, bf, Rectangle.Round(br), BadgeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            right = (int)br.X - 8;
+        }
+        using var tf = Ui.Hud(10.5f);
+        TextRenderer.DrawText(g, Text.ToUpperInvariant(), tf, new Rectangle(x, 0, Math.Max(10, right - x), 20), Theme.Text,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        if (!string.IsNullOrEmpty(Sub))
+        {
+            using var sf = Ui.Mono(7.5f, false);
+            TextRenderer.DrawText(g, Sub, sf, new Rectangle(x == 0 ? 0 : x, 22, Math.Max(10, right - x), 16), Theme.SubText,
+                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        }
+    }
+}
+
+/// <summary>Linha pequena com o histórico recente (ex.: RPM dos últimos 30 s).</summary>
+public class Sparkline : Control
+{
+    readonly float[] _vals;
+    int _count, _head;
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color Tint { get; set; } = Theme.Accent;
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Caption { get; set; } = "HISTÓRICO 30S";
+
+    public Sparkline(int capacity = 30)
+    {
+        _vals = new float[capacity];
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Size = new Size(110, 38);
+    }
+
+    public void Push(float? v)
+    {
+        _vals[_head] = v is float f && !float.IsNaN(f) ? f : float.NaN;
+        _head = (_head + 1) % _vals.Length;
+        if (_count < _vals.Length) _count++;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Ui.ClearBg(g, this, Theme.Surface);
+        Ui.Smooth(g);
+        var plot = new RectangleF(1, 4, Width - 2, Height - 20);
+        using (var cf = Ui.Mono(6.75f, false))
+            TextRenderer.DrawText(g, Caption, cf, new Rectangle(0, Height - 14, Width, 14), Theme.Alpha(Theme.SubText, 255), TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
+        if (_count < 2) { using var lp = new Pen(Theme.Alpha(Tint, 120), 1.5f); g.DrawLine(lp, plot.Left, plot.Bottom - 2, plot.Right, plot.Bottom - 2); return; }
+        float lo = float.MaxValue, hi = float.MinValue;
+        for (int i = 0; i < _count; i++)
+        {
+            float v = _vals[(_head - _count + i + _vals.Length) % _vals.Length];
+            if (float.IsNaN(v)) continue;
+            lo = Math.Min(lo, v); hi = Math.Max(hi, v);
+        }
+        if (lo > hi) return;
+        float span = Math.Max(hi - lo, Math.Max(40, hi * 0.08f));
+        float mid = (hi + lo) / 2; lo = mid - span / 2; hi = mid + span / 2;
+        var pts = new List<PointF>();
+        for (int i = 0; i < _count; i++)
+        {
+            float v = _vals[(_head - _count + i + _vals.Length) % _vals.Length];
+            if (float.IsNaN(v)) continue;
+            float x = plot.Left + plot.Width * (i + (_vals.Length - _count)) / (_vals.Length - 1f);
+            pts.Add(new PointF(x, plot.Bottom - (v - lo) / (hi - lo) * plot.Height));
+        }
+        if (pts.Count < 2) return;
+        using var pen = new Pen(Tint, 1.6f) { LineJoin = LineJoin.Round };
+        g.DrawLines(pen, pts.ToArray());
     }
 }
 
@@ -558,7 +808,7 @@ public class PercentBar : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Surface);
+        Ui.ClearBg(g, this, Theme.Surface);
         Ui.Smooth(g);
         var r = new RectangleF(0, 0, Width - 1, Height - 1);
         using (var path = Ui.Round(r, Height / 2f)) using (var b = new SolidBrush(Theme.Grid)) g.FillPath(b, path);
@@ -594,7 +844,7 @@ public class Pill : Control
     public Pill()
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        Font = Ui.Semi(8.5f);
+        Font = Ui.Mono(8f);
         Height = 24;
     }
 
@@ -611,7 +861,7 @@ public class Pill : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Surface);
+        Ui.ClearBg(g, this, Theme.Surface);
         Ui.Smooth(g);
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using var path = Ui.Round(r, Height / 2f);
@@ -648,32 +898,50 @@ public class Slider : Control
     }
 
     float Frac => _max == _min ? 0 : (_value - _min) / (float)(_max - _min);
+    /// <summary>Cor das células acesas.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color Tint { get; set; } = Theme.Accent;
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Parent?.BackColor ?? Theme.Surface);
+        Ui.ClearBg(g, this, Theme.Surface);
         Ui.Smooth(g);
-        float pad = 9, y = Height / 2f;
-        var track = new RectangleF(pad, y - 3, Width - pad * 2, 6);
-        using (var path = Ui.Round(track, 3)) using (var b = new SolidBrush(Theme.Grid)) g.FillPath(b, path);
-        float x = pad + track.Width * Frac;
-        if (x > pad + 1)
+        // Matriz de células (clique ou arraste), como no CyberHUD
+        const int cells = 20;
+        float pad = 9, gap = 4;
+        float cw = (Width - pad * 2 - gap * (cells - 1)) / cells;
+        if (cw < 2) return;
+        var ch = Math.Max(8, Height - 8);
+        float y0 = (Height - ch) / 2f;
+        // Células contam de 0 ao máximo (o mínimo da ventoinha só limita até onde dá para baixar)
+        float lit = (_min >= 0 && _max > 0 ? _value / (float)_max : Frac) * cells;
+        using var off = new SolidBrush(Theme.Surface2);
+        using var offPen = new Pen(Theme.HudBorder);
+        for (int i = 0; i < cells; i++)
         {
-            var fill = new RectangleF(pad, y - 3, x - pad, 6);
-            using var path = Ui.Round(fill, 3);
-            using var lg = new LinearGradientBrush(new RectangleF(pad, 0, track.Width, 6), Theme.Accent, Theme.Accent2, LinearGradientMode.Horizontal);
+            var cr = new RectangleF(pad + i * (cw + gap), y0, cw, ch);
+            using var path = Ui.Round(cr, 3);
+            float amount = Math.Clamp(lit - i, 0, 1);
+            if (amount <= 0.05f) { g.FillPath(off, path); g.DrawPath(offPen, path); continue; }
+            var on = Theme.Mix(Theme.Surface2, Tint, .25f + .75f * amount);
+            using var lg = new LinearGradientBrush(cr, Theme.Mix(on, Color.White, .18f * amount), on, 90f);
             g.FillPath(lg, path);
+            using var bp = new Pen(Theme.Alpha(Tint, (int)(90 + 140 * amount)));
+            g.DrawPath(bp, path);
         }
-        using (var tb = new SolidBrush(Color.White)) g.FillEllipse(tb, x - 8, y - 8, 16, 16);
-        using (var tp = new Pen(Theme.Accent, 2.5f)) g.DrawEllipse(tp, x - 8, y - 8, 16, 16);
+        if (Focused && ShowFocusCues)
+        {
+            using var fp = new Pen(Theme.Alpha(Tint, 120)) { DashStyle = DashStyle.Dot };
+            g.DrawRectangle(fp, 1, 1, Width - 3, Height - 3);
+        }
     }
 
     void SetFromX(int px)
     {
         float pad = 9;
         float f = Math.Clamp((px - pad) / (Width - pad * 2), 0, 1);
-        Value = (int)Math.Round(_min + f * (_max - _min));
+        Value = _min >= 0 ? (int)Math.Round(f * _max) : (int)Math.Round(_min + f * (_max - _min));
     }
 
     protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Focus(); _drag = true; SetFromX(e.X); }
@@ -734,7 +1002,7 @@ public class NiceCombo : ComboBox
         using (var ap = new Pen(Theme.SubText, 1.6f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
             g.DrawLines(ap, new[] { new PointF(cx - 4, cy - 2), new PointF(cx, cy + 2), new PointF(cx + 4, cy - 2) });
         using var path = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 6);
-        using var p = new Pen(Focused || DroppedDown ? Theme.Accent : Theme.Border);
+        using var p = new Pen(Focused || DroppedDown ? Theme.Accent : Theme.HudBorder);
         g.DrawPath(p, path);
     }
 }

@@ -4,20 +4,20 @@ public static class Theme
 {
     public static bool Dark { get; set; }
 
-    public static Color Back => Dark ? Color.FromArgb(11, 14, 20) : Color.FromArgb(244, 246, 250);
-    public static Color Sidebar => Dark ? Color.FromArgb(14, 17, 24) : Color.White;
-    public static Color Surface => Dark ? Color.FromArgb(18, 22, 32) : Color.White;
+    public static Color Back => Dark ? Color.FromArgb(5, 8, 15) : Color.FromArgb(244, 246, 250);
+    public static Color Sidebar => Dark ? Color.FromArgb(8, 12, 21) : Color.White;
+    public static Color Surface => Dark ? Color.FromArgb(10, 15, 26) : Color.White;
     /// <summary>Fundo de campos e botões dentro dos cartões.</summary>
-    public static Color Surface2 => Dark ? Color.FromArgb(11, 15, 23) : Color.FromArgb(240, 242, 247);
-    public static Color Hover => Dark ? Color.FromArgb(28, 34, 48) : Color.FromArgb(229, 233, 241);
+    public static Color Surface2 => Dark ? Color.FromArgb(7, 11, 20) : Color.FromArgb(240, 242, 247);
+    public static Color Hover => Dark ? Color.FromArgb(19, 30, 46) : Color.FromArgb(229, 233, 241);
     public static Color Bar => Sidebar;
-    public static Color Border => Dark ? Color.FromArgb(34, 39, 50) : Color.FromArgb(227, 231, 239);
+    public static Color Border => Dark ? Color.FromArgb(27, 41, 58) : Color.FromArgb(227, 231, 239);
     public static Color Text => Dark ? Color.FromArgb(241, 245, 249) : Color.FromArgb(23, 26, 33);
     public static Color SubText => Dark ? Color.FromArgb(148, 163, 184) : Color.FromArgb(102, 112, 133);
-    public static Color Grid => Dark ? Color.FromArgb(30, 35, 46) : Color.FromArgb(234, 237, 243);
+    public static Color Grid => Dark ? Color.FromArgb(22, 32, 46) : Color.FromArgb(234, 237, 243);
     public static Color Accent => Dark ? Color.FromArgb(56, 189, 248) : Color.FromArgb(2, 132, 199);
     /// <summary>Superfície um pouco mais clara (item selecionado, botões de destaque).</summary>
-    public static Color Elevated => Dark ? Color.FromArgb(22, 27, 38) : Color.FromArgb(232, 238, 247);
+    public static Color Elevated => Dark ? Color.FromArgb(14, 22, 36) : Color.FromArgb(232, 238, 247);
     /// <summary>Segunda cor do degradê de destaque.</summary>
     public static Color Accent2 => Dark ? Color.FromArgb(59, 130, 246) : Color.FromArgb(37, 99, 235);
     public static Color Warn => Color.FromArgb(245, 158, 11);
@@ -33,13 +33,21 @@ public static class Theme
     /// <summary>Fonte de números (largura fixa, como num painel).</summary>
     public static readonly string FontMono = HasFont("Cascadia Mono") ? "Cascadia Mono" : "Consolas";
     public static readonly string FontSemibold = HasFont("Segoe UI Variable Text Semibold") ? "Segoe UI Variable Text Semibold" : "Segoe UI Semibold";
+    /// <summary>Fonte dos títulos e números grandes no estilo painel (CyberHUD). A Bahnschrift vem no Windows 10/11.</summary>
+    public static readonly string FontHud = HasFont("Bahnschrift") ? "Bahnschrift" : FontSemibold;
+
+    /// <summary>Linhas do quadriculado do fundo e cor da borda "HUD" dos cartões.</summary>
+    public static Color HudGrid => Dark ? Color.FromArgb(12, 20, 32) : Color.FromArgb(232, 237, 245);
+    public static Color HudBorder => Dark ? Color.FromArgb(25, 52, 72) : Color.FromArgb(200, 214, 230);
+    /// <summary>Cantoneiras claras nos cantos dos cartões.</summary>
+    public static Color HudCorner => Dark ? Color.FromArgb(200, 225, 240) : Color.FromArgb(90, 120, 150);
 
     /// <summary>Cores das séries dos gráficos.</summary>
     public static readonly Color[] Series =
     {
-        Color.FromArgb(79, 140, 255), Color.FromArgb(255, 128, 64), Color.FromArgb(62, 207, 142),
-        Color.FromArgb(240, 90, 90), Color.FromArgb(245, 190, 40), Color.FromArgb(40, 200, 215),
-        Color.FromArgb(200, 170, 120), Color.FromArgb(150, 150, 165), Color.FromArgb(130, 210, 60),
+        Color.FromArgb(56, 189, 248), Color.FromArgb(248, 90, 100), Color.FromArgb(16, 185, 129),
+        Color.FromArgb(245, 158, 11), Color.FromArgb(251, 146, 60), Color.FromArgb(45, 212, 191),
+        Color.FromArgb(96, 165, 250), Color.FromArgb(148, 163, 184), Color.FromArgb(132, 204, 22),
     };
 
     // ===== Paleta colorida (v3.0) =====
@@ -56,7 +64,7 @@ public static class Theme
     /// <summary>Cor de cada tipo de componente.</summary>
     public static Color Cpu => Sky;
     public static Color Gpu => Lime;
-    public static Color Board => Lime;
+    public static Color Board => Yellow;
     public static Color Drive => Blue;
 
     /// <summary>Cor de cada modo da ventoinha.</summary>

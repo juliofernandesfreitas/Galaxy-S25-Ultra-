@@ -27,7 +27,7 @@ public class GpuOcPage : Panel
     readonly CheckBox _useFan = new() { Text = "Usar também a curva sugerida para a ventoinha da placa de vídeo", AutoSize = true, ForeColor = Theme.Text, Visible = false, Margin = new Padding(0, 0, 0, 6) };
     readonly NiceButton _start = new("Testar e aplicar", NiceButton.Kind.Primary, Icon2.Play) { Height = 36, Visible = false };
     readonly Card _testCard = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 14), Visible = false };
-    readonly Label _testTitle = new() { AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 4) };
+    readonly Label _testTitle = new() { AutoSize = true, Font = Ui.Hud(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 4) };
     readonly Label _testMsg = new() { AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 6) };
     readonly PercentBar _bar = new() { Width = 600, Margin = new Padding(0, 2, 0, 8) };
     readonly TextBox _log = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Height = 120, Width = 700, BorderStyle = BorderStyle.None };
@@ -56,7 +56,7 @@ public class GpuOcPage : Panel
         P.EnsureDefaults();
         BackColor = Theme.Back;
         AutoScroll = true;
-        Padding = new Padding(24, 0, 24, 18);
+        Padding = new Padding(16, 14, 16, 18);
         _stack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Back };
         Controls.Add(_stack);
         Resize += (_, _) => FitWidths();
@@ -174,7 +174,7 @@ public class GpuOcPage : Panel
 
     static Card NewCard(Color? stripe) => new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 14), Stripe = stripe };
     static FlowLayoutPanel Flow() => new() { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface };
-    static Label Title(string t) => new() { Text = t, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 4) };
+    static Label Title(string t) => new() { Text = t, AutoSize = true, Font = Ui.Hud(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 4) };
     static Label Para(string t, int w) => new() { Text = t, AutoSize = true, MaximumSize = new Size(w, 0), ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 8) };
 
     void FitWidths()
