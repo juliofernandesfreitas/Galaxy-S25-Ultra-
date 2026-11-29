@@ -665,7 +665,7 @@ public class SessionsPage : Panel
 
         _stack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Back };
         Controls.Add(_stack);
-        Resize += (_, _) => FitWidths();
+        Resize += (_, _) => { Ui.CenterPadding(this); FitWidths(); };
 
         // ---- Opções ----
         var opt = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 14) };

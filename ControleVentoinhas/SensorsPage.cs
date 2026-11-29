@@ -22,7 +22,7 @@ public class SensorsPage : Panel
 
         var stack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Back };
         Controls.Add(stack);
-        Resize += (_, _) => { foreach (Control c in stack.Controls) c.MinimumSize = new Size(Math.Max(700, ClientSize.Width - Padding.Horizontal - 4), 0); };
+        Resize += (_, _) => { Ui.CenterPadding(this); foreach (Control c in stack.Controls) c.MinimumSize = new Size(Math.Max(700, ClientSize.Width - Padding.Horizontal - 4), 0); };
 
         var intro = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 14) };
         intro.Controls.Add(new Label

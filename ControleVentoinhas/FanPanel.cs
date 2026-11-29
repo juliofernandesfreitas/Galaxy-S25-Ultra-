@@ -21,6 +21,7 @@ public class FanPanel : Card
     readonly Label _rpm = new() { AutoSize = true, Font = Ui.Hud(19f), TextAlign = ContentAlignment.MiddleRight };
     readonly Pill _status = new();
     readonly Sparkline _spark = new();
+    readonly Chip _tag = new();
     readonly PercentBar _bar = new() { Height = 6, Margin = new Padding(0, 6, 0, 10) };
 
     // Títulos das seções (tema CyberHUD)
@@ -91,7 +92,9 @@ public class FanPanel : Card
         _zeroOn.ForeColor = Theme.Text;
 
         // Cabeçalho: ícone, nome, rotação e status
-        _head.Controls.AddRange(new Control[] { _badge, _name, _sub, _spark, _rpm, _status });
+        _head.Controls.AddRange(new Control[] { _badge, _name, _tag, _sub, _spark, _rpm, _status });
+        _tag.Text = TagText();
+        _tag.BackColor = Theme.Surface;
 
         _modeRow.Controls.AddRange(new Control[] { _mode, _modeSpacer, _advBtn, _identify, _hide });
         _modeRow.Margin = new Padding(0, 10, 0, 0);
@@ -201,7 +204,7 @@ public class FanPanel : Card
 
     void Wire()
     {
-        _name.TextChanged += (_, _) => { if (_loading) return; _fan.Info.Name = _name.Text; _save(); };
+        _name.TextChanged += (_, _) => { LayoutName(); if (_loading) return; _fan.Info.Name = _name.Text; _save(); };
         _mode.SelectedIndexChanged += (_, _) =>
         {
             if (_loading) return;
@@ -436,7 +439,8 @@ public class FanPanel : Card
         var sz = TextRenderer.MeasureText(_rpm.Text, _rpm.Font);
         _rpm.Location = new Point(right - _status.Width - 14 - sz.Width, 5);
         _spark.Location = new Point(_rpm.Left - 18 - _spark.Width, 2);
-        _spark.Visible = _spark.Left > _name.Right + 10;
+        LayoutName();
+        _spark.Visible = _spark.Left > (_tag.Visible ? _tag.Right : _name.Right) + 10;
     }
 
     void FitHeight()
@@ -477,6 +481,27 @@ public class FanPanel : Card
         if (!r.Calibrating && _calBtn.Text != "Calibrar" && _hw.Latest.Fans[_fan.Index].Calibrating == false && _calInfo.Text == "Calibrando…") _calBtn.Text = "Calibrar";
         var state = (r.Alert, r.Applied != null);
         if (state != _lastState) { _lastState = state; BorderColor = r.Alert ? Theme.Danger : null; Stripe = r.Alert ? Theme.Danger : FanAccent; Invalidate(); }
+    }
+
+    /// <summary>Nome do tamanho do texto, com a etiqueta logo depois (o nome continua editável).</summary>
+    void LayoutName()
+    {
+        int tw = TextRenderer.MeasureText(string.IsNullOrEmpty(_name.Text) ? "M" : _name.Text, _name.Font).Width + 8;
+        _name.Width = Math.Clamp(tw, 60, 300);
+        _tag.Location = new Point(_name.Right + 6, 5);
+        _tag.Visible = _tag.Width > 0;
+    }
+
+    /// <summary>Etiqueta ao lado do nome: modelo da placa de vídeo ou o canal da placa-mãe.</summary>
+    string TagText()
+    {
+        if (_fan.IsGpu)
+        {
+            var n = _hw.GpuTemp?.Hardware.Name ?? "";
+            foreach (var p in new[] { "NVIDIA GeForce ", "NVIDIA ", "AMD Radeon ", "AMD " }) if (n.StartsWith(p)) n = n[p.Length..];
+            return n.Trim();
+        }
+        return (_fan.ControlSensor.Name ?? "").Replace("Fan Control", "Canal").Trim();
     }
 
     /// <summary>Cor própria desta ventoinha (faixa lateral, ícone e brilho).</summary>

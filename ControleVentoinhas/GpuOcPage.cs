@@ -59,7 +59,7 @@ public class GpuOcPage : Panel
         Padding = new Padding(16, 14, 16, 18);
         _stack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Back };
         Controls.Add(_stack);
-        Resize += (_, _) => FitWidths();
+        Resize += (_, _) => { Ui.CenterPadding(this); FitWidths(); };
 
         _t = GpuTuners.Detect(_hw.GpuTemp?.Hardware.Name, out _why);
 

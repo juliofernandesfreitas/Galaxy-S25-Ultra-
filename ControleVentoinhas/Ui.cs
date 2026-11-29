@@ -62,6 +62,16 @@ public static class Ui
 
     public static bool IsHud(Control? c) => c != null && HudSet.Contains(c);
 
+    /// <summary>Largura máxima do conteúdo das abas (no monitor largo o conteúdo fica centralizado, como no CyberHUD).</summary>
+    public const int MaxContent = 1600;
+
+    /// <summary>Ajusta o Padding da esquerda/direita para centralizar o conteúdo em até MaxContent de largura.</summary>
+    public static void CenterPadding(Control c)
+    {
+        int side = Math.Max(16, (c.ClientSize.Width - MaxContent) / 2);
+        if (c.Padding.Left != side || c.Padding.Right != side) c.Padding = new Padding(side, c.Padding.Top, side, c.Padding.Bottom);
+    }
+
     /// <summary>Limpa o fundo de um controle: com o HUD se o pai for HUD, senão com a cor do pai.</summary>
     public static void ClearBg(Graphics g, Control c, Color fallback)
     {
@@ -722,6 +732,35 @@ public class HudTitle : Control
             TextRenderer.DrawText(g, Sub, sf, new Rectangle(x == 0 ? 0 : x, 22, Math.Max(10, right - x), 16), Theme.SubText,
                 TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         }
+    }
+}
+
+/// <summary>Etiqueta pequena ao lado do nome (ex.: canal da placa ou modelo da placa de vídeo).</summary>
+public class Chip : Control
+{
+    public Chip()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Font = Ui.Mono(7.25f, false);
+        Height = 20;
+    }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        base.OnTextChanged(e);
+        Width = string.IsNullOrEmpty(Text) ? 0 : TextRenderer.MeasureText(Text, Font).Width + 12;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Ui.ClearBg(g, this, Theme.Surface);
+        Ui.Smooth(g);
+        using var path = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 4);
+        using (var b = new SolidBrush(Theme.Surface2)) g.FillPath(b, path);
+        using (var p = new Pen(Theme.HudBorder)) g.DrawPath(p, path);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, Width, Height), Theme.SubText, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     }
 }
 

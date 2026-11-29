@@ -44,7 +44,7 @@ public class RemotePanel : FlowLayoutPanel
 
         var hint = new Label
         {
-            AutoSize = true, ForeColor = Theme.SubText, MaximumSize = new Size(560, 0), Margin = new Padding(0, 6, 0, 0),
+            AutoSize = true, ForeColor = Theme.SubText, MaximumSize = new Size(440, 0), Margin = new Padding(0, 6, 0, 0),
             Text = "No app do celular, escolha este PC (ou digite o endereço acima) e digite o código. " +
                    "Cada código vale para um celular. Se não conectar, confira se a rede do Windows está marcada como Privada."
         };

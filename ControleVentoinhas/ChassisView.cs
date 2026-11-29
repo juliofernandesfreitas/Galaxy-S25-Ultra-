@@ -97,8 +97,9 @@ public class ChassisView : Control
 
         // Caixas da CPU e da GPU
         float innerL = inBar.Right + 14, innerR = outBar.X - 14, innerW = innerR - innerL;
-        var cpuBox = new RectangleF(innerL + innerW * .5f - Math.Min(140, innerW - 10) / 2, cas.Y + cas.Height * .14f, Math.Min(140, innerW - 10), 64);
-        var gpuBox = new RectangleF(innerL + innerW * .5f - Math.Min(170, innerW) / 2 - 4, cpuBox.Bottom + Math.Max(18, cas.Height * .12f), Math.Min(170, innerW), 50);
+        float cpuW = Math.Clamp(innerW * .46f, Math.Min(120, innerW - 10), 200), gpuW = Math.Clamp(innerW * .66f, Math.Min(150, innerW), 270);
+        var cpuBox = new RectangleF(innerL + innerW * .5f - cpuW / 2, cas.Y + cas.Height * .14f, cpuW, 68);
+        var gpuBox = new RectangleF(innerL + innerW * .5f - gpuW / 2 - 4, cpuBox.Bottom + Math.Max(18, cas.Height * .14f), gpuW, 52);
         if (gpuBox.Bottom > cas.Bottom - 8) gpuBox.Y = cas.Bottom - 8 - gpuBox.Height;
 
         Flow(g, new PointF(inBar.Right + 2, cpuBox.Y + cpuBox.Height / 2), new PointF(cpuBox.X - 2, cpuBox.Y + cpuBox.Height / 2), Theme.Sky);
@@ -176,5 +177,73 @@ public class ChassisView : Control
         TextRenderer.DrawText(g, line1, mf, new Rectangle((int)r.X + 4, y + 20, (int)r.Width - 8, 16), c, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         if (line2 != null)
             TextRenderer.DrawText(g, line2, mf, new Rectangle((int)r.X + 4, y + 38, (int)r.Width - 8, 16), Theme.SubText, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+    }
+}
+
+/// <summary>
+/// Barras "carga vs dissipação": rotação/% de cada ventoinha e temperatura da CPU e da GPU (só leituras reais).
+/// </summary>
+public class LoadBars : Control
+{
+    readonly List<(string label, string value, float frac, Color color)> _rows = new();
+    const int RowH = 36;
+
+    public LoadBars()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Size = new Size(300, 180);
+    }
+
+    public int RowCount => _rows.Count;
+    public int PreferredHeight => Math.Max(1, _rows.Count) * RowH + 4;
+
+    public void Update(HardwareSnapshot snap, HardwareService hw, AppConfig cfg)
+    {
+        _rows.Clear();
+        foreach (var f in hw.Fans)
+        {
+            if (f.Index >= snap.Fans.Length || !f.Info.Visible) continue;
+            var r = snap.Fans[f.Index];
+            float? pct = r.Applied ?? r.ControlPercent;
+            string mode = r.Applied != null ? "controlada" : "BIOS";
+            string val = (r.Rpm is float rpm ? $"{rpm:0} RPM" : "— RPM") + (pct is float p ? $" · {p:0}%" : "");
+            _rows.Add(($"{f.Info.Name} ({mode})", val, pct is float pp ? pp / 100f : 0, f.IsGpu ? Theme.Gpu : Theme.FanColor(f.Index)));
+        }
+        string cpu = hw.CpuTemp?.Hardware.Name ?? "CPU", gpu = hw.GpuTemp?.Hardware.Name ?? "GPU";
+        foreach (var pre in new[] { "AMD ", "NVIDIA GeForce ", "NVIDIA " })
+        {
+            if (cpu.StartsWith(pre)) cpu = cpu[pre.Length..];
+            if (gpu.StartsWith(pre)) gpu = gpu[pre.Length..];
+        }
+        _rows.Add(($"Carga térmica CPU ({cpu})", snap.Cpu is float c ? $"{c:0}°C" : "—", snap.Cpu is float c2 ? Math.Clamp((c2 - 20) / 80f, 0, 1) : 0, Theme.Cpu));
+        _rows.Add(($"Carga térmica GPU ({gpu})", snap.Gpu is float g ? $"{g:0}°C" : "—", snap.Gpu is float g2 ? Math.Clamp((g2 - 20) / 80f, 0, 1) : 0, Theme.Orange));
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Ui.ClearBg(g, this, Theme.Surface);
+        Ui.Smooth(g);
+        if (Width < 60) return;
+        using var lf = Ui.Semi(8.5f);
+        using var vf = Ui.Mono(8f);
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            var (label, value, frac, color) = _rows[i];
+            int y = i * RowH;
+            var vs = TextRenderer.MeasureText(value, vf);
+            TextRenderer.DrawText(g, value, vf, new Point(Width - vs.Width, y + 2), color, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, label, lf, new Rectangle(0, y + 1, Math.Max(10, Width - vs.Width - 10), 18), Theme.Text, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+            var track = new RectangleF(0, y + 21, Width - 1, 5);
+            using (var tp = Ui.Round(track, 2.5f)) using (var tb = new SolidBrush(Theme.Grid)) g.FillPath(tb, tp);
+            if (frac > 0.005f)
+            {
+                var fill = new RectangleF(0, y + 21, Math.Max(5, (Width - 1) * Math.Clamp(frac, 0, 1)), 5);
+                using var fp = Ui.Round(fill, 2.5f);
+                using var fb = new SolidBrush(color);
+                g.FillPath(fb, fp);
+            }
+        }
     }
 }
