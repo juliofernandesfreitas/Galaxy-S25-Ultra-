@@ -38,6 +38,42 @@ public static class Theme
         Color.FromArgb(240, 80, 140), Color.FromArgb(150, 150, 165), Color.FromArgb(130, 210, 60),
     };
 
+    // ===== Paleta colorida (v3.0) =====
+    static Color C(int r, int g, int b) => Color.FromArgb(r, g, b);
+    public static Color Blue => Dark ? C(77, 148, 255) : C(37, 110, 245);
+    public static Color Violet => Dark ? C(167, 115, 255) : C(124, 77, 240);
+    public static Color Teal => Dark ? C(34, 211, 200) : C(13, 160, 160);
+    public static Color Orange => Dark ? C(255, 140, 66) : C(234, 108, 20);
+    public static Color Pink => Dark ? C(244, 98, 170) : C(214, 51, 132);
+    public static Color Lime => Dark ? C(120, 220, 90) : C(70, 170, 40);
+    public static Color Yellow => Dark ? C(250, 204, 21) : C(202, 150, 0);
+    public static Color Red => Dark ? C(248, 90, 100) : C(220, 50, 70);
+    public static Color Slate => Dark ? C(148, 163, 184) : C(100, 116, 139);
+
+    /// <summary>Cor de cada tipo de componente.</summary>
+    public static Color Cpu => Blue;
+    public static Color Gpu => Lime;
+    public static Color Board => Orange;
+    public static Color Drive => Violet;
+
+    /// <summary>Cor de cada modo da ventoinha.</summary>
+    public static Color ModeAuto => Teal;
+    public static Color ModeManual => Orange;
+    public static Color ModeCurve => Violet;
+
+    /// <summary>Cor própria de cada ventoinha (pela posição).</summary>
+    public static Color FanColor(int i) => (i % 6) switch { 0 => Blue, 1 => Violet, 2 => Teal, 3 => Orange, 4 => Pink, _ => Lime };
+
+    /// <summary>Degradê verde → amarelo → laranja → vermelho (0 a 1).</summary>
+    public static Color Ramp(float t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        Color g = Good, y = Yellow, o = Orange, r = Red;
+        return t < .4f ? Mix(g, y, t / .4f) : t < .7f ? Mix(y, o, (t - .4f) / .3f) : Mix(o, r, (t - .7f) / .3f);
+    }
+    /// <summary>Cor contínua pela temperatura (35 °C verde, 85 °C vermelho).</summary>
+    public static Color HeatSmooth(float? t) => t is float v ? Ramp((v - 35) / 50f) : SubText;
+
     public static Color Heat(float? t) => t switch
     {
         null => SubText,

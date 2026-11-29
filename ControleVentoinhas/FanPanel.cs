@@ -69,6 +69,8 @@ public class FanPanel : Card
     {
         _fan = fan; _hw = hw; _cfg = cfg; _save = save;
         Radius = 14;
+        Stripe = FanAccent; Glow = FanAccent; _badge.Tint = FanAccent;
+        _mode.ItemColors = new[] { Theme.ModeAuto, Theme.ModeManual, Theme.ModeCurve };
         ForeColor = Theme.Text;
         Font = Ui.F(9f);
         _name.BackColor = Theme.Surface; _name.ForeColor = Theme.Text;
@@ -417,10 +419,10 @@ public class FanPanel : Card
         string pct = r.Applied is float a ? $"{a:0}%" : r.ControlPercent is float v ? $"{v:0}% (BIOS)" : "";
         string st = string.IsNullOrEmpty(pct) ? r.Status : $"{pct} · {r.Status}";
         if (_status.Text != st) { _status.Text = st; relayout = true; }
-        _status.Color = r.Alert ? Theme.Danger : r.Calibrating ? Theme.Accent : r.ZeroRpm ? Theme.Good : r.Applied != null ? Theme.Accent : Theme.SubText;
+        _status.Color = r.Alert ? Theme.Danger : r.Calibrating ? Theme.Yellow : r.ZeroRpm ? Theme.Good : ModeColor;
         _bar.Value = r.Applied ?? r.ControlPercent;
-        _bar.Muted = r.Applied == null;
-        _badge.Spin(rpm ?? 0, r.Applied != null);
+        _bar.Muted = false;
+        _badge.Spin(rpm ?? 0, true);
         if (relayout) LayoutHead();
 
         if (_curve.Visible)
@@ -430,8 +432,12 @@ public class FanPanel : Card
         }
         if (!r.Calibrating && _calBtn.Text != "Calibrar" && _hw.Latest.Fans[_fan.Index].Calibrating == false && _calInfo.Text == "Calibrando…") _calBtn.Text = "Calibrar";
         var state = (r.Alert, r.Applied != null);
-        if (state != _lastState) { _lastState = state; BorderColor = r.Alert ? Theme.Danger : null; Stripe = r.Applied != null ? Theme.Accent : null; Invalidate(); }
+        if (state != _lastState) { _lastState = state; BorderColor = r.Alert ? Theme.Danger : null; Stripe = r.Alert ? Theme.Danger : FanAccent; Invalidate(); }
     }
+
+    /// <summary>Cor própria desta ventoinha (faixa lateral, ícone e brilho).</summary>
+    Color FanAccent => _fan.IsGpu ? Theme.Gpu : Theme.FanColor(_fan.Index);
+    Color ModeColor => S.Mode switch { FanMode.Manual => Theme.ModeManual, FanMode.Curva => Theme.ModeCurve, _ => Theme.ModeAuto };
 
     (bool alert, bool controlled) _lastState = (false, false);
 }
@@ -442,6 +448,8 @@ public class FanBadge : Control
     float _angle;
     float _rpm;
     bool _on;
+    /// <summary>Cor do ícone.</summary>
+    public Color Tint { get; set; } = Theme.Accent;
     readonly System.Windows.Forms.Timer _t = new() { Interval = 50 };
 
     public FanBadge()
@@ -470,7 +478,7 @@ public class FanBadge : Control
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using (var path = Ui.Round(r, 12))
         {
-            if (_on) { using var lg = new LinearGradientBrush(r, Theme.Accent, Theme.Accent2, 45f); g.FillPath(lg, path); }
+            if (_on) { using var lg = new LinearGradientBrush(r, Theme.Mix(Tint, Color.White, .12f), Theme.Mix(Tint, Color.Black, .28f), 45f); g.FillPath(lg, path); }
             else { using var b = new SolidBrush(Theme.Surface2); g.FillPath(b, path); }
         }
         var st = g.Save();

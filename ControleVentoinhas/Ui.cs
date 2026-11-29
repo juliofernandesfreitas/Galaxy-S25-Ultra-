@@ -256,6 +256,27 @@ public class Card : Panel
     public Color? Stripe { get; set; }
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Color? BorderColor { get; set; }
+    /// <summary>Cor que tinge levemente o fundo do cartão (null = fundo normal).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color? Glow { get => _glow; set { _glow = value; Retint(this); Invalidate(); } }
+    Color? _glow;
+    Color _fill = Theme.Surface;
+    public Color FillColor => _glow is Color gc ? Theme.Mix(Theme.Surface, gc, Theme.Dark ? .10f : .055f) : Theme.Surface;
+
+    /// <summary>Os filhos com o fundo do cartão passam a usar o fundo tingido.</summary>
+    void Retint(Control root)
+    {
+        var to = FillColor;
+        foreach (Control c in root.Controls)
+        {
+            var bc = c.BackColor.ToArgb();
+            if (bc == Theme.Surface.ToArgb() || bc == _fill.ToArgb()) c.BackColor = to;
+            Retint(c);
+        }
+        if (root == this) _fill = to;
+    }
+    protected override void OnControlAdded(ControlEventArgs e) { base.OnControlAdded(e); if (_glow != null) Retint(this); }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); if (_glow != null) Retint(this); }
 
     public Card()
     {
@@ -292,13 +313,14 @@ public class Card : Panel
         Ui.Smooth(g);
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using var path = Ui.Round(r, Radius);
-        using (var b = new SolidBrush(Theme.Surface)) g.FillPath(b, path);
-        var bc = BorderColor ?? Theme.Border;
+        using (var b = new SolidBrush(FillColor)) g.FillPath(b, path);
+        var bc = BorderColor ?? (Glow is Color gb2 ? Theme.Mix(Theme.Border, gb2, Theme.Dark ? .35f : .25f) : Theme.Border);
         using (var p = new Pen(bc, BorderColor.HasValue ? 1.6f : 1f)) g.DrawPath(p, path);
         if (Stripe is Color sc)
         {
-            using var sb = new SolidBrush(sc);
-            using var sp = Ui.Round(new RectangleF(0.5f, 14, 4, Math.Max(4, Height - 28)), 2);
+            var sr = new RectangleF(0.5f, 12, 5, Math.Max(6, Height - 24));
+            using var sb = new LinearGradientBrush(sr, sc, Theme.Mix(sc, Color.White, Theme.Dark ? .25f : .1f), LinearGradientMode.Vertical);
+            using var sp = Ui.Round(sr, 2.5f);
             g.FillPath(sb, sp);
         }
     }
@@ -310,6 +332,10 @@ public class Segmented : Control
     readonly string[] _items;
     int _sel, _hover = -1;
     public event EventHandler? SelectedIndexChanged;
+    /// <summary>Cor de cada opção quando selecionada (null = azul padrão).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color[]? ItemColors { get; set; }
+    Color ItemColor(int i) => ItemColors is { } c && i < c.Length ? c[i] : Theme.Accent;
 
     public Segmented(params string[] items)
     {
@@ -353,10 +379,12 @@ public class Segmented : Control
                 using var path = Ui.Round(r, 7);
                 if (on)
                 {
-                    using var lg = new LinearGradientBrush(r, Theme.Accent, Theme.Mix(Theme.Accent, Theme.Accent2, .6f), LinearGradientMode.Horizontal);
+                    var ic = ItemColor(i);
+                    var c2 = ItemColors == null ? Theme.Mix(Theme.Accent, Theme.Accent2, .6f) : Theme.Mix(ic, Color.Black, .18f);
+                    using var lg = new LinearGradientBrush(r, ic, c2, LinearGradientMode.Horizontal);
                     g.FillPath(lg, path);
                 }
-                else { using var hb = new SolidBrush(Theme.Hover); g.FillPath(hb, path); }
+                else { using var hb = new SolidBrush(ItemColors == null ? Theme.Hover : Theme.Alpha(ItemColor(i), Theme.Dark ? 40 : 30)); g.FillPath(hb, path); }
             }
             TextRenderer.DrawText(g, _items[i], Font, Rectangle.Round(r), on ? Color.White : i == _hover ? Theme.Text : Theme.SubText,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -386,6 +414,9 @@ public class NavItem : Control
     bool _hover, _selected;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Icon2 Glyph { get; set; }
+    /// <summary>Cor do ícone deste item.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color Tint { get; set; } = Theme.Accent;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Selected { get => _selected; set { _selected = value; Invalidate(); } }
@@ -412,18 +443,28 @@ public class NavItem : Control
         if (_selected || _hover)
         {
             using var path = Ui.Round(r, 9);
-            using var b = new SolidBrush(_selected ? Theme.Alpha(Theme.Accent, Theme.Dark ? 38 : 26) : Theme.Hover);
-            g.FillPath(b, path);
+            if (_selected)
+            {
+                using var b = new LinearGradientBrush(r, Theme.Alpha(Tint, Theme.Dark ? 70 : 48), Theme.Alpha(Tint, Theme.Dark ? 12 : 8), LinearGradientMode.Horizontal);
+                g.FillPath(b, path);
+            }
+            else { using var b = new SolidBrush(Theme.Hover); g.FillPath(b, path); }
         }
         if (_selected)
         {
-            using var ab = new SolidBrush(Theme.Accent);
-            using var ap = Ui.Round(new RectangleF(0, 10, 3.5f, Height - 20), 1.5f);
+            using var ab = new SolidBrush(Tint);
+            using var ap = Ui.Round(new RectangleF(0, 9, 4, Height - 18), 2);
             g.FillPath(ab, ap);
         }
-        var fg = _selected ? Theme.Accent : _hover ? Theme.Text : Theme.SubText;
-        Ui.DrawIcon(g, Glyph, new RectangleF(14, (Height - 18) / 2f, 18, 18), fg);
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(42, 0, Width - 42, Height), _selected ? Theme.Text : fg,
+        // Quadradinho colorido atrás do ícone
+        var ir = new RectangleF(9, (Height - 28) / 2f, 28, 28);
+        using (var ip = Ui.Round(ir, 8))
+        {
+            if (_selected) { using var ib = new LinearGradientBrush(ir, Tint, Theme.Mix(Tint, Color.Black, .2f), 45f); g.FillPath(ib, ip); }
+            else { using var ib = new SolidBrush(Theme.Alpha(Tint, Theme.Dark ? 42 : 30)); g.FillPath(ib, ip); }
+        }
+        Ui.DrawIcon(g, Glyph, new RectangleF(14, (Height - 18) / 2f, 18, 18), _selected ? Color.White : Tint);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(46, 0, Width - 46, Height), _selected || _hover ? Theme.Text : Theme.Mix(Theme.Text, Theme.SubText, .45f),
             TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
     }
 }
@@ -436,6 +477,9 @@ public class Gauge : Control
     public string Caption { get; set; } = "";
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string SubCaption { get; set; } = "";
+    /// <summary>Cor do componente (legenda e brilho).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color Tint { get; set; } = Theme.Accent;
 
     public Gauge()
     {
@@ -457,21 +501,41 @@ public class Gauge : Control
         Ui.Smooth(g);
         float s = Math.Min(Width, Height) - 10;
         var r = new RectangleF((Width - s) / 2, 6, s, s);
-        using (var bp = new Pen(Theme.Grid, 8) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            g.DrawArc(bp, r, 135, 270);
-        if (_value is float v && !float.IsNaN(v))
+        // Trilho com a escala verde → vermelho bem clarinha
+        const int steps = 54;
+        for (int i = 0; i < steps; i++)
+        {
+            using var tp = new Pen(Theme.Alpha(Theme.Ramp(i / (float)(steps - 1)), Theme.Dark ? 38 : 34), 8);
+            g.DrawArc(tp, r, 135 + 270f * i / steps, 270f / steps + .6f);
+        }
+        float? hv = _value is float vv && !float.IsNaN(vv) ? vv : null;
+        if (hv is float v)
         {
             float frac = Math.Clamp((v - 20) / 80f, 0.01f, 1);
-            var col = Theme.Heat(v);
-            using var vp = new Pen(col, 8) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            g.DrawArc(vp, r, 135, 270 * frac);
+            int n = Math.Max(1, (int)(steps * frac));
+            for (int i = 0; i < n; i++)
+            {
+                // a cor de cada pedacinho é a da temperatura naquele ponto do arco
+                float tt = 20 + 80f * (i + 1) / steps;
+                using var vp = new Pen(Theme.HeatSmooth(tt), 8);
+                g.DrawArc(vp, r, 135 + 270f * i / steps, 270f * frac / n + .6f);
+            }
+            var endCol = Theme.HeatSmooth(v);
+            // pontas arredondadas
+            foreach (var ang in new[] { 135f, 135 + 270 * frac })
+            {
+                double a = ang * Math.PI / 180;
+                float cx = r.X + r.Width / 2 + (float)Math.Cos(a) * r.Width / 2, cy = r.Y + r.Height / 2 + (float)Math.Sin(a) * r.Height / 2;
+                using var eb = new SolidBrush(ang == 135f ? Theme.HeatSmooth(20) : endCol);
+                g.FillEllipse(eb, cx - 4, cy - 4, 8, 8);
+            }
         }
-        string txt = _value is float t && !float.IsNaN(t) ? $"{t:0}°" : "—";
+        string txt = hv is float t ? $"{t:0}°" : "—";
         using var big = Ui.Semi(Math.Max(10, s / 5.2f));
-        TextRenderer.DrawText(g, txt, big, new Rectangle(0, (int)(r.Top + s * .28f), Width, (int)(s * .32f)), Theme.Text,
+        TextRenderer.DrawText(g, txt, big, new Rectangle(0, (int)(r.Top + s * .28f), Width, (int)(s * .32f)), hv is float t2 ? Theme.HeatSmooth(t2) : Theme.SubText,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         using var small = Ui.Semi(8.5f);
-        TextRenderer.DrawText(g, Caption, small, new Rectangle(0, (int)(r.Top + s * .62f), Width, 18), Theme.SubText,
+        TextRenderer.DrawText(g, Caption, small, new Rectangle(0, (int)(r.Top + s * .62f), Width, 18), Tint,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 }
@@ -491,6 +555,9 @@ public class PercentBar : Control
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Muted { get; set; }
+    /// <summary>true = cor pela porcentagem (verde → vermelho); false = degradê azul/roxo.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool HeatColors { get; set; } = true;
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -499,6 +566,20 @@ public class PercentBar : Control
         Ui.Smooth(g);
         var r = new RectangleF(0, 0, Width - 1, Height - 1);
         using (var path = Ui.Round(r, Height / 2f)) using (var b = new SolidBrush(Theme.Grid)) g.FillPath(b, path);
+        if (HeatColors && _value is float hv && hv > 0)
+        {
+            var fr = new RectangleF(0, 0, Math.Max(Height, (Width - 1) * Math.Clamp(hv, 0, 100) / 100f), Height - 1);
+            using var path = Ui.Round(fr, Height / 2f);
+            using var lg = new LinearGradientBrush(new RectangleF(0, 0, Width, Height), Theme.Good, Theme.Red, LinearGradientMode.Horizontal);
+            lg.InterpolationColors = new ColorBlend
+            {
+                Colors = new[] { Theme.Good, Theme.Mix(Theme.Good, Theme.Yellow, .5f), Theme.Yellow, Theme.Orange, Theme.Red },
+                Positions = new[] { 0f, .25f, .45f, .7f, 1f }
+            };
+            g.FillPath(lg, path);
+            if (Muted) { using var mb = new SolidBrush(Theme.Alpha(Theme.Surface, 90)); g.FillPath(mb, path); }
+            return;
+        }
         if (_value is float v && v > 0)
         {
             var fr = new RectangleF(0, 0, Math.Max(Height, (Width - 1) * Math.Clamp(v, 0, 100) / 100f), Height - 1);

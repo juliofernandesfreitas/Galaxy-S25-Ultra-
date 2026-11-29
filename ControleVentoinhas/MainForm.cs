@@ -199,7 +199,7 @@ public class MainForm : Form, IRemoteHost
         var nav = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Sidebar, Padding = new Padding(0, 10, 0, 0) };
         foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Overclock", Icon2.Bolt), ("Configurações", Icon2.Gear) })
         {
-            var b = new NavItem(name, icon) { Width = 196 };
+            var b = new NavItem(name, icon) { Width = 196, Tint = NavTint(name) };
             b.Click += (_, _) => ShowPage(name);
             nav.Controls.Add(b);
             _pages[name] = (b, null!);
@@ -238,9 +238,10 @@ public class MainForm : Form, IRemoteHost
         _status.Margin = new Padding(2, 10, 0, 0);
         titles.Controls.AddRange(new Control[] { _title, _subtitle, _status });
         var gauges = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, BackColor = Theme.Back };
-        foreach (var g in new[] { _gCpu, _gGpu, _gBoard })
+        foreach (var (g, tint) in new[] { (_gCpu, Theme.Cpu), (_gGpu, Theme.Gpu), (_gBoard, Theme.Board) })
         {
-            var card = new Card { Size = new Size(112, 106), Padding = new Padding(6), Margin = new Padding(10, 0, 0, 0) };
+            g.Tint = tint;
+            var card = new Card { Size = new Size(112, 106), Padding = new Padding(6, 6, 6, 6), Margin = new Padding(10, 0, 0, 0), Glow = tint, Stripe = tint };
             g.Dock = DockStyle.Fill; g.BackColor = Theme.Surface;
             card.Controls.Add(g);
             gauges.Controls.Add(card);
@@ -315,6 +316,12 @@ public class MainForm : Form, IRemoteHost
         RefreshProfiles();
         foreach (var p in _panels) p.Reload();
     }
+
+    static Color NavTint(string page) => page switch
+    {
+        "Ventoinhas" => Theme.Blue, "Gráficos" => Theme.Teal, "Sensores" => Theme.Orange,
+        "Sessões" => Theme.Pink, "Overclock" => Theme.Yellow, _ => Theme.Violet
+    };
 
     void ShowPage(string name)
     {
@@ -486,13 +493,16 @@ public class MainForm : Form, IRemoteHost
         page.Controls.Add(stack);
         page.Resize += (_, _) => { foreach (Control c in stack.Controls) c.MinimumSize = new Size(Math.Max(560, page.ClientSize.Width - page.Padding.Horizontal - 4), 0); };
 
+        var sectionColors = new[] { Theme.Violet, Theme.Blue, Theme.Red, Theme.Yellow, Theme.Pink, Theme.Teal, Theme.Lime, Theme.Slate };
+        int sectionNo = 0;
         TableLayoutPanel Section(string title, string hint)
         {
-            var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(20, 16, 20, 14), Margin = new Padding(0, 0, 0, 14) };
+            var sc = sectionColors[sectionNo++ % sectionColors.Length];
+            var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(20, 16, 20, 14), Margin = new Padding(0, 0, 0, 14), Stripe = sc, Glow = sc };
             var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, BackColor = Theme.Surface };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 250));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var head = new Label { Text = title, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 2) };
+            var head = new Label { Text = title, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = sc, Margin = new Padding(0, 0, 0, 2) };
             var sub = new Label { Text = hint, AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 8) };
             t.Controls.Add(head); t.SetColumnSpan(head, 2);
             t.Controls.Add(sub); t.SetColumnSpan(sub, 2);

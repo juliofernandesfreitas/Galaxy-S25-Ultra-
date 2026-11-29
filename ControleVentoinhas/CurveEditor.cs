@@ -56,7 +56,7 @@ public class CurveEditor : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Theme.Surface);
+        g.Clear(Parent?.BackColor ?? Theme.Surface);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = Plot;
         using var gridPen = new Pen(Theme.Grid);
@@ -86,9 +86,9 @@ public class CurveEditor : Control
         // Área preenchida sob a curva
         var fill = new List<PointF>(line) { new(r.Right, r.Bottom), new(r.Left, r.Bottom) };
         using (var fb = new LinearGradientBrush(new RectangleF(r.Left, r.Top - 1, r.Width, r.Height + 2),
-                   Color.FromArgb(Theme.Dark ? 90 : 70, Theme.Accent2), Color.FromArgb(Theme.Dark ? 10 : 6, Theme.Accent), 90f))
+                   Color.FromArgb(Theme.Dark ? 90 : 70, Theme.Accent2), Color.FromArgb(Theme.Dark ? 10 : 6, Theme.ModeCurve), 90f))
             g.FillPolygon(fb, fill.ToArray());
-        using (var curvePen = new Pen(Theme.Accent, 2.6f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+        using (var curvePen = new Pen(Theme.ModeCurve, 2.6f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
             g.DrawLines(curvePen, line.ToArray());
 
         if (_currentTemp is float ct)
@@ -113,9 +113,9 @@ public class CurveEditor : Control
             var sp = ToScreen(_points[i].Temp, _points[i].Percent);
             bool hot = i == _drag || i == _hover;
             float rad = hot ? 7.5f : 5.5f;
-            using var fillB = new SolidBrush(Theme.Surface);
+            using var fillB = new SolidBrush(Parent?.BackColor ?? Theme.Surface);
             g.FillEllipse(fillB, sp.X - rad, sp.Y - rad, rad * 2, rad * 2);
-            using var ptPen = new Pen(Theme.Accent, 2.2f);
+            using var ptPen = new Pen(Theme.ModeCurve, 2.2f);
             g.DrawEllipse(ptPen, sp.X - rad, sp.Y - rad, rad * 2, rad * 2);
             if (hot)
             {
@@ -124,7 +124,7 @@ public class CurveEditor : Control
                 var size = g.MeasureString(label, f);
                 float lx = Math.Clamp(sp.X - size.Width / 2, r.Left, r.Right - size.Width);
                 float ly = sp.Y - 28 < r.Top ? sp.Y + 11 : sp.Y - 28;
-                using var tb = new SolidBrush(Theme.Accent);
+                using var tb = new SolidBrush(Theme.ModeCurve);
                 using (var rp = Ui.Round(new RectangleF(lx - 4, ly - 1, size.Width + 8, size.Height + 2), 5)) g.FillPath(tb, rp);
                 g.DrawString(label, f, Brushes.White, lx, ly);
             }
