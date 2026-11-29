@@ -1,0 +1,188 @@
+using System.Text.Json;
+
+namespace ControleVentoinhasMobile.Services;
+
+public sealed class AlertItem
+{
+    public int Level { get; set; }          // 0 informação, 1 atenção, 2 problema
+    public string Title { get; set; } = "";
+    public string Detail { get; set; } = "";
+    public DateTime At { get; set; }
+}
+
+/// <summary>
+/// Alertas no celular: olha cada status que chega (com o app aberto ou pelo serviço em segundo plano)
+/// e avisa por notificação: temperatura alta, ventoinha parada, disco com problema, PC sumiu e fim da sessão.
+/// </summary>
+public static partial class AlertMonitor
+{
+    const string KHistory = "al_hist";
+    static readonly object Gate = new();
+    static bool _hot;
+    static float _hotMax;
+    static DateTime _hotSince;
+    static readonly HashSet<string> StoppedFans = new();
+    static string? _recording;
+    static DateTime? _offlineSince;
+    static bool _offlineNotified;
+
+    public static event Action? Changed;
+
+    public static List<AlertItem> History()
+    {
+        try { return JsonSerializer.Deserialize<List<AlertItem>>(Preferences.Get(KHistory, "[]"), Json.Options) ?? new(); }
+        catch { return new(); }
+    }
+
+    public static void Clear()
+    {
+        Preferences.Set(KHistory, "[]");
+        Changed?.Invoke();
+    }
+
+    public static void OnStatus(StatusDto s)
+    {
+        lock (Gate)
+        {
+            _offlineSince = null;
+            _offlineNotified = false;
+
+            // Temperatura (CPU ou GPU)
+            float limit = ConnectionStore.AlertTemp;
+            var cpu = s.Temp("virtual:cpu")?.Value;
+            var gpu = s.Temp("virtual:gpu")?.Value;
+            float? max = cpu is { } c && (gpu == null || c >= gpu) ? c : gpu;
+            string who = max == cpu ? "CPU" : "GPU";
+            if (max is { } t)
+            {
+                if (!_hot && t >= limit)
+                {
+                    _hot = true; _hotMax = t; _hotSince = DateTime.Now;
+                    string game = s.Perf?.FpsApp is { Length: > 0 } g ? $" · {g}" : s.Recording?.Name is { } r ? $" · {r}" : "";
+                    Add(2, $"{who} chegou a {t:0} °C", $"Acima do limite de {limit:0} °C{game}", "temp");
+                }
+                else if (_hot)
+                {
+                    _hotMax = Math.Max(_hotMax, t);
+                    if (t < limit - 5)
+                    {
+                        _hot = false;
+                        UpdateLast("temp", $"máxima {_hotMax:0} °C · voltou ao normal em {(DateTime.Now - _hotSince).TotalSeconds:0} s");
+                    }
+                }
+            }
+
+            // Ventoinha parada (o PC marca alert na ventoinha)
+            foreach (var f in s.Fans)
+            {
+                if (f.Alert && StoppedFans.Add(f.Id) && ConnectionStore.AlertFanStop)
+                    Add(1, $"{f.Name} parou", string.IsNullOrEmpty(f.Status) ? "A ventoinha marcou 0 RPM em uso" : f.Status, "fan");
+                else if (!f.Alert) StoppedFans.Remove(f.Id);
+            }
+
+            // Disco (avisa uma vez por mudança de saúde)
+            foreach (var d in s.Disks)
+            {
+                bool bad = d.Alert || d.Health is "Atenção" or "Crítica";
+                string key = "al_disk_" + d.Id;
+                string last = Preferences.Get(key, "Boa");
+                if (bad && last != d.Health && ConnectionStore.AlertDisk)
+                    Add(d.Health == "Crítica" ? 2 : 1, $"{d.Name}: saúde {d.Health}", d.LifePercent is { } l ? $"Vida útil {l:0}%. Faça backup dos arquivos importantes." : "Veja os detalhes em Discos.", "disk");
+                string now = bad ? d.Health : "Boa";
+                if (now != last) Preferences.Set(key, now);
+            }
+
+            // Fim da sessão gravada
+            string? rec = s.Recording?.Name;
+            if (_recording != null && rec == null && ConnectionStore.AlertSessionEnd) _ = SessionEndedAsync(_recording);
+            _recording = rec;
+        }
+    }
+
+    public static void OnState(LinkState st)
+    {
+        if (st != LinkState.Offline) return;
+        lock (Gate) _offlineSince ??= DateTime.Now;
+        Tick();
+    }
+
+    /// <summary>Chamado também pelo serviço em segundo plano a cada poucos segundos.</summary>
+    public static void Tick()
+    {
+        lock (Gate)
+        {
+            if (_offlineSince is { } since && !_offlineNotified && (DateTime.Now - since).TotalSeconds > 60 && ConnectionStore.AlertOffline)
+            {
+                _offlineNotified = true;
+                Add(1, $"{ConnectionStore.Name} desconectou", "O PC não responde há 1 minuto (travou, desligou ou saiu da rede).", "off");
+            }
+        }
+    }
+
+    static async Task SessionEndedAsync(string name)
+    {
+        try
+        {
+            await Task.Delay(4000); // o PC termina de gravar o resumo
+            var api = LiveService.Instance.Api;
+            var list = api == null ? null : await api.GetAsync<SessionsDto>("/api/sessions");
+            var ses = list?.Sessions.FirstOrDefault();
+            string detail = ses == null ? name : string.Join(" · ", new[]
+            {
+                ses.Duration,
+                ses.Stats.FirstOrDefault(x => x.Label.Contains("CPU"))?.Max is { } m ? $"CPU máx {m:0}°" : null,
+                ses.Cost is { } c ? "R$ " + c.ToString("0.00", new System.Globalization.CultureInfo("pt-BR")) : null,
+            }.Where(x => x != null));
+            Add(0, $"Sessão terminou: {ses?.Name ?? name}", detail, "ses");
+        }
+        catch { Add(0, $"Sessão terminou: {name}", "Veja o resumo em Sessões.", "ses"); }
+    }
+
+    static void Add(int level, string title, string detail, string kind)
+    {
+        var a = new AlertItem { Level = level, Title = title, Detail = detail, At = DateTime.Now };
+        var list = History();
+        list.Insert(0, a);
+        if (list.Count > 30) list.RemoveRange(30, list.Count - 30);
+        Preferences.Set(KHistory, JsonSerializer.Serialize(list, Json.Options));
+        Preferences.Set("al_last_kind", kind);
+        try { Post(a, kind); } catch { }
+        MainThread.BeginInvokeOnMainThread(() => Changed?.Invoke());
+    }
+
+    static void UpdateLast(string kind, string detail)
+    {
+        var list = History();
+        if (list.Count == 0 || Preferences.Get("al_last_kind", "") != kind) return;
+        list[0].Detail = $"{list[0].Detail} · {detail}";
+        Preferences.Set(KHistory, JsonSerializer.Serialize(list, Json.Options));
+        MainThread.BeginInvokeOnMainThread(() => Changed?.Invoke());
+    }
+
+    /// <summary>Mostra a notificação (Android).</summary>
+    static partial void Post(AlertItem a, string kind);
+}
+
+/// <summary>Últimos 5 minutos de uso (CPU/GPU/RAM/FPS), guardados pelo celular para a tela Desempenho.</summary>
+public static class PerfHistory
+{
+    public const int Max = 300;
+    static readonly object Gate = new();
+    static readonly List<(DateTime At, float? Cpu, float? Gpu, float? Ram, float? Fps)> Items = new();
+
+    public static void Add(StatusDto s)
+    {
+        if (s.Perf is not { } p) return;
+        lock (Gate)
+        {
+            if (Items.Count > 0 && (DateTime.Now - Items[^1].At).TotalMilliseconds < 900) return;
+            Items.Add((DateTime.Now, p.CpuLoad, p.GpuLoad, p.RamLoad, p.Fps));
+            if (Items.Count > Max) Items.RemoveRange(0, Items.Count - Max);
+        }
+    }
+
+    public static List<(DateTime At, float? Cpu, float? Gpu, float? Ram, float? Fps)> Snapshot()
+    {
+        lock (Gate) return Items.ToList();
+    }
+}

@@ -22,9 +22,9 @@ bool legacy = args.Contains("--antigo");
 object Status() => legacy
   ? new { app="ControleVentoinhas", version="2.1.0", name="MEU-PC", safetyActive=false, paused, activeProfile=active, profiles,
       temps=new object[]{ new{id="virtual:cpu",label="Processador (CPU)",value=58.2f} }, fans }
-  : new { app="ControleVentoinhas", version="3.5.0", name="MEU-PC", safetyActive=false, paused, activeProfile=active, profiles, intervalMs=1000,
+  : new { app="ControleVentoinhas", version="3.5.1", name="MEU-PC", safetyActive=false, paused, activeProfile=active, profiles, intervalMs=1000, uptimeSec=11520,
   perf=new { cpuLoad=37.5f, gpuLoad=82f, ramLoad=55f, cpuClockMhz=4800f, gpuClockMhz=(float?)null, cpuPowerW=65.2f, gpuPowerW=221f, pcPowerW=340f, fps=143.2f, frameTimeMs=6.98f, fpsApp="cs2" },
-  disks=new object[]{ new{id="/nvme/0",name="Samsung SSD 970 EVO",lifePercent=92f,writtenTb=12.3f,temp=41f,health="Boa",alert=false} },
+  disks=new object[]{ new{id="/nvme/0",name="Samsung SSD 970 EVO",lifePercent=92f,writtenTb=12.3f,temp=41f,health="Boa",alert=false,reason=(string?)null} },
   temps=new object[]{ new{id="virtual:cpu",label="Processador (CPU)",value=58.2f}, new{id="virtual:gpu",label="Placa de vídeo (GPU)",value=(float?)null} }, fans,
   recording=recording ? new { name="Counter-Strike 2", seconds=754 } : null,
   hardware=new { cpu="AMD Ryzen 7 5700X 8-Core Processor", gpu="NVIDIA GeForce GTX 1050 Ti", board="ROG STRIX B550-F GAMING WIFI II", ram="32 GB" } };
@@ -195,6 +195,40 @@ app.MapPost("/api/ai/profile/apply", (HttpContext c) => { if (!Auth(c)) return E
 app.MapPost("/api/ai/ask", async (HttpContext c) => { if (!Auth(c)) return Err(401, "x"); var q = (string?)(await Body(c))["question"]; ai["text"] = "Resposta: " + q; ai["kind"] = "ask"; return Results.Json(ai, statusCode: 202); });
 app.MapGet("/api/app", (HttpContext c) => !Auth(c) ? Err(401, "x") : legacy ? Results.NotFound() : Results.Json(new { versionCode = 99, versionName = "9.9.9", size = apk.Length, sha256 = apkSha }));
 app.MapGet("/api/app/apk", (HttpContext c) => Auth(c) ? Results.Bytes(apk, "application/vnd.android.package-archive") : Err(401, "x"));
+
+// ---------- 3.5.1: perfis e ligar/desligar ----------
+var builtin = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "BIOS (automático)", "Silencioso", "Equilibrado", "Desempenho" };
+var auto = J("""{"enabled":false,"game":null,"night":null,"applied":null,"reason":null}""").AsObject();
+JsonNode ProfilesNode() => new JsonObject {
+  ["active"] = active,
+  ["profiles"] = new JsonArray(profiles.Select(n => (JsonNode)new JsonObject { ["name"] = n, ["summary"] = "Tudo em curva", ["builtin"] = builtin.Contains(n), ["canRename"] = !builtin.Contains(n), ["canDelete"] = !builtin.Contains(n) && n != active }).ToArray()),
+  ["auto"] = auto.DeepClone() };
+bool Exists(string n) => profiles.Any(p => string.Equals(p, n, StringComparison.OrdinalIgnoreCase));
+if (!legacy) {
+Get("/api/profiles", c => Node(ProfilesNode()));
+app.MapPost("/api/profiles", async (HttpContext c) => { if (!Auth(c)) return Err(401, "x"); var b = await Body(c); var n = ((string?)b["name"])?.Trim() ?? "";
+  if (n.Length is < 1 or > 40) return Err(400, "Nome inválido."); if (Exists(n) || profiles.Count >= 20) return Err(409, "Já existe um perfil com esse nome.");
+  if (b["copyFrom"] is { } cf && !Exists((string)cf!)) return Err(404, "Perfil não existe"); profiles.Add(n); if (b["activate"]?.GetValue<bool>() == true) active = n; return Node(ProfilesNode()); });
+app.MapPost("/api/profiles/rename", async (HttpContext c) => { if (!Auth(c)) return Err(401, "x"); var b = await Body(c); var from = (string)b["from"]!; var to = ((string)b["to"]!).Trim();
+  if (!Exists(from)) return Err(404, "Perfil não existe"); if (builtin.Contains(from)) return Err(409, "Os perfis do programa não podem ser renomeados."); if (Exists(to)) return Err(409, "Já existe um perfil com esse nome.");
+  profiles[profiles.FindIndex(p => p == from)] = to; if (active == from) active = to; return Node(ProfilesNode()); });
+app.MapDelete("/api/profiles/{name}", (HttpContext c, string name) => { if (!Auth(c)) return Err(401, "x"); var n = Uri.UnescapeDataString(name);
+  if (!Exists(n)) return Err(404, "Perfil não existe"); if (builtin.Contains(n) || n == active) return Err(409, "Esse perfil não pode ser apagado."); profiles.Remove(n); return Node(ProfilesNode()); });
+app.MapPost("/api/profiles/auto", async (HttpContext c) => { if (!Auth(c)) return Err(401, "x"); var b = await Body(c); Console.WriteLine("AUTO " + b.ToJsonString());
+  if (b.ContainsKey("game") && b["game"] is { } g && !Exists((string)g!)) return Err(400, "Perfil não existe");
+  if (b["night"] is JsonObject nt && (!Exists((string)nt["profile"]!) || !TimeSpan.TryParse((string?)nt["from"], out _))) return Err(400, "Horário inválido");
+  foreach (var k in new[] { "enabled", "game", "night" }) if (b.ContainsKey(k)) auto[k] = b[k]?.DeepClone(); return Node(ProfilesNode()); });
+
+var power = J("""{"uptimeSec":11520,"os":"Windows 11","name":"MEU-PC","mac":"A8:A1:59:3C:0F:22","broadcast":"192.168.0.255","wired":true,"adapter":"Realtek Gaming 2.5GbE","gameRunning":false,"pending":null,"schedule":{"shutdownAt":null,"skipIfGame":true,"afterIdleNetwork":false},"network":null}""").AsObject();
+Get("/api/power", c => Node(power));
+app.MapPost("/api/power", async (HttpContext c) => { if (!Auth(c)) return Err(401, "x"); var a = (string?)(await Body(c))["action"];
+  if (a is "restart" or "shutdown") power["pending"] = J($$"""{"action":"{{a}}","at":"2026-11-29T23:10:30","secondsLeft":30,"reason":"Pedido pelo celular."}""");
+  else if (a == "cancel") power["pending"] = null; else if (a is not ("sleep" or "lock")) return Err(400, "Ação inválida");
+  return Results.Content(power.ToJsonString(), "application/json", statusCode: 202); });
+app.MapPost("/api/power/schedule", async (HttpContext c) => { if (!Auth(c)) return Err(401, "x"); var b = await Body(c); Console.WriteLine("SCHEDULE " + b.ToJsonString());
+  var sc = power["schedule"]!.AsObject(); foreach (var (k, v) in b) sc[k] = v?.DeepClone();
+  power["network"] = sc["afterIdleNetwork"]?.GetValue<bool>() == true ? J("""{"downKBps":null,"idleSec":0}""") : null; return Node(power); });
+}
 
 app.MapPost("/test/revoke", () => { tokens.Clear(); return "ok"; });
 

@@ -66,6 +66,7 @@ public class DiskDto
     public float? Temp { get; set; }
     public string Health { get; set; } = "";
     public bool Alert { get; set; }
+    public string? Reason { get; set; }
 }
 
 public class StatusDto
@@ -84,6 +85,8 @@ public class StatusDto
     public int? IntervalMs { get; set; }
     public HardwareDto? Hardware { get; set; }
     public RecordingDto? Recording { get; set; }
+    /// <summary>Há quanto tempo o Windows está ligado (servidor 3.5.1+).</summary>
+    public long? UptimeSec { get; set; }
 
     public TempDto? Temp(string id) => Temps.FirstOrDefault(t => t.Id == id);
 }

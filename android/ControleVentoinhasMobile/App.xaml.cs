@@ -14,19 +14,22 @@ public partial class App : Application
         if (ConnectionStore.HasPc) _ = LiveService.Instance.StartAsync();
         DeviceDisplay.Current.KeepScreenOn = ConnectionStore.KeepScreenOn;
         AppUpdater.OnStart();
+        BackgroundMonitor.Sync();
         return new Window(start);
     }
 
     protected override void OnSleep()
     {
-        LiveService.Instance.Stop();
+        // Com os alertas em segundo plano ligados, a conexão continua (o serviço do Android segura o app)
+        if (!ConnectionStore.BackgroundWanted) LiveService.Instance.Stop();
         AppUpdater.OnSleep();
     }
 
     protected override void OnResume()
     {
         AppUpdater.OnResume();
-        if (ConnectionStore.HasPc && Windows.FirstOrDefault()?.Page is Shell)
+        BackgroundMonitor.Sync();
+        if (ConnectionStore.HasPc && Windows.FirstOrDefault()?.Page is Shell && !LiveService.Instance.Running)
             _ = LiveService.Instance.StartAsync();
     }
 

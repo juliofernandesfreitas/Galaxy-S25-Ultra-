@@ -64,6 +64,8 @@ public sealed class LiveService
         _ = Task.Run(() => LoopAsync(ct));
     }
 
+    public bool Running => _cts != null;
+
     public void Stop()
     {
         _cts?.Cancel();
@@ -175,6 +177,8 @@ public sealed class LiveService
         return false;
     }
 
+    DateTime _seenSaved;
+
     void Publish(StatusDto s)
     {
         Status = s;
@@ -187,12 +191,20 @@ public sealed class LiveService
                 try { Vibration.Default.Vibrate(TimeSpan.FromMilliseconds(600)); } catch { }
             });
         _lastAlert = alert;
+        if ((DateTime.Now - _seenSaved).TotalMinutes > 5)
+        {
+            _seenSaved = DateTime.Now;
+            try { ConnectionStore.UpdateCurrent(pc => { pc.LastSeen = DateTime.Now; if (s.Name.Length > 0) pc.Name = s.Name; }); } catch { }
+        }
         SetState(LinkState.Online, force: true);
         WidgetBridge.OnStatus(s);
+        PerfHistory.Add(s);
+        try { AlertMonitor.OnStatus(s); } catch { }
     }
 
     void SetState(LinkState st, bool force = false)
     {
+        if (st != LinkState.Online) AlertMonitor.OnState(st);
         if (State == st && !force) return;
         State = st;
         MainThread.BeginInvokeOnMainThread(() => Changed?.Invoke());

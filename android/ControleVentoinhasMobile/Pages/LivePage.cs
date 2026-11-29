@@ -20,13 +20,13 @@ public abstract class LivePage : ContentPage
     readonly Border _pillBox;
     readonly ContentView _banner = new(), _notice = new();
     readonly RefreshView _refresh;
-        int _pollGen;
+    int _pollGen;
     bool _polling;
 
     protected LivePage(string title, string? back = null)
     {
         Title = title;
-                Shell.SetNavBarIsVisible(this, false);
+        Shell.SetNavBarIsVisible(this, false);
         BackgroundColor = Ui.Back;
 
         _pillBox = new Border
@@ -53,12 +53,66 @@ public abstract class LivePage : ContentPage
         var root = new Grid { RowDefinitions = { new(GridLength.Auto), new(GridLength.Star) } };
         root.Add(Header, 0, 0);
         root.Add(_refresh, 0, 1);
+        root.Add(_overlay, 0, 0);
+        Grid.SetRowSpan(_overlay, 2);
         Content = Ui.WithGrid(root);
+    }
+
+    // ---------- Menu lateral ----------
+
+    readonly Grid _overlay = new() { IsVisible = false };
+    MenuView? _menu;
+    BoxView? _scrim;
+
+    protected bool MenuOpen => _overlay.IsVisible;
+
+    View HamburgerButton()
+    {
+        var lines = new VerticalStackLayout { Spacing = 4, VerticalOptions = LayoutOptions.Center, HorizontalOptions = LayoutOptions.Center };
+        for (int i = 0; i < 3; i++) lines.Add(new BoxView { WidthRequest = 16, HeightRequest = 2, Color = Ui.Accent, CornerRadius = 1 });
+        var b = new Border
+        {
+            WidthRequest = 38, HeightRequest = 38, Stroke = Ui.HudBorder, StrokeThickness = 1, StrokeShape = new RoundRectangle { CornerRadius = 4 },
+            BackgroundColor = Ui.Surface, Content = lines, VerticalOptions = LayoutOptions.Center,
+        };
+        b.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await OpenMenuAsync()) });
+        return b;
+    }
+
+    public async Task OpenMenuAsync()
+    {
+        if (_menu == null)
+        {
+            _scrim = new BoxView { Color = Color.FromRgba(2, 4, 8, 170), Opacity = 0 };
+            _scrim.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await CloseMenuAsync()) });
+            var swipe = new SwipeGestureRecognizer { Direction = SwipeDirection.Left };
+            swipe.Swiped += async (_, _) => await CloseMenuAsync();
+            _menu = new MenuView(Title, () => _ = CloseMenuAsync()) { TranslationX = -MenuView.MenuWidth };
+            _menu.GestureRecognizers.Add(swipe);
+            _overlay.Add(_scrim);
+            _overlay.Add(_menu);
+        }
+        _menu.Render();
+        _overlay.IsVisible = true;
+        await Task.WhenAll(_menu.TranslateToAsync(0, 0, 200, Easing.CubicOut), _scrim!.FadeToAsync(1, 200));
+    }
+
+    public async Task CloseMenuAsync()
+    {
+        if (_menu == null || !_overlay.IsVisible) return;
+        await Task.WhenAll(_menu.TranslateToAsync(-MenuView.MenuWidth, 0, 160, Easing.CubicIn), _scrim!.FadeToAsync(0, 160));
+        _overlay.IsVisible = false;
+    }
+
+    protected override bool OnBackButtonPressed()
+    {
+        if (MenuOpen) { _ = CloseMenuAsync(); return true; }
+        return base.OnBackButtonPressed();
     }
 
     View BuildHeader()
     {
-        var logo = new Image { Source = "logo_ventoinha.png", WidthRequest = 42, HeightRequest = 42, VerticalOptions = LayoutOptions.Center };
+        var logo = new Image { Source = "logo_ventoinha.png", WidthRequest = 38, HeightRequest = 38, VerticalOptions = LayoutOptions.Center };
         var title = new Label { Text = "CENTRAL DO PC", FontFamily = Ui.FontHudBold, FontSize = 19, CharacterSpacing = 1.5, TextColor = Ui.Text, MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation };
         var status = new Grid { ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star) }, ColumnSpacing = 6 };
         status.Add(_dot, 0, 0);
@@ -66,16 +120,19 @@ public abstract class LivePage : ContentPage
         // Linha 1: logo, título e perfil; linha 2: status por baixo do título e do perfil (largura toda)
         var g = new Grid
         {
-            ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto) },
+            ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto) },
             RowDefinitions = { new(GridLength.Auto), new(GridLength.Auto) },
             ColumnSpacing = 10, RowSpacing = 0, Padding = new Thickness(14, 10, 14, 8),
         };
-        g.Add(logo, 0, 0);
+        var ham = HamburgerButton();
+        g.Add(ham, 0, 0);
+        Grid.SetRowSpan(ham, 2);
+        g.Add(logo, 1, 0);
         Grid.SetRowSpan(logo, 2);
         title.VerticalOptions = LayoutOptions.Center;
-        g.Add(title, 1, 0);
-        g.Add(_pillBox, 2, 0);
-        g.Add(status, 1, 1);
+        g.Add(title, 2, 0);
+        g.Add(_pillBox, 3, 0);
+        g.Add(status, 2, 1);
         Grid.SetColumnSpan(status, 2);
         return g;
     }
@@ -88,17 +145,19 @@ public abstract class LivePage : ContentPage
             {
                 Spans =
                 {
-                    new Span { Text = "‹  " + back.ToUpperInvariant(), TextColor = Ui.Accent, FontFamily = Ui.FontHudBold, FontSize = 18, CharacterSpacing = 1.5 },
+                    new Span { Text = (back == "Menu" ? "" : "‹  ") + back.ToUpperInvariant(), TextColor = Ui.Accent, FontFamily = Ui.FontHudBold, FontSize = 18, CharacterSpacing = 1.5 },
                     new Span { Text = "  /  ", TextColor = Ui.Accent, FontFamily = Ui.FontHudBold, FontSize = 18 },
                     new Span { Text = title.ToUpperInvariant(), TextColor = Ui.Text, FontFamily = Ui.FontHudBold, FontSize = 18, CharacterSpacing = 1.5 },
                 }
             },
             VerticalOptions = LayoutOptions.Center, LineBreakMode = LineBreakMode.TailTruncation,
         };
-        trail.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await GoBackAsync()) });
-        var g = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 8, Padding = new Thickness(14, 16, 16, 10) };
-        g.Add(trail, 0, 0);
-        g.Add(new HorizontalStackLayout { Spacing = 0, VerticalOptions = LayoutOptions.Center, Children = { _dot } }, 1, 0);
+        // Telas abertas pelo menu ("MENU / PERFIS"): tocar na trilha abre o menu; as outras voltam
+        trail.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => { if (back == "Menu") await OpenMenuAsync(); else await GoBackAsync(); }) });
+        var g = new Grid { ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 12, Padding = new Thickness(14, 10, 16, 10) };
+        g.Add(HamburgerButton(), 0, 0);
+        g.Add(trail, 1, 0);
+        g.Add(new HorizontalStackLayout { Spacing = 0, VerticalOptions = LayoutOptions.Center, Children = { _dot } }, 2, 0);
         return g;
     }
 
@@ -221,6 +280,7 @@ public abstract class LivePage : ContentPage
         else
             _banner.Content = null;
 
+        if (MenuOpen) _menu?.Render();
         if (s != null) Render(s);
     }
 
@@ -249,6 +309,53 @@ public abstract class LivePage : ContentPage
             foreach (var f in fans) cards[f.Id].Update(f);
         }
     }
+
+    // ---------- Peças comuns das telas do menu ----------
+
+    /// <summary>Linha com título, explicação e um controle à direita (chave, botão de escolha).</summary>
+    protected static Grid RowOf(string title, View? hint, View right)
+    {
+        var g = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 12, Padding = new Thickness(0, 8) };
+        var left = new VerticalStackLayout { VerticalOptions = LayoutOptions.Center, Children = { Ui.Bold(title, 17) } };
+        if (hint != null) left.Add(hint);
+        g.Add(left, 0, 0);
+        right.VerticalOptions = LayoutOptions.Center;
+        g.Add(right, 1, 0);
+        return g;
+    }
+
+    protected static Grid RowOf(string title, string? hint, View right) => RowOf(title, hint == null ? null : Ui.Sub(hint, 14), right);
+
+    protected static BoxView Line() => new() { HeightRequest = 1, Color = Ui.Border, Margin = new Thickness(0, 4) };
+
+    protected static Switch NewSwitch(bool on, Color? color = null) => new() { IsToggled = on, OnColor = color ?? Ui.Accent, ThumbColor = Ui.Text };
+
+    /// <summary>Botão de escolha "85 °C ▾" (abre uma lista).</summary>
+    protected static Button PickButton(string text, Color? color = null)
+    {
+        var c = color ?? Ui.Accent;
+        return new Button
+        {
+            Text = text.ToUpperInvariant() + "  ▾", FontFamily = Ui.FontHudBold, FontSize = 14, CharacterSpacing = 1.3, CornerRadius = 4,
+            BorderWidth = 1.5, BorderColor = c, TextColor = c, BackgroundColor = c.WithAlpha(0.07f), Padding = new Thickness(12, 2),
+            HeightRequest = 42, MinimumHeightRequest = 42, MaximumWidthRequest = 190, LineBreakMode = LineBreakMode.TailTruncation,
+        };
+    }
+
+    /// <summary>Etiqueta "ATIVO", "BOA", "NOVO".</summary>
+    protected static Border Badge(string text, Color color) => new()
+    {
+        StrokeThickness = 0, BackgroundColor = color, StrokeShape = new RoundRectangle { CornerRadius = 3 }, Padding = new Thickness(8, 3),
+        VerticalOptions = LayoutOptions.Center, HorizontalOptions = LayoutOptions.End,
+        Content = new Label { Text = text.ToUpperInvariant(), FontFamily = Ui.FontHudBold, FontSize = 12, CharacterSpacing = 1.4, TextColor = Ui.OnAccent },
+    };
+
+    /// <summary>Botão cheio colorido (ATIVAR, LIGAR O PC).</summary>
+    protected static Button Solid(string text, Color color) => new()
+    {
+        Text = text.ToUpperInvariant(), FontFamily = Ui.FontHudBold, FontSize = 15, CharacterSpacing = 2, CornerRadius = 4,
+        BackgroundColor = color, TextColor = Ui.OnAccent, HeightRequest = 50, MinimumHeightRequest = 50,
+    };
 
     /// <summary>Linha "nome ........ valor" (para listas de cartão).</summary>
     protected static Grid KeyValue(string key, string value, Color? valueColor = null, bool mono = true)
