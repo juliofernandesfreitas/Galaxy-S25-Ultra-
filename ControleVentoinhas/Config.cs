@@ -232,7 +232,7 @@ public class AppConfig
     public void EnsureDefaults()
     {
         Datalog ??= new();
-        if (string.IsNullOrWhiteSpace(GeminiModel) || GeminiModel == "gemini-2.5-flash") GeminiModel = AiClient.DefaultGeminiModel;
+        if (string.IsNullOrWhiteSpace(GeminiModel) || GeminiModel is "gemini-2.5-flash" or "gemini-flash-latest") GeminiModel = AiClient.DefaultGeminiModel;
         Datalog.Apps ??= new();
         Datalog.Keep = Math.Clamp(Datalog.Keep, 5, 500);
         GpuOc ??= new();

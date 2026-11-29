@@ -589,7 +589,10 @@ public class MainForm : Form, IRemoteHost
         testRow.Controls.AddRange(new Control[] { test, testResult });
 
         Label RowLabel(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(0, 9, 10, 4), ForeColor = Theme.Text };
-        void Row2(Label l, Control c) { c.Margin = new Padding(0, 4, 0, 4); t5.Controls.Add(l); t5.Controls.Add(c); }
+        // Posição fixa em cada célula: com linhas que somem e voltam (chave/endereço), a colocação automática
+        // do TableLayoutPanel embaralhava rótulo e campo.
+        int aiRow = t5.Controls.Count / 2 + 1;
+        void Row2(Label l, Control c) { c.Margin = new Padding(0, 4, 0, 4); t5.Controls.Add(l, 0, aiRow); t5.Controls.Add(c, 1, aiRow); aiRow++; }
         var provLbl = RowLabel("Qual IA usar"); Row2(provLbl, prov);
         var hintLbl = RowLabel(""); Row2(hintLbl, provHint);
         var keyLbl = RowLabel("Chave da API"); Row2(keyLbl, keyRow);
@@ -610,7 +613,7 @@ public class MainForm : Form, IRemoteHost
             {
                 AiProvider.Claude => new object[] { AiClient.ClaudeModel },
                 AiProvider.Local => new object[] { "llama3.2:3b", "qwen2.5:3b", "gemma3:4b", "qwen2.5:7b" },
-                _ => new object[] { AiClient.DefaultGeminiModel, "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite" },
+                _ => new object[] { AiClient.DefaultGeminiModel, "gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.5-flash" },
             });
             modelBox.Text = p switch { AiProvider.Claude => AiClient.ClaudeModel, AiProvider.Local => _cfg.OllamaModel, _ => _cfg.GeminiModel };
             loadingModel = false;

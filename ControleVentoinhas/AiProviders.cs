@@ -57,7 +57,7 @@ public static class AiClient
 {
     public const string ClaudeModel = "claude-opus-5-5";
     /// <summary>Apelido que o Google mantém apontando para o Flash mais novo (não "some" quando um modelo é aposentado).</summary>
-    public const string DefaultGeminiModel = "gemini-flash-latest";
+    public const string DefaultGeminiModel = "gemini-flash-lite-latest";
     public const string DefaultLocalModel = "llama3.2:3b";
     public const string DefaultLocalUrl = "http://localhost:11434";
 
@@ -183,7 +183,8 @@ public static class AiClient
             .Where(m => m?["supportedGenerationMethods"]?.AsArray().Any(x => x?.GetValue<string>() == "generateContent") == true)
             .Select(m => m!["name"]!.GetValue<string>().Replace("models/", ""))
             .ToList();
-        return names.FirstOrDefault(n => n == "gemini-flash-latest")
+        return names.FirstOrDefault(n => n == "gemini-flash-lite-latest")
+            ?? names.FirstOrDefault(n => n == "gemini-flash-latest")
             ?? names.Where(n => n.Contains("flash") && !n.Contains("lite") && !n.Contains("image") && !n.Contains("tts") && !n.Contains("live") && !n.Contains("exp") && !n.Contains("preview"))
                     .OrderByDescending(n => n, StringComparer.Ordinal).FirstOrDefault()
             ?? names.FirstOrDefault(n => n.Contains("flash"));
@@ -311,7 +312,7 @@ public static class AiClient
             AiHttpException h => $"O {(s?.Provider == AiProvider.Local ? "Ollama" : "Gemini")} recusou o pedido ({(int)h.Status}): {ApiMessage(h.Body)}",
             HttpRequestException when s?.Provider == AiProvider.Local => "Não achei o Ollama. Instale em ollama.com e deixe-o aberto.",
             ConnectException c => $"Não consegui conectar a {c.Host}. Confira a internet e se o firewall ou o antivírus não está bloqueando o Central do PC.",
-            OperationCanceledException when s?.Provider == AiProvider.Gemini => "O Google conectou mas demorou demais para responder. Tente de novo em 1 minuto; se continuar, troque o Modelo para gemini-2.5-flash-lite.",
+            OperationCanceledException when s?.Provider == AiProvider.Gemini => "O Google conectou mas demorou demais para responder. Tente de novo em 1 minuto; se continuar, troque o Modelo para gemini-flash-lite-latest.",
             OperationCanceledException => "Demorou demais. Tente de novo.",
             HttpRequestException h => "Falha de conexão: " + (h.InnerException?.Message ?? h.Message),
             JsonException => "A IA respondeu num formato inválido. Tente de novo.",
