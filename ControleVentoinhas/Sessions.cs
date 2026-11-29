@@ -214,6 +214,10 @@ public sealed class SessionRecorder
     public readonly List<bool> Safety = new();
     public readonly Dictionary<string, float> AlertSecs = new();
     public readonly List<string> Profiles = new();
+    /// <summary>Energia estimada na tomada durante a sessão (Wh), tempo com leitura de energia e pico (W).</summary>
+    public double WallWh { get; private set; }
+    public double PowerSecs { get; private set; }
+    public float PeakW { get; private set; }
 
     StreamWriter? _csv;
     DateTime? _last;
@@ -236,13 +240,14 @@ public sealed class SessionRecorder
         h.AddRange(TempCols.Select(c => $"{c.Label} (°C)"));
         h.AddRange(FanCols.Select(f => $"{f.Name} (%)"));
         h.AddRange(FanCols.Select(f => $"{f.Name} (RPM)"));
+        h.AddRange(new[] { "CPU (W)", "GPU (W)", "PC na tomada (W, estimativa)" });
         _csv.WriteLine(string.Join(';', h.Select(Csv)));
     }
 
     static string Csv(string s) => s.Contains(';') || s.Contains('"') ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
     static string N(float v) => float.IsNaN(v) ? "" : v.ToString("0.#", Br);
 
-    public void Add(HardwareSnapshot s, string profile)
+    public void Add(HardwareSnapshot s, string profile, PowerReading? power = null)
     {
         if (_last is DateTime l)
         {
@@ -265,6 +270,12 @@ public sealed class SessionRecorder
         Secs.Add(_t); Temps.Add(temps); FanPct.Add(pct); FanRpm.Add(rpm); Safety.Add(s.SafetyActive);
         foreach (var id in s.AlertsActive) AlertSecs[id] = AlertSecs.GetValueOrDefault(id) + step;
         if (Profiles.Count == 0 || Profiles[^1] != profile) Profiles.Add(profile);
+        if (power is PowerReading pw)
+        {
+            WallWh += pw.Wall * step / 3600;
+            PowerSecs += step;
+            if (pw.Wall > PeakW) PeakW = pw.Wall;
+        }
 
         if (_csv == null) return;
         var row = new StringBuilder();
@@ -272,6 +283,8 @@ public sealed class SessionRecorder
         foreach (var v in temps) row.Append(';').Append(N(v));
         foreach (var v in pct) row.Append(';').Append(N(v));
         foreach (var v in rpm) row.Append(';').Append(N(v));
+        if (power is PowerReading pr) row.Append(';').Append(N(pr.Cpu)).Append(';').Append(N(pr.Gpu)).Append(';').Append(N(pr.Wall));
+        else row.Append(";;;");
         try
         {
             _csv.WriteLine(row);
@@ -315,6 +328,10 @@ public sealed class SessionReport
     public List<SessionStat> Stats { get; set; } = new();
     public List<SessionFinding> Findings { get; set; } = new();
     public string? AiText { get; set; }
+    /// <summary>Energia estimada na tomada (Wh), média e pico (W). null em sessões gravadas antes da versão 3.3.</summary>
+    public float? EnergyWh { get; set; }
+    public float? AvgW { get; set; }
+    public float? PeakW { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string Dir { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore] public string CsvPath => Path.Combine(Dir, "datalog.csv");
 
@@ -381,6 +398,12 @@ public static class SessionAnalyzer
             Name = r.Name, Exe = r.Exe, Start = r.Start, Seconds = r.Seconds, Dir = r.Dir,
             Profile = string.Join(" → ", r.Profiles)
         };
+        if (r.PowerSecs > 0)
+        {
+            rep.EnergyWh = (float)r.WallWh;
+            rep.AvgW = (float)(r.WallWh * 3600 / r.PowerSecs);
+            rep.PeakW = r.PeakW;
+        }
         int n = r.Temps.Count;
         if (n == 0) return rep;
         float dt = r.Seconds / Math.Max(1, n - 1);
@@ -559,6 +582,8 @@ public static class SessionAnalyzer
         sb.AppendLine($"Placa-mãe: {hw.BoardName}. CPU: {hw.CpuTemp?.Hardware.Name}. GPU: {hw.GpuTemp?.Hardware.Name}.");
         sb.AppendLine("Temperaturas e ventoinhas (média / máximo):");
         foreach (var s in r.Stats) sb.AppendLine($"- {s.Label}: {s.Avg:0} / {s.Max:0} {s.Unit}");
+        if (r.EnergyWh is float wh && r.AvgW is float avg)
+            sb.AppendLine($"Consumo estimado do PC na tomada: média {avg:0} W, pico {r.PeakW ?? avg:0} W, total {EnergyMath.Kwh(wh)} (≈ {EnergyMath.Money(wh / 1000 * cfg.Energy.TariffKwh)}).");
         sb.AppendLine("Configuração atual das ventoinhas:");
         foreach (var f in hw.Fans.Where(f => f.Info.Visible))
         {
@@ -612,7 +637,7 @@ public sealed class SessionController : IDisposable
         StateChanged?.Invoke();
     }
 
-    public void OnSnapshot(HardwareSnapshot s) => Current?.Add(s, _cfg.ActiveProfile);
+    public void OnSnapshot(HardwareSnapshot s, PowerReading? power = null) => Current?.Add(s, _cfg.ActiveProfile, power);
 
     /// <summary>Para a gravação, analisa e salva o relatório. Sessões com menos de 1 minuto são descartadas.</summary>
     public SessionReport? Stop()
@@ -804,6 +829,12 @@ public class SessionsPage : Panel
 
         var stats = string.Join("     ", r.Stats.Select(s => $"{s.Label}: {s.Max:0} {s.Unit} máx (média {s.Avg:0})"));
         f.Controls.Add(new Label { Text = stats, AutoSize = true, MaximumSize = new Size(760, 0), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 8) });
+        if (r.EnergyWh is float ewh && ewh > 0)
+            f.Controls.Add(new Label
+            {
+                Text = $"Energia: {EnergyMath.Kwh(ewh)} ≈ {EnergyMath.Money(ewh / 1000 * _cfg.Energy.TariffKwh)}" + (r.AvgW is float aw ? $" · média {aw:0} W" : "") + (r.PeakW is float pk ? $" · pico {pk:0} W" : "") + " (estimativa)",
+                AutoSize = true, MaximumSize = new Size(760, 0), ForeColor = Theme.Teal, Margin = new Padding(0, 0, 0, 8)
+            });
 
         foreach (var fd in r.Findings)
         {

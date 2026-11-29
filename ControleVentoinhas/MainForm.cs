@@ -55,7 +55,10 @@ public class MainForm : Form, IRemoteHost
     readonly SessionController _sessions;
     SessionsPage? _sessionsPage;
     GpuOcPage? _ocPage;
-    bool _balloonToSessions;
+    readonly EnergyTracker _energy;
+    EnergyPage? _energyPage;
+    /// <summary>Aba que abre ao clicar no balão de aviso (null = só mostra a janela).</summary>
+    string? _balloonPage;
 
     public MainForm(AppConfig cfg, HardwareService hw, bool startHidden, string? startPage = null)
     {
@@ -63,6 +66,7 @@ public class MainForm : Form, IRemoteHost
         _saver = new ConfigSaver(cfg);
         _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request());
         _sessions = new SessionController(_cfg, _hw);
+        _energy = new EnergyTracker(_cfg, _hw);
         Text = "Central do PC";
         Font = Ui.F(9f);
         ClientSize = new Size(1360, 860);
@@ -79,6 +83,8 @@ public class MainForm : Form, IRemoteHost
         BuildSensorsPage();
         _sessionsPage = new SessionsPage(_cfg, _hw, _sessions, () => _saver.Request());
         AddPage("Sessões", _sessionsPage);
+        _energyPage = new EnergyPage(_cfg, _hw, _energy, _history, () => _saver.Request());
+        AddPage("Energia", _energyPage);
         _ocPage = new GpuOcPage(_cfg, _hw, () => _saver.Request(), ApplyGpuFanCurve);
         AddPage("Overclock", _ocPage);
         // Antes de qualquer jogo abrir: se o PC travou com overclock da última vez, volta ao padrão e registra.
@@ -137,21 +143,24 @@ public class MainForm : Form, IRemoteHost
             _hw.ReadAllSensors = _sessions.Current != null || _pages["Sensores"].page.Visible;
             _ocPage?.OnGameChanged(_sessions.Current is { Pid: not null } cur ? cur.Exe : null);
             if (_sessions.Current is { } rec && rec.Pid != null)
-                ShowBalloon(3000, "Gravando datalog", $"{rec.Name}: as temperaturas desta sessão estão sendo gravadas.", ToolTipIcon.Info, toSessions: true);
+                ShowBalloon(3000, "Gravando datalog", $"{rec.Name}: as temperaturas desta sessão estão sendo gravadas.", ToolTipIcon.Info, "Sessões");
         };
         _sessions.Finished += r =>
         {
+            _energy.AddGame(r);
+            if (_energyPage is { Visible: true }) _energyPage.RefreshSummary();
             int n = r.Problems;
             ShowBalloon(6000, $"{r.Name}: sessão analisada",
                 n == 0 ? $"{r.Duration} gravados. Tudo certo, nada fora do normal." : $"{r.Duration} gravados. {n} ponto(s) de atenção: clique para ver as recomendações.",
-                r.Findings.Any(f => f.Level == 2) ? ToolTipIcon.Warning : ToolTipIcon.Info, toSessions: true);
+                r.Findings.Any(f => f.Level == 2) ? ToolTipIcon.Warning : ToolTipIcon.Info, "Sessões");
         };
-        _tray.BalloonTipClicked += (_, _) => { if (_balloonToSessions) { ShowWindow(); ShowPage("Sessões"); } };
-        _tray.BalloonTipClosed += (_, _) => _balloonToSessions = false;
+        _energy.Warn += (title, text) => ShowBalloon(7000, title, text, ToolTipIcon.Warning, "Energia");
+        _tray.BalloonTipClicked += (_, _) => { if (_balloonPage is string bp && _pages.ContainsKey(bp)) { ShowWindow(); ShowPage(bp); } };
+        _tray.BalloonTipClosed += (_, _) => _balloonPage = null;
 
         if (ocMsg != null && _startHidden) _tray.ShowBalloonTip(8000, "Overclock desligado", ocMsg, ToolTipIcon.Warning);
         if (_ocPage != null) _ocPage.Notify += (title, text) => _tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
-        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); _sessions.Dispose(); _saver.Flush(); _hw.Shutdown(); };
+        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); _sessions.Dispose(); _energy.Save(); _saver.Flush(); _hw.Shutdown(); };
         RefreshUi(_hw.Latest, pushHistory: false);
         if (_cfg.RemoteEnabled) _ = _remote.StartAsync();
     }
@@ -285,7 +294,7 @@ public class MainForm : Form, IRemoteHost
             using (var pen = new Pen(Theme.Alpha(Theme.Accent, 80))) g.DrawPath(pen, path);
         };
         int nx = 10;
-        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Overclock", Icon2.Bolt), ("Configurações", Icon2.Gear) })
+        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Overclock", Icon2.Bolt), ("Configurações", Icon2.Gear) })
         {
             var b = new NavItem(name, icon) { Tint = NavTint(name), Location = new Point(nx, 6) };
             if (name == "Configurações") b.Width = 100;
@@ -426,7 +435,7 @@ public class MainForm : Form, IRemoteHost
     static Color NavTint(string page) => page switch
     {
         "Ventoinhas" => Theme.Sky, "Gráficos" => Theme.Blue, "Sensores" => Theme.Orange,
-        "Sessões" => Theme.Lime, "Overclock" => Theme.Yellow, _ => Theme.Slate
+        "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, _ => Theme.Slate
     };
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -683,6 +692,7 @@ public class MainForm : Form, IRemoteHost
         int samples = Math.Clamp(_cfg.ChartMinutes * 60000 / _cfg.IntervalMs, 10, History.Capacity);
         foreach (var c in new[] { _tempChart, _rpmChart }) { c.Samples = samples; c.IntervalMs = _cfg.IntervalMs; c.Invalidate(); }
         UpdateMiniWindow();
+        _energyPage?.UpdateWindow();
     }
 
     List<TempSource> ChartTemps() => _hw.Temps.Where(t =>
@@ -1103,8 +1113,13 @@ public class MainForm : Form, IRemoteHost
             _sample["gpu"] = g;
             foreach (var t in chartTemps) _sample["t:" + t.Id] = snap.Temps.GetValueOrDefault(t.Id);
             foreach (var f in snap.Fans) _sample["rpm:" + f.Id] = f.Rpm;
+            // Energia: soma o consumo mesmo com a janela escondida (o programa fica perto do relógio)
+            var pw = _energy.Add(snap);
+            _sample["pw:wall"] = pw.Wall;
+            _sample["pw:cpu"] = pw.Cpu;
+            _sample["pw:gpu"] = _energy.HasGpu ? pw.Gpu : null;
             _history.Push(_sample);
-            _sessions.OnSnapshot(snap);
+            _sessions.OnSnapshot(snap, pw);
         }
 
         string cs = c is null ? "—" : $"{c:0} °C", gs = g is null ? "—" : $"{g:0} °C";
@@ -1148,6 +1163,7 @@ public class MainForm : Form, IRemoteHost
         if (_pages["Gráficos"].page.Visible) { UpdateChartStats(); _tempChart.Invalidate(); _rpmChart.Invalidate(); }
         if (_pages["Sensores"].page.Visible) _sensors?.RefreshValues(snap);
         if (_pages["Sessões"].page.Visible && _sessions.Current != null) _sessionsPage?.RefreshState();
+        if (_pages["Energia"].page.Visible) _energyPage?.RefreshLive();
     }
 
     string? _telLine;
@@ -1186,9 +1202,9 @@ public class MainForm : Form, IRemoteHost
         _statMin.Text = $"CPU mín {mn:0}°"; _statAvg.Text = $"média {sum / k:0}°"; _statMax.Text = $"máx {mx:0}°";
     }
 
-    void ShowBalloon(int ms, string title, string text, ToolTipIcon icon, bool toSessions)
+    void ShowBalloon(int ms, string title, string text, ToolTipIcon icon, string? page)
     {
-        _balloonToSessions = toSessions;
+        _balloonPage = page;
         _tray.ShowBalloonTip(ms, title, text, icon);
     }
 
@@ -1238,6 +1254,7 @@ public class MainForm : Form, IRemoteHost
     {
         // Grava antes de abrir a nova instância, senão ela pode ler o arquivo antigo.
         if (!skipSave) _saver.Flush(); else _saver.Cancel();
+        _energy.Save();
         _noSave = true;
         Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--reiniciar") { UseShellExecute = false });
         ExitApp();
@@ -1282,6 +1299,7 @@ public class MainForm : Form, IRemoteHost
         _ocPage?.Shutdown();
         if (_noSave) _saver.Cancel(); else _saver.Flush();
         _sessions.Dispose();
+        _energy.Save();
         _remote.Dispose();
         _hw.Shutdown();
         _tray.Visible = false;

@@ -83,6 +83,14 @@ public sealed class HardwareSnapshot
     public required IReadOnlyDictionary<string, float?> Temps { get; init; }
     /// <summary>Sensores acima do limite de aviso agora (id do sensor).</summary>
     public IReadOnlyCollection<string> AlertsActive { get; init; } = Array.Empty<string>();
+    /// <summary>Potência lida dos sensores (W): pacote do processador e placa de vídeo. null = o sensor não informa.</summary>
+    public float? CpuW { get; init; }
+    public float? GpuW { get; init; }
+    /// <summary>Placa de vídeo: uso do limite de energia (%), quando ela não informa os watts.</summary>
+    public float? GpuPowerPct { get; init; }
+    /// <summary>Carga do processador e da placa de vídeo (%), para estimar os watts quando não há leitura.</summary>
+    public float? CpuLoad { get; init; }
+    public float? GpuLoad { get; init; }
 
     public float? ReadTemp(string id) =>
         HardwareService.Virtual(id, Cpu, Gpu, out var v) ? v : Temps.TryGetValue(id, out var t) ? t : null;
@@ -175,6 +183,12 @@ public sealed class HardwareService : IDisposable
     public bool BoardChipMissing { get; private set; }
     public ISensor? CpuTemp { get; private set; }
     public ISensor? GpuTemp { get; private set; }
+    /// <summary>Sensores usados no medidor de energia (podem não existir; aí a aba Energia estima pela carga).</summary>
+    public ISensor? CpuPower { get; private set; }
+    public ISensor? GpuPower { get; private set; }
+    public ISensor? GpuPowerPct { get; private set; }
+    public ISensor? CpuLoad { get; private set; }
+    public ISensor? GpuLoad { get; private set; }
 
     /// <summary>Última leitura publicada pela thread de hardware. Seguro de ler de qualquer thread.</summary>
     public HardwareSnapshot Latest => _latest;
@@ -251,6 +265,16 @@ public sealed class HardwareService : IDisposable
         var gpu = _all.FirstOrDefault(IsGpuHw);
         GpuTemp = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Temperature && s.Name == "GPU Core")
                ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Temperature);
+        // Energia: ficam no mesmo hardware que já é lido para as temperaturas de CPU e GPU (não custa leitura a mais).
+        CpuPower = cpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Power && (s.Name == "Package" || s.Name == "CPU Package"))
+                ?? cpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Power && s.Name.Contains("Package"));
+        CpuLoad = cpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "CPU Total");
+        GpuPower = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Power && s.Name == "GPU Board Power")
+                ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Power && (s.Name == "GPU Package" || s.Name == "GPU Power"))
+                ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Power);
+        GpuPowerPct = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "GPU Board Power")
+                   ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "GPU Power");
+        GpuLoad = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "GPU Core");
 
         Temps.Add(new TempSource { Id = TempIds.Cpu, Label = "★ Processador (CPU)" });
         Temps.Add(new TempSource { Id = TempIds.Gpu, Label = "★ Placa de vídeo (GPU)" });
@@ -485,6 +509,8 @@ public sealed class HardwareService : IDisposable
         var sensors = new List<ISensor>();
         if (CpuTemp != null) sensors.Add(CpuTemp);
         if (GpuTemp != null) sensors.Add(GpuTemp);
+        foreach (var e in new[] { CpuPower, GpuPower, GpuPowerPct, CpuLoad, GpuLoad })
+            if (e != null) sensors.Add(e);
         foreach (var f in Fans)
         {
             sensors.Add(f.ControlSensor);
@@ -532,6 +558,11 @@ public sealed class HardwareService : IDisposable
             Fans = fans,
             Temps = temps,
             AlertsActive = _alertsActive.ToArray(),
+            CpuW = CpuPower?.Value,
+            GpuW = GpuPower?.Value,
+            GpuPowerPct = GpuPowerPct?.Value,
+            CpuLoad = CpuLoad?.Value,
+            GpuLoad = GpuLoad?.Value,
         };
     }
 

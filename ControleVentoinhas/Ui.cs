@@ -5,7 +5,7 @@ using System.Drawing.Text;
 namespace ControleVentoinhas;
 
 /// <summary>Ícones desenhados à mão (não dependem de fonte de ícones instalada).</summary>
-public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone, Bolt }
+public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone, Bolt, Plug }
 
 public static class Ui
 {
@@ -241,6 +241,13 @@ public static class Ui
             case Icon2.Bolt:
                 g.DrawLines(pen, new[] { new PointF(x + w * .58f, y + h * .06f), new PointF(x + w * .22f, y + h * .56f), new PointF(x + w * .5f, y + h * .56f),
                                          new PointF(x + w * .42f, y + h * .94f), new PointF(x + w * .78f, y + h * .44f), new PointF(x + w * .5f, y + h * .44f), new PointF(x + w * .58f, y + h * .06f) });
+                break;
+            case Icon2.Plug:
+                // Tomada: dois pinos, corpo arredondado e o fio
+                g.DrawLine(pen, x + w * .36f, y + h * .06f, x + w * .36f, y + h * .28f);
+                g.DrawLine(pen, x + w * .64f, y + h * .06f, x + w * .64f, y + h * .28f);
+                using (var pb = Round(new RectangleF(x + w * .18f, y + h * .28f, w * .64f, h * .34f), 3)) g.DrawPath(pen, pb);
+                g.DrawLines(pen, new[] { new PointF(cx, y + h * .62f), new PointF(cx, y + h * .78f), new PointF(cx + w * .16f, y + h * .94f) });
                 break;
             case Icon2.Phone:
                 using (var p2 = Round(new RectangleF(x + w * .25f, y + 1, w * .5f, h - 2), 3)) g.DrawPath(pen, p2);

@@ -189,6 +189,8 @@ public class AppConfig
     public DatalogPrefs Datalog { get; set; } = new();
     /// <summary>Overclock da placa de vídeo guiado por IA.</summary>
     public GpuOcPrefs GpuOc { get; set; } = new();
+    /// <summary>Medidor de consumo de energia (tarifa, estimativa do resto do PC, meta do mês).</summary>
+    public EnergyPrefs Energy { get; set; } = new();
 
     // Controle pelo celular (servidor na rede local)
     public bool RemoteEnabled { get; set; }
@@ -237,6 +239,8 @@ public class AppConfig
         Datalog.Keep = Math.Clamp(Datalog.Keep, 5, 500);
         GpuOc ??= new();
         GpuOc.EnsureDefaults();
+        Energy ??= new();
+        Energy.EnsureDefaults();
         // Migração da versão 1.0
         if (Fans != null)
         {
