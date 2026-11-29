@@ -60,7 +60,7 @@ public class RemotePanel : FlowLayoutPanel
 
         var hint = new Label
         {
-            AutoSize = true, ForeColor = Theme.SubText, MaximumSize = new Size(560, 0), Margin = new Padding(0, 6, 0, 0),
+            AutoSize = true, ForeColor = Theme.SubText, MaximumSize = new Size(440, 0), Margin = new Padding(0, 6, 0, 0),
             Text = "No app do celular, leia o QR code ou escolha este PC (ou digite o endereço acima) e digite o código. " +
                    "Cada código vale para um celular. Se não conectar, confira se a rede do Windows está marcada como Privada."
         };
@@ -82,7 +82,7 @@ public class RemotePanel : FlowLayoutPanel
         {
             if (_cfg.RemoteDevices.Count == 0) return;
             if (MessageBox.Show(FindForm(), "Desconectar todos os celulares? Eles vão precisar do código de novo.",
-                    "Controle de Ventoinhas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    "Central do PC", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 _server.ForgetAllDevices();
         };
 

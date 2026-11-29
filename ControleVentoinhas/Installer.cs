@@ -1,0 +1,329 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
+
+namespace ControleVentoinhas;
+
+/// <summary>Preferências da instalação e da atualização automática.</summary>
+public class UpdatePrefs
+{
+    /// <summary>Procura versão nova sozinho e deixa pronta para instalar.</summary>
+    public bool Auto { get; set; } = true;
+    public DateTime? LastCheck { get; set; }
+    /// <summary>Já perguntou se quer instalar no PC (para não perguntar toda vez que abrir o zip).</summary>
+    public bool InstallAsked { get; set; }
+}
+
+/// <summary>
+/// Instalação de verdade: copia o programa para "Arquivos de Programas\Central do PC" (só administrador
+/// consegue mexer lá, então nenhum outro programa troca o exe que abre com o Windows), cria os atalhos e
+/// aparece em "Aplicativos instalados" do Windows, com desinstalação.
+/// </summary>
+public static partial class Installer
+{
+    public const string AppName = "Central do PC";
+    public const string ExeName = "CentralDoPC.exe";
+    const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\CentralDoPC";
+    const string VersionFile = "versao.txt";
+    /// <summary>Arquivos que vão junto com o exe (os que existirem): a fonte do PDF e o app do celular.</summary>
+    static readonly string[] Companions = { "QuestPDF.Fonts.Lato.br", "CentralDoPC.apk", "CentralDoPC.apk.json" };
+
+    public static string InstallDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), AppName);
+    public static string InstalledExe => Path.Combine(InstallDir, ExeName);
+    static string CurrentExe => Environment.ProcessPath ?? Application.ExecutablePath;
+
+    /// <summary>Este programa está rodando da pasta instalada.</summary>
+    public static bool IsInstalled => SameDir(Path.GetDirectoryName(CurrentExe), InstallDir);
+
+    static bool SameDir(string? a, string b)
+    {
+        try { return a != null && string.Equals(Path.GetFullPath(a).TrimEnd('\\'), Path.GetFullPath(b).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase); }
+        catch { return false; }
+    }
+
+    public static Version Current => Version.TryParse(AppInfo.Version, out var v) ? v : new Version(0, 0);
+
+    /// <summary>Versão que está instalada (null = não instalada).</summary>
+    public static Version? InstalledVersion()
+    {
+        try
+        {
+            if (!File.Exists(InstalledExe)) return null;
+            string f = Path.Combine(InstallDir, VersionFile);
+            return File.Exists(f) && Version.TryParse(File.ReadAllText(f).Trim(), out var v) ? v : new Version(0, 0);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Copia este programa (e os arquivos que vão junto) para a pasta de instalação, cria os atalhos e o desinstalador.</summary>
+    public static void Install()
+    {
+        Directory.CreateDirectory(InstallDir);
+        string src = Path.GetDirectoryName(CurrentExe)!;
+        var files = new List<(string From, string To)> { (CurrentExe, InstalledExe) };
+        foreach (var c in Companions)
+            if (File.Exists(Path.Combine(src, c))) files.Add((Path.Combine(src, c), Path.Combine(InstallDir, c)));
+        ReplaceFiles(files, copy: true);
+        File.WriteAllText(Path.Combine(InstallDir, VersionFile), AppInfo.Version);
+        Register(AppInfo.Version);
+    }
+
+    /// <summary>Atalhos no Menu Iniciar e na Área de Trabalho, e a entrada em "Aplicativos instalados".</summary>
+    static void Register(string version)
+    {
+        try { Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), AppName + ".lnk")); } catch { }
+        try { Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk")); } catch { }
+        try
+        {
+            using var k = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64).CreateSubKey(UninstallKey);
+            k.SetValue("DisplayName", AppName);
+            k.SetValue("DisplayVersion", version);
+            k.SetValue("Publisher", AppName);
+            k.SetValue("DisplayIcon", InstalledExe + ",0");
+            k.SetValue("InstallLocation", InstallDir);
+            k.SetValue("UninstallString", $"\"{InstalledExe}\" --desinstalar");
+            k.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
+            k.SetValue("NoModify", 1, RegistryValueKind.DWord);
+            k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            long kb = 0;
+            foreach (var f in Directory.GetFiles(InstallDir)) kb += new FileInfo(f).Length / 1024;
+            k.SetValue("EstimatedSize", (int)Math.Min(kb, int.MaxValue), RegistryValueKind.DWord);
+        }
+        catch { }
+    }
+
+    static void Shortcut(string lnk)
+    {
+        var type = Type.GetTypeFromProgID("WScript.Shell");
+        if (type == null) return;
+        dynamic shell = Activator.CreateInstance(type)!;
+        try
+        {
+            dynamic sc = shell.CreateShortcut(lnk);
+            sc.TargetPath = InstalledExe;
+            sc.WorkingDirectory = InstallDir;
+            sc.Description = "Ventoinhas, temperaturas, energia e o celular";
+            sc.IconLocation = InstalledExe + ",0";
+            sc.Save();
+            Marshal.FinalReleaseComObject(sc);
+        }
+        finally { Marshal.FinalReleaseComObject(shell); }
+    }
+
+    /// <summary>
+    /// Troca os arquivos: o antigo vira ".old" (o Windows deixa renomear até o exe que está rodando) e o novo entra no lugar.
+    /// Se qualquer um falhar, desfaz os que já foram trocados.
+    /// </summary>
+    static void ReplaceFiles(List<(string From, string To)> files, bool copy)
+    {
+        var done = new List<string>();
+        try
+        {
+            foreach (var (from, to) in files)
+            {
+                if (string.Equals(Path.GetFullPath(from), Path.GetFullPath(to), StringComparison.OrdinalIgnoreCase)) continue;
+                if (File.Exists(to)) File.Move(to, to + ".old", true);
+                done.Add(to);
+                if (copy) File.Copy(from, to, true); else File.Move(from, to, true);
+            }
+        }
+        catch
+        {
+            foreach (var to in done)
+            {
+                try
+                {
+                    if (File.Exists(to + ".old")) { if (File.Exists(to)) File.Delete(to); File.Move(to + ".old", to); }
+                }
+                catch { }
+            }
+            throw;
+        }
+    }
+
+    /// <summary>Apaga os ".old" que ficaram da última troca (ao abrir o programa).</summary>
+    public static void CleanupOld()
+    {
+        try
+        {
+            if (!Directory.Exists(InstallDir)) return;
+            foreach (var f in Directory.GetFiles(InstallDir, "*.old")) try { File.Delete(f); } catch { }
+        }
+        catch { }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size; public uint Time; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput li);
+
+    /// <summary>Há quanto tempo ninguém mexe no mouse nem no teclado.</summary>
+    public static TimeSpan UserIdle()
+    {
+        var li = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
+        return GetLastInputInfo(ref li) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - li.Time)) : TimeSpan.Zero;
+    }
+
+    /// <summary>Abre o exe instalado (o atual espera fechar) com os mesmos argumentos.</summary>
+    public static void StartInstalled(IEnumerable<string> args)
+    {
+        var list = args.Where(a => a != "--reiniciar").Prepend("--reiniciar").Select(a => a.Contains(' ') ? $"\"{a}\"" : a);
+        Process.Start(new ProcessStartInfo(InstalledExe, string.Join(' ', list)) { UseShellExecute = false, WorkingDirectory = InstallDir });
+    }
+
+    /// <summary>"Aplicativos instalados → Desinstalar": tira os atalhos, a inicialização com o Windows, o firewall e a pasta.</summary>
+    public static void Uninstall()
+    {
+        if (MessageBox.Show("Desinstalar a Central do PC?\n\nOs perfis e ajustes ficam guardados (se instalar de novo, eles voltam).",
+                AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        try { if (Autostart.IsEnabled()) Autostart.Disable(); } catch { }
+        RemoteServer.CloseFirewall();
+        foreach (var lnk in new[]
+                 {
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), AppName + ".lnk"),
+                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppName + ".lnk"),
+                 })
+            try { File.Delete(lnk); } catch { }
+        try { RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64).DeleteSubKeyTree(UninstallKey, false); } catch { }
+        // A pasta só sai depois que este exe fechar
+        string dir = InstallDir;
+        if (Directory.Exists(dir) && dir.EndsWith(AppName, StringComparison.OrdinalIgnoreCase))
+            try
+            {
+                Process.Start(new ProcessStartInfo("cmd.exe", $"/c timeout /t 3 /nobreak > nul & rmdir /s /q \"{dir}\"")
+                { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
+            }
+            catch { }
+        MessageBox.Show("Pronto. A Central do PC foi desinstalada.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    // ===================================================================================
+    //  Atualização automática: as versões novas vêm dos Releases do GitHub (um .zip por versão).
+    //  A versão baixada fica pronta em "Central do PC\atualizacao" e entra quando o programa
+    //  reinicia (na hora, se o usuário clicar, ou na próxima vez que o PC ligar).
+    // ===================================================================================
+
+    public const string Repo = "juliofernandesfreitas/Galaxy-S25-Ultra-";
+    public sealed record Release(Version Version, string Tag, string ZipUrl, long Size, string? Sha256, string Notes);
+
+    static string StageDir => Path.Combine(InstallDir, "atualizacao");
+    static string StageFiles => Path.Combine(StageDir, "arquivos");
+    static string StageReady => Path.Combine(StageDir, "pronta.txt");
+
+    static readonly HttpClient Http = CreateHttp();
+
+    static HttpClient CreateHttp()
+    {
+        var h = new HttpClient { Timeout = TimeSpan.FromMinutes(15) };
+        h.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("CentralDoPC", AppInfo.Version));
+        return h;
+    }
+
+    [GeneratedRegex(@"^CentralDoPC-v?\d+(\.\d+){1,3}(-teste)?\.zip$", RegexOptions.IgnoreCase)]
+    private static partial Regex ZipName();
+
+    /// <summary>Versão mais nova publicada (null = já está na mais nova). Lança erro com o motivo em português.</summary>
+    public static async Task<Release?> CheckAsync(CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repo}/releases/latest");
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        using var resp = await Http.SendAsync(req, ct);
+        if (resp.StatusCode == HttpStatusCode.NotFound)
+            throw new InvalidOperationException("não achei as versões no GitHub (o repositório está privado ou ainda não tem versão publicada)");
+        if (!resp.IsSuccessStatusCode)
+            throw new InvalidOperationException($"o GitHub respondeu com erro {(int)resp.StatusCode}");
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        var root = doc.RootElement;
+        string tag = root.GetProperty("tag_name").GetString() ?? "";
+        if (!Version.TryParse(tag.TrimStart('v', 'V'), out var ver)) throw new InvalidOperationException($"versão \"{tag}\" com nome estranho no GitHub");
+        if (ver <= Current) return null;
+        foreach (var a in root.GetProperty("assets").EnumerateArray())
+        {
+            string name = a.GetProperty("name").GetString() ?? "";
+            if (!ZipName().IsMatch(name)) continue;
+            string url = a.GetProperty("browser_download_url").GetString() ?? "";
+            if (!url.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase)) continue;
+            long size = a.TryGetProperty("size", out var s) && s.TryGetInt64(out var n) ? n : 0;
+            string? sha = a.TryGetProperty("digest", out var d) && d.GetString() is string dg && dg.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+                ? dg[7..].ToLowerInvariant() : null;
+            string notes = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+            return new Release(ver, tag, url, size, sha, notes);
+        }
+        throw new InvalidOperationException($"a versão {tag} no GitHub não tem o arquivo .zip do programa");
+    }
+
+    /// <summary>Versão já baixada esperando o programa reiniciar (null = nenhuma).</summary>
+    public static Version? Pending()
+    {
+        try
+        {
+            if (!File.Exists(StageReady) || !File.Exists(Path.Combine(StageFiles, ExeName))) return null;
+            return Version.TryParse(File.ReadAllText(StageReady).Trim(), out var v) && v > Current ? v : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Baixa o .zip, confere o tamanho e o SHA-256 que o GitHub informa e deixa pronto para instalar.</summary>
+    public static async Task DownloadAsync(Release r, CancellationToken ct)
+    {
+        if (!IsInstalled) throw new InvalidOperationException("instale o programa no PC primeiro (Configurações → Sobre)");
+        if (Directory.Exists(StageDir)) Directory.Delete(StageDir, true);
+        Directory.CreateDirectory(StageDir);
+        string zip = Path.Combine(StageDir, "versao.zip");
+        using (var resp = await Http.GetAsync(r.ZipUrl, HttpCompletionOption.ResponseHeadersRead, ct))
+        {
+            resp.EnsureSuccessStatusCode();
+            await using var src = await resp.Content.ReadAsStreamAsync(ct);
+            await using var dst = File.Create(zip);
+            await src.CopyToAsync(dst, ct);
+        }
+        var fi = new FileInfo(zip);
+        if (r.Size > 0 && fi.Length != r.Size) throw new InvalidOperationException("o download veio incompleto");
+        if (r.Sha256 != null)
+        {
+            string got;
+            await using (var fs = File.OpenRead(zip)) got = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct)).ToLowerInvariant();
+            if (got != r.Sha256) throw new InvalidOperationException("o arquivo baixado não confere com o do GitHub");
+        }
+        // ExtractToDirectory não deixa nenhum arquivo sair da pasta (nomes com ..\ dão erro)
+        ZipFile.ExtractToDirectory(zip, StageFiles);
+        File.Delete(zip);
+        // O zip pode ter uma pasta dentro: usa a que tem o exe
+        if (!File.Exists(Path.Combine(StageFiles, ExeName)))
+        {
+            var inner = Directory.GetFiles(StageFiles, ExeName, SearchOption.AllDirectories).FirstOrDefault()
+                        ?? throw new InvalidOperationException("o .zip da versão nova não tem o CentralDoPC.exe");
+            string tmp = StageFiles + "-tmp";
+            Directory.Move(Path.GetDirectoryName(inner)!, tmp);
+            Directory.Delete(StageFiles, true);
+            Directory.Move(tmp, StageFiles);
+        }
+        File.WriteAllText(StageReady, r.Version.ToString());
+    }
+
+    /// <summary>Põe a versão baixada no lugar (ao abrir o programa, antes de mexer no hardware). true = pode abrir o exe novo.</summary>
+    public static bool ApplyPending()
+    {
+        var v = Pending();
+        if (v == null || !IsInstalled) return false;
+        try
+        {
+            var files = Directory.GetFiles(StageFiles).Select(f => (f, Path.Combine(InstallDir, Path.GetFileName(f)))).ToList();
+            ReplaceFiles(files, copy: false);
+            File.WriteAllText(Path.Combine(InstallDir, VersionFile), v.ToString());
+            try { Directory.Delete(StageDir, true); } catch { }
+            Register(v.ToString());   // versão nova em "Aplicativos instalados"
+            return true;
+        }
+        catch
+        {
+            // Não deu (antivírus segurando um arquivo, por exemplo): fica na versão atual e tenta baixar de novo depois
+            try { Directory.Delete(StageDir, true); } catch { }
+            return false;
+        }
+    }
+}

@@ -18,6 +18,9 @@ public class CurveEditor : Control
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public float MinPercent { get; set; }
+    /// <summary>Cor da curva e dos pontos.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Color Tint { get; set; } = Theme.ModeCurve;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public List<CurvePoint> Points
@@ -26,20 +29,32 @@ public class CurveEditor : Control
         set { _points = value; _drag = _hover = -1; Invalidate(); }
     }
 
+    readonly Smooth _tShown = new() { Tau = .3f, Eps = .05f }, _pShown = new() { Tau = .3f, Eps = .1f };
+    Func<float, bool>? _anim;
+
     public void SetLive(float? temp, float? applied)
     {
         if (_currentTemp == temp && _appliedPercent == applied) return;
-        _currentTemp = temp; _appliedPercent = applied; Invalidate();
+        _currentTemp = temp; _appliedPercent = applied;
+        // O marcador da temperatura atual desliza pelo gráfico
+        bool a = _tShown.Set(temp), b = _pShown.Set(applied);
+        if (a || b) Anim.Run(_anim ??= dt =>
+        {
+            bool more = _tShown.Step(dt) | _pShown.Step(dt);
+            if (Anim.OnScreen(this)) Invalidate();
+            return more && !IsDisposed;
+        });
+        else Invalidate();
     }
 
     public CurveEditor()
     {
         DoubleBuffered = true;
         ResizeRedraw = true;
-        Height = 190;
+        Height = 210;
     }
 
-    Rectangle Plot => new(40, 12, Math.Max(10, Width - 54), Math.Max(10, Height - 36));
+    Rectangle Plot => new(44, 22, Math.Max(10, Width - 60), Math.Max(10, Height - 48));
 
     PointF ToScreen(float temp, float pct)
     {
@@ -56,12 +71,26 @@ public class CurveEditor : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.Clear(Theme.Surface);
+        Ui.ClearBg(g, this, Theme.Surface);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = Plot;
+        // Moldura escura do gráfico
+        using (var fp = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 10))
+        {
+            using (var fb = new SolidBrush(Theme.Surface2)) g.FillPath(fb, fp);
+            using (var fpen = new Pen(Theme.HudBorder)) g.DrawPath(fpen, fp);
+        }
         using var gridPen = new Pen(Theme.Grid);
-        using var axisFont = new Font("Segoe UI", 7.5f);
+        using var axisFont = new Font(Theme.FontMono, 7f);
         using var textBrush = new SolidBrush(Theme.SubText);
+        // Faixas de temperatura: fria, normal, alta e crítica
+        foreach (var (t0, t1, col, name) in new[] { (20f, 50f, Theme.Teal, "FRIA <50°C"), (50f, 70f, Theme.Lime, "NORMAL 50-70°C"), (70f, 85f, Theme.Yellow, "ALTA"), (85f, 100f, Theme.Red, "CRÍTICA") })
+        {
+            float x0 = ToScreen(t0, 0).X, x1 = ToScreen(t1, 0).X;
+            using (var zb = new SolidBrush(Theme.Alpha(col, Theme.Dark ? 12 : 16))) g.FillRectangle(zb, x0, r.Top, x1 - x0, r.Height);
+            using var zt = new SolidBrush(Theme.Alpha(col, 150));
+            g.DrawString(name, axisFont, zt, x0 + 3, r.Top - 14);
+        }
 
         for (int t = 20; t <= 100; t += 10)
         {
@@ -85,25 +114,30 @@ public class CurveEditor : Control
 
         // Área preenchida sob a curva
         var fill = new List<PointF>(line) { new(r.Right, r.Bottom), new(r.Left, r.Bottom) };
-        using (var fb = new SolidBrush(Color.FromArgb(Theme.Dark ? 40 : 30, Theme.Accent)))
+        using (var fb = new LinearGradientBrush(new RectangleF(r.Left, r.Top - 1, r.Width, r.Height + 2),
+                   Color.FromArgb(Theme.Dark ? 80 : 60, Tint), Color.FromArgb(Theme.Dark ? 6 : 4, Tint), 90f))
             g.FillPolygon(fb, fill.ToArray());
-        using (var curvePen = new Pen(Theme.Accent, 2.4f))
+        using (var glowPen = new Pen(Theme.Alpha(Tint, 45), 7f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+            g.DrawLines(glowPen, line.ToArray());
+        using (var curvePen = new Pen(Tint, 2.6f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
             g.DrawLines(curvePen, line.ToArray());
 
-        if (_currentTemp is float ct)
+        if (_currentTemp is float ctRaw)
         {
+            float ct = _tShown.HasValue ? _tShown.Current : ctRaw;
             float x = ToScreen(Math.Clamp(ct, TMin, TMax), 0).X;
             using var curPen = new Pen(Theme.Warn, 1.3f) { DashStyle = DashStyle.Dash };
             g.DrawLine(curPen, x, r.Top, x, r.Bottom);
-            if (_appliedPercent is float ap)
+            if (_appliedPercent is float apRaw)
             {
+                float ap = _pShown.HasValue ? _pShown.Current : apRaw;
                 var cp = new PointF(x, ToScreen(TMin, ap).Y);
                 using var wb = new SolidBrush(Theme.Warn);
                 g.FillEllipse(wb, cp.X - 4.5f, cp.Y - 4.5f, 9, 9);
             }
             using var lf = new Font("Segoe UI", 8f, FontStyle.Bold);
             using var lb = new SolidBrush(Theme.Warn);
-            string lbl = $"{ct:0} °C" + (_appliedPercent is float a2 ? $" · {a2:0}%" : "");
+            string lbl = $"{ct:0} °C" + (_appliedPercent is float a2 ? $" · {(_pShown.HasValue ? _pShown.Current : a2):0}%" : "");
             g.DrawString(lbl, lf, lb, Math.Min(x + 4, r.Right - 70), r.Top + 2);
         }
 
@@ -112,24 +146,27 @@ public class CurveEditor : Control
             var sp = ToScreen(_points[i].Temp, _points[i].Percent);
             bool hot = i == _drag || i == _hover;
             float rad = hot ? 7.5f : 5.5f;
-            using var fillB = new SolidBrush(Theme.Surface);
+            using var fillB = new SolidBrush(Theme.Surface2);
             g.FillEllipse(fillB, sp.X - rad, sp.Y - rad, rad * 2, rad * 2);
-            using var ptPen = new Pen(Theme.Accent, 2.2f);
+            using var ptPen = new Pen(Tint, 2.2f);
             g.DrawEllipse(ptPen, sp.X - rad, sp.Y - rad, rad * 2, rad * 2);
+            using (var pf = new Font(Theme.FontMono, 6.75f, FontStyle.Bold))
+            using (var pb = new SolidBrush(Theme.Alpha(Tint, 220)))
+                g.DrawString($"P{i + 1}", pf, pb, sp.X - 7, sp.Y - rad - 13);
             if (hot)
             {
                 string label = $"{_points[i].Temp:0} °C → {_points[i].Percent:0}%";
-                using var f = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+                using var f = new Font(Theme.FontSemibold, 8.5f);
                 var size = g.MeasureString(label, f);
                 float lx = Math.Clamp(sp.X - size.Width / 2, r.Left, r.Right - size.Width);
                 float ly = sp.Y - 28 < r.Top ? sp.Y + 11 : sp.Y - 28;
-                using var tb = new SolidBrush(Theme.Accent);
-                g.FillRectangle(tb, lx - 3, ly - 1, size.Width + 6, size.Height + 2);
+                using var tb = new SolidBrush(Theme.Mix(Theme.Surface2, Tint, .55f));
+                using (var rp = Ui.Round(new RectangleF(lx - 4, ly - 1, size.Width + 8, size.Height + 2), 5)) g.FillPath(tb, rp);
                 g.DrawString(label, f, Brushes.White, lx, ly);
             }
         }
 
-        using var hint = new Font("Segoe UI", 7.5f);
+        using var hint = new Font(Theme.FontName, 7.5f);
         g.DrawString("duplo clique: adicionar ponto · botão direito: remover", hint, textBrush, r.Left + 2, r.Bottom - 15);
     }
 

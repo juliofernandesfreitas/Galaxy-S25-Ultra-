@@ -1,0 +1,63 @@
+# Publica uma versão da Central do PC (Releases do GitHub) quando a <Version> do csproj muda na main.
+# O programa instalado procura aqui as versões novas e se atualiza sozinho.
+name: Versão do PC
+
+on:
+  push:
+    branches: [main]
+    paths: ['ControleVentoinhas/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: versao-pc
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ler a versão
+        id: versao
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [xml]$p = Get-Content ControleVentoinhas/ControleVentoinhas.csproj
+          $v = @($p.Project.PropertyGroup.Version | Where-Object { $_ })[0]
+          if (-not $v) { throw "O csproj não tem <Version>." }
+          "versao=$v" >> $env:GITHUB_OUTPUT
+          gh release view "v$v" *> $null
+          if ($LASTEXITCODE -eq 0) { "existe=true" >> $env:GITHUB_OUTPUT; Write-Host "A versão $v já foi publicada." }
+          else { "existe=false" >> $env:GITHUB_OUTPUT }
+          exit 0
+
+      - uses: actions/setup-dotnet@v4
+        if: steps.versao.outputs.existe == 'false'
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Compilar
+        if: steps.versao.outputs.existe == 'false'
+        shell: pwsh
+        run: |
+          dotnet publish ControleVentoinhas/ControleVentoinhas.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o pub
+          $v = "${{ steps.versao.outputs.versao }}"
+          # O exe, a fonte dos PDFs e (se estiver no repositório) o app do celular
+          $files = @("pub/CentralDoPC.exe", "pub/QuestPDF.Fonts.Lato.br") + @(Get-ChildItem pub -Filter "CentralDoPC.apk*" | ForEach-Object { $_.FullName })
+          Compress-Archive -Path $files -DestinationPath "CentralDoPC-v$v.zip"
+
+      - name: Publicar
+        if: steps.versao.outputs.existe == 'false'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.versao.outputs.versao }}"
+          gh release create "v$v" "CentralDoPC-v$v.zip" --target "${{ github.sha }}" --title "Central do PC $v" `
+            --notes "Quem já instalou recebe sozinho. Para instalar: baixe o .zip, extraia e abra o CentralDoPC.exe (ele oferece instalar no PC)."

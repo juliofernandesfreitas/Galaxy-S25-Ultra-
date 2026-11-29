@@ -53,19 +53,78 @@ public class FanSettings
     public float RampDown { get; set; } = 2;
     /// <summary>A temperatura precisa cair isto (°C) antes de a ventoinha desacelerar.</summary>
     public float Hysteresis { get; set; } = 2;
+    /// <summary>Média da temperatura nos últimos X segundos (0 = sem suavização). Tira os picos rápidos do Ryzen.</summary>
+    public float SmoothingSec { get; set; }
+    /// <summary>Outras temperaturas que esta ventoinha também segue, cada uma com sua curva. Vale a maior velocidade.</summary>
+    public List<SourceCurve> ExtraCurves { get; set; } = new();
+    /// <summary>Modo 0 RPM: para a ventoinha quando todas as temperaturas seguidas estão abaixo disto (°C). null = desligado.</summary>
+    public float? ZeroRpmBelow { get; set; }
 
     public FanSettings Clone()
     {
         var c = (FanSettings)MemberwiseClone();
-        c.Curve = Curve.Select(p => new CurvePoint(p.Temp, p.Percent)).ToList();
+        c.Curve = CopyCurve(Curve);
+        c.ExtraCurves = (ExtraCurves ?? new()).Select(e => new SourceCurve { TempSource = e.TempSource, Curve = CopyCurve(e.Curve) }).ToList();
         return c;
     }
+
+    public static List<CurvePoint> CopyCurve(List<CurvePoint>? c) =>
+        (c ?? new()).Select(p => new CurvePoint(p.Temp, p.Percent)).ToList();
+
+    /// <summary>Todas as curvas: a principal primeiro, depois as extras.</summary>
+    public IEnumerable<SourceCurve> AllCurves()
+    {
+        yield return new SourceCurve { TempSource = TempSource, Curve = Curve };
+        foreach (var e in ExtraCurves ?? new()) yield return e;
+    }
+}
+
+/// <summary>Uma temperatura extra que a ventoinha segue, com a curva dela.</summary>
+public class SourceCurve
+{
+    public string TempSource { get; set; } = TempIds.Gpu;
+    public List<CurvePoint> Curve { get; set; } = CurvePresets.Get("Equilibrada");
+}
+
+/// <summary>Resultado da calibração automática de uma ventoinha.</summary>
+public class FanCalibration
+{
+    public DateTime When { get; set; }
+    public float MaxRpm { get; set; }
+    /// <summary>Abaixo deste % a ventoinha para de girar (descendo).</summary>
+    public float StopPercent { get; set; }
+    /// <summary>A partir deste % a ventoinha volta a girar sozinha (subindo, partindo de parada).</summary>
+    public float StartPercent { get; set; }
+    /// <summary>Rotação medida em cada % (para mostrar na tela e para o assistente de IA).</summary>
+    public List<CalPoint> Points { get; set; } = new();
+}
+
+public class CalPoint
+{
+    public float Percent { get; set; }
+    public float Rpm { get; set; }
+}
+
+/// <summary>Preferências de um sensor de temperatura: nome, gráfico e aviso.</summary>
+public class SensorPrefs
+{
+    /// <summary>Nome escolhido pelo usuário (null = nome automático).</summary>
+    public string? Name { get; set; }
+    /// <summary>null = padrão (3 primeiros sensores da placa-mãe).</summary>
+    public bool? InChart { get; set; }
+    /// <summary>Avisar quando passar deste valor (°C). null = sem aviso.</summary>
+    public float? AlertTemp { get; set; }
+    /// <summary>Além de avisar, colocar todas as ventoinhas em 100%.</summary>
+    public bool AlertFullSpeed { get; set; }
+    /// <summary>Esconder das listas, do gráfico e das análises (entrada sem nada ligado, valor sem sentido).</summary>
+    public bool Hidden { get; set; }
 }
 
 public class FanInfo
 {
     public string Name { get; set; } = "";
     public bool Visible { get; set; } = true;
+    public FanCalibration? Calibration { get; set; }
 }
 
 public class Profile
@@ -115,6 +174,27 @@ public class AppConfig
     public Dictionary<string, FanInfo> FanInfo { get; set; } = new();
     public bool ShowHidden { get; set; }
     public int ChartMinutes { get; set; } = 5;
+    /// <summary>Nome, gráfico e aviso de cada sensor de temperatura (id do sensor → preferências).</summary>
+    public Dictionary<string, SensorPrefs> Sensors { get; set; } = new();
+    /// <summary>Chave da API da Anthropic para o assistente de IA, protegida com a conta do Windows (DPAPI).</summary>
+    public string? AiKeyProtected { get; set; }
+    public bool SensorHidden(string id) => Sensors.TryGetValue(id, out var p) && p.Hidden;
+    /// <summary>Qual IA o assistente usa.</summary>
+    public AiProvider AiProvider { get; set; } = AiProvider.Gemini;
+    public string? GeminiKeyProtected { get; set; }
+    public string GeminiModel { get; set; } = AiClient.DefaultGeminiModel;
+    public string OllamaUrl { get; set; } = AiClient.DefaultLocalUrl;
+    public string OllamaModel { get; set; } = AiClient.DefaultLocalModel;
+    /// <summary>Gravação automática de datalog quando um jogo/programa abre.</summary>
+    public DatalogPrefs Datalog { get; set; } = new();
+    /// <summary>Overclock da placa de vídeo guiado por IA.</summary>
+    public GpuOcPrefs GpuOc { get; set; } = new();
+    /// <summary>Medidor de consumo de energia (tarifa, estimativa do resto do PC, meta do mês).</summary>
+    public EnergyPrefs Energy { get; set; } = new();
+    /// <summary>Saúde dos discos: o último nível já avisado de cada um (1 = atenção, 2 = crítica), para avisar uma vez só.</summary>
+    public Dictionary<string, int> DiskWarned { get; set; } = new();
+    /// <summary>Instalação e atualização automática.</summary>
+    public UpdatePrefs Update { get; set; } = new();
 
     // Controle pelo celular (servidor na rede local)
     public bool RemoteEnabled { get; set; }
@@ -140,7 +220,7 @@ public class AppConfig
             "Desempenho" => "Desempenho",
             _ => null
         };
-        if (preset != null) { s.Mode = FanMode.Curva; s.Curve = CurvePresets.Get(preset); }
+        if (preset != null) { s.Mode = FanMode.Curva; s.Curve = CurvePresets.Get(preset); s.SmoothingSec = 3; }
         if (profileName == "Desempenho") { s.RampUp = 15; s.RampDown = 4; }
         if (profileName == "Silencioso") { s.RampUp = 5; s.RampDown = 1.5f; s.Hysteresis = 4; }
         return s;
@@ -157,6 +237,16 @@ public class AppConfig
 
     public void EnsureDefaults()
     {
+        Datalog ??= new();
+        if (string.IsNullOrWhiteSpace(GeminiModel) || GeminiModel is "gemini-2.5-flash" or "gemini-flash-latest") GeminiModel = AiClient.DefaultGeminiModel;
+        Datalog.Apps ??= new();
+        Datalog.Keep = Math.Clamp(Datalog.Keep, 5, 500);
+        GpuOc ??= new();
+        GpuOc.EnsureDefaults();
+        Energy ??= new();
+        Energy.EnsureDefaults();
+        DiskWarned ??= new();
+        Update ??= new();
         // Migração da versão 1.0
         if (Fans != null)
         {
@@ -186,6 +276,15 @@ public class AppConfig
         IntervalMs = Math.Clamp(IntervalMs, 250, 5000);
         RemotePort = Math.Clamp(RemotePort, 1024, 65534);
         RemoteDevices ??= new();
+        Sensors ??= new();
+        foreach (var p in Profiles)
+            foreach (var s in p.Fans.Values)
+            {
+                s.ExtraCurves ??= new();
+                if (s.Curve is not { Count: >= 2 }) s.Curve = CurvePresets.Get("Equilibrada");
+                s.ExtraCurves.RemoveAll(e => e.Curve is not { Count: >= 2 } || string.IsNullOrEmpty(e.TempSource));
+                s.SmoothingSec = Math.Clamp(s.SmoothingSec, 0, 30);
+            }
     }
 
     // ---------- Persistência ----------
@@ -307,4 +406,16 @@ public sealed class ConfigSaver : IDisposable
     }
 
     public void Dispose() => _timer.Dispose();
+}
+
+public class DatalogPrefs
+{
+    /// <summary>Grava sozinho quando um jogo abre.</summary>
+    public bool AutoRecord { get; set; } = true;
+    /// <summary>Reconhece jogos pelas pastas da Steam, Epic, GOG, Xbox, EA, Ubisoft e Riot.</summary>
+    public bool DetectGames { get; set; } = true;
+    /// <summary>Outros programas (nome do .exe, sem a extensão) que também disparam a gravação.</summary>
+    public List<string> Apps { get; set; } = new();
+    /// <summary>Quantas sessões guardar (as mais antigas são apagadas).</summary>
+    public int Keep { get; set; } = 40;
 }

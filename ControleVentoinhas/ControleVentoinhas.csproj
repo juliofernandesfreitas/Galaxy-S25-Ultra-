@@ -4,12 +4,15 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <AssemblyTitle>Controle de Ventoinhas</AssemblyTitle>
-    <Product>Controle de Ventoinhas</Product>
-    <Version>2.0.0</Version>
+    <AssemblyTitle>Central do PC</AssemblyTitle>
+    <Product>Central do PC</Product>
+    <AssemblyName>CentralDoPC</AssemblyName>
+    <RootNamespace>ControleVentoinhas</RootNamespace>
+    <Version>3.5.0</Version>
     <NoWarn>$(NoWarn);WFO5001;WFO1000</NoWarn>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
@@ -19,6 +22,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- App do celular que o PC entrega pela rede (opcional): CentralDoPC.apk e CentralDoPC.apk.json nesta pasta -->
+    <None Include="app-celular\CentralDoPC.apk*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="logo.ico" LogicalName="ControleVentoinhas.logo.ico" />
     <None Include="logo.png" />
   </ItemGroup>
@@ -26,7 +34,12 @@
   <ItemGroup>
     <!-- Servidor HTTP + WebSocket (Kestrel) para o app do celular -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Anthropic" Version="13.14.0" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <!-- Relatório das sessões em PDF (licença Community: uso gratuito para pessoas e empresas pequenas) -->
+    <PackageReference Include="QuestPDF" Version="2026.9.1" />
+    <!-- FPS dos jogos pelo ETW do Windows (modo jogo do celular). Sem as DLLs nativas: só sessão em tempo real -->
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" ExcludeAssets="build;buildTransitive" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
   </ItemGroup>
 
