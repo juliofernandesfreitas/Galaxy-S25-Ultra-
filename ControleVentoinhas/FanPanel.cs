@@ -349,8 +349,10 @@ public class FanPanel : Card
 
     void UpdateCalInfo()
     {
-        if (_fan.RpmSensor == null) return;
         var c = _fan.Info.Calibration;
+        _sub.Text = (_fan.IsGpu ? "Placa de vídeo" : "Placa-mãe") + (c != null ? $" · máx. {c.MaxRpm:0} RPM" : "");
+        if (_fan.RpmSensor == null) return;
+        _calBtn.Enabled = true;
         _calInfo.Text = c == null
             ? "Ainda não calibrada."
             : $"Calibrada em {c.When:dd/MM}: máx. {c.MaxRpm:0} RPM · para abaixo de {c.StopPercent:0}% · volta a girar com {c.StartPercent:0}%";
@@ -411,6 +413,8 @@ public class FanPanel : Card
     {
         var r = snap.Fans[_fan.Index];
         float? rpm = r.Rpm;
+        // O sensor de RPM da placa pode aparecer alguns segundos depois de abrir o programa
+        if (!_calBtn.Enabled && _fan.RpmSensor != null && r.Calibrating == false) UpdateCalInfo();
         string rpmText = rpm is null ? "—" : $"{rpm:0} RPM";
         bool relayout = false;
         if (_rpm.Text != rpmText) { _rpm.Text = rpmText; relayout = true; }

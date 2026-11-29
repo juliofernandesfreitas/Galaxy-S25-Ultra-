@@ -325,6 +325,8 @@ public class MainForm : Form, IRemoteHost
         foreach (var p in _panels) p.Reload();
     }
 
+    int _fansWithRpm = -1;
+
     static string ShortName(string label)
     {
         var s = label.Replace("Placa-mãe: ", "");
@@ -908,13 +910,16 @@ public class MainForm : Form, IRemoteHost
         UpdateTrayIcon(snap);
         if (pushHistory) _remote.Publish(snap);
 
+        int withRpm = _hw.Fans.Count(f => f.RpmSensor != null);
+        if (withRpm != _fansWithRpm) { _fansWithRpm = withRpm; RebuildChartSeries(); }
+
         if (!Visible || WindowState == FormWindowState.Minimized) return;
         _gCpu.Value = c; _gGpu.Value = g;
         float? board = null; string boardName = "PLACA", boardSub = "";
-        // Medidor PLACA: só sensores da placa-mãe (SSD/HD e outros ficam de fora)
-        foreach (var t in chartTemps)
-            if (t.Sensor != null && SensorNames.IsBoard(t.Sensor.Hardware)
-                && snap.Temps.GetValueOrDefault(t.Id) is float v && !float.IsNaN(v) && (board == null || v > board)) { board = v; boardSub = ShortName(t.Label); }
+        // Medidor PLACA: o sensor mais quente da placa-mãe (SSD/HD e sensores ocultos ficam de fora)
+        foreach (var t in _hw.Temps)
+            if (t.Sensor != null && SensorNames.IsBoard(t.Sensor.Hardware) && !_cfg.SensorHidden(t.Id)
+                && snap.Temps.TryGetValue(t.Id, out var bv) && bv is float v && !float.IsNaN(v) && v > 0 && (board == null || v > board)) { board = v; boardSub = ShortName(t.Label); }
         _gCpu.SetSub("Tctl"); _gGpu.SetSub("Núcleo");
         _gBoard.Value = board; _gBoard.Caption = boardName; _gBoard.SetSub(boardSub);
         string sub = $"Perfil {_cfg.ActiveProfile}" + (string.IsNullOrEmpty(_hw.BoardName) ? "" : $" · {_hw.BoardName}");

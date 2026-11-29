@@ -107,6 +107,8 @@ public sealed class ControlPlan
     public required IReadOnlyDictionary<string, (float Limit, bool Full)> Alerts { get; init; }
     /// <summary>Sensores reais mostrados no gráfico de temperatura.</summary>
     public required IReadOnlyList<string> ChartTemps { get; init; }
+    /// <summary>Sensores da placa-mãe para o medidor PLACA (sempre lidos, mesmo fora do gráfico).</summary>
+    public IReadOnlyList<string> BoardTemps { get; init; } = Array.Empty<string>();
 
     public static ControlPlan From(AppConfig cfg, HardwareService hw) => From(cfg, hw.Fans, hw);
 
@@ -131,6 +133,11 @@ public sealed class ControlPlan
             bool on = cfg.Sensors.TryGetValue(t.Id, out var sp) && sp.InChart is bool b ? b : hw.DefaultChartTemps.Contains(t);
             if (on) chart.Add(t.Id);
         }
+        // Medidor PLACA: sensores da placa que não estão ocultos. As entradas "Auxiliar" (AUXTIN)
+        // costumam não ter nada ligado, então só entram se o usuário deu um nome a elas.
+        var board = hw.Temps.Where(t => t.Sensor != null && SensorNames.IsBoard(t.Sensor.Hardware) && !cfg.SensorHidden(t.Id)
+                && (!t.DefaultLabel.Contains("AUXTIN") || (cfg.Sensors.TryGetValue(t.Id, out var bp) && !string.IsNullOrWhiteSpace(bp.Name))))
+            .Select(t => t.Id).ToList();
         return new ControlPlan
         {
             IntervalMs = cfg.IntervalMs,
@@ -141,6 +148,7 @@ public sealed class ControlPlan
             Calibrations = cals,
             Alerts = alerts,
             ChartTemps = chart,
+            BoardTemps = board,
         };
     }
 }
@@ -483,6 +491,7 @@ public sealed class HardwareService : IDisposable
             if (f.RpmSensor != null) sensors.Add(f.RpmSensor);
         }
         var ids = new List<string>(plan.ChartTemps);
+        ids.AddRange(plan.BoardTemps);
         foreach (var st in plan.Fans.Values)
             foreach (var c in st.AllCurves()) ids.Add(c.TempSource);
         ids.AddRange(plan.Alerts.Keys);
