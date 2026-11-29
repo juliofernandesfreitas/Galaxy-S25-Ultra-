@@ -21,7 +21,7 @@ public static class Theme
     /// <summary>Segunda cor do degradê de destaque.</summary>
     public static Color Accent2 => Dark ? Color.FromArgb(59, 130, 246) : Color.FromArgb(37, 99, 235);
     public static Color Warn => Color.FromArgb(245, 158, 11);
-    public static Color Danger => Dark ? Color.FromArgb(240, 79, 94) : Color.FromArgb(220, 50, 70);
+    public static Color Danger => Dark ? Color.FromArgb(239, 68, 68) : Color.FromArgb(220, 38, 38);
     public static Color Good => Dark ? Color.FromArgb(16, 185, 129) : Color.FromArgb(22, 163, 100);
 
     // Windows 11 tem a "Segoe UI Variable", mais moderna; no Windows 10 fica a Segoe UI de sempre.
@@ -45,9 +45,9 @@ public static class Theme
     /// <summary>Cores das séries dos gráficos.</summary>
     public static readonly Color[] Series =
     {
-        Color.FromArgb(56, 189, 248), Color.FromArgb(248, 90, 100), Color.FromArgb(16, 185, 129),
+        Color.FromArgb(56, 189, 248), Color.FromArgb(132, 204, 22), Color.FromArgb(16, 185, 129),
         Color.FromArgb(245, 158, 11), Color.FromArgb(251, 146, 60), Color.FromArgb(45, 212, 191),
-        Color.FromArgb(96, 165, 250), Color.FromArgb(148, 163, 184), Color.FromArgb(132, 204, 22),
+        Color.FromArgb(96, 165, 250), Color.FromArgb(148, 163, 184), Color.FromArgb(250, 204, 21),
     };
 
     // ===== Paleta colorida (v3.0) =====
@@ -58,7 +58,7 @@ public static class Theme
     public static Color Sky => Dark ? C(56, 189, 248) : C(2, 132, 199);
     public static Color Lime => Dark ? C(16, 185, 129) : C(5, 150, 105);
     public static Color Yellow => Dark ? C(245, 158, 11) : C(202, 138, 4);
-    public static Color Red => Dark ? C(248, 90, 100) : C(220, 50, 70);
+    public static Color Red => Dark ? C(239, 68, 68) : C(220, 38, 38);
     public static Color Slate => Dark ? C(148, 163, 184) : C(100, 116, 139);
 
     /// <summary>Cor de cada tipo de componente.</summary>

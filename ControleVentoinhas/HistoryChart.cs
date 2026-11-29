@@ -53,6 +53,71 @@ public class History
     /// <summary>Valor mais recente (NaN se não houver).</summary>
     public float Latest(string key) =>
         Count > 0 && _data.TryGetValue(key, out var arr) ? arr[(_head - 1 + Capacity) % Capacity] : float.NaN;
+
+    // ---------- Guardar entre reinícios (atualização, reiniciar o programa) ----------
+
+    const int FileVersion = 1;
+    public static string FilePath => Path.Combine(AppConfig.Folder, "historico.bin");
+
+    /// <summary>Grava a última hora para o gráfico continuar depois de reabrir. Falha em silêncio.</summary>
+    public void Save(int intervalMs)
+    {
+        try
+        {
+            using var fs = File.Create(FilePath);
+            using var w = new BinaryWriter(fs);
+            w.Write(FileVersion);
+            w.Write(DateTime.UtcNow.Ticks);
+            w.Write(intervalMs);
+            w.Write(Count);
+            w.Write(_data.Count);
+            var buf = new float[Count];
+            foreach (var (k, _) in _data)
+            {
+                w.Write(k);
+                CopyLast(k, buf);
+                foreach (var v in buf) w.Write(v);
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Recupera o que foi gravado há menos de 1 hora com o mesmo intervalo de leitura.
+    /// O tempo em que o programa ficou fechado vira um buraco no gráfico. Chamar antes da primeira leitura.
+    /// </summary>
+    public void Load(int intervalMs)
+    {
+        try
+        {
+            if (Count > 0 || !File.Exists(FilePath)) return;
+            using var fs = File.OpenRead(FilePath);
+            using var r = new BinaryReader(fs);
+            if (r.ReadInt32() != FileVersion) return;
+            var age = DateTime.UtcNow - new DateTime(r.ReadInt64(), DateTimeKind.Utc);
+            int savedInterval = r.ReadInt32(), n = r.ReadInt32(), keys = r.ReadInt32();
+            if (savedInterval != intervalMs || age < TimeSpan.Zero || age > TimeSpan.FromHours(1) || n <= 0 || n > Capacity || keys <= 0 || keys > 500) return;
+            var cols = new Dictionary<string, float[]>(keys);
+            for (int i = 0; i < keys; i++)
+            {
+                string k = r.ReadString();
+                var col = new float[n];
+                for (int j = 0; j < n; j++) col[j] = r.ReadSingle();
+                cols[k] = col;
+            }
+            int gap = (int)Math.Min(Capacity, age.TotalMilliseconds / Math.Max(100, intervalMs));
+            int skip = Math.Max(0, n + gap - Capacity);   // só cabe a última hora
+            var row = new Dictionary<string, float?>(keys);
+            for (int j = skip; j < n; j++)
+            {
+                foreach (var (k, col) in cols) row[k] = float.IsNaN(col[j]) ? null : col[j];
+                Push(row);
+            }
+            foreach (var k in cols.Keys) row[k] = null;
+            for (int j = 0; j < gap; j++) Push(row);
+        }
+        catch { }
+    }
 }
 
 public record ChartSeries(string Key, string Label, Color Color);

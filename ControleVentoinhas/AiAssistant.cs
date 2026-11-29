@@ -166,7 +166,7 @@ public static class AiProfileBuilder
                 float Num(string name, float def, float lo, float hi) =>
                     e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? Math.Clamp(v.GetSingle(), lo, hi) : def;
                 s.Mode = (e.GetProperty("mode").GetString()) switch { "Manual" => FanMode.Manual, "Curva" => FanMode.Curva, _ => FanMode.Auto };
-                s.ManualPercent = Num("manual_percent", 50, 0, 100);
+                s.ManualPercent = Num("manual_percent", 50, AppConfig.MinManualPercent, 100);
                 s.SmoothingSec = Num("smoothing_sec", 3, 0, 30);
                 s.MinPercent = Num("min_percent", 0, 0, 100);
                 s.MaxPercent = Math.Max(s.MinPercent, Num("max_percent", 100, 20, 100));

@@ -184,6 +184,7 @@ public class GpuOcPage : Panel
         foreach (Control c in _body.Controls) if (c is Card) c.MinimumSize = new Size(w, 0);
         _log.Width = Math.Min(900, w - 44);
         _bar.Width = Math.Min(700, w - 44);
+        Ui.WidenParagraphs(this, w - 48);
     }
 
     void UpdateEnabled()

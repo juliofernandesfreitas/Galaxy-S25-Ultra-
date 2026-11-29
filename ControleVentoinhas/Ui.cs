@@ -65,6 +65,23 @@ public static class Ui
     /// <summary>Largura máxima do conteúdo das abas (no monitor largo o conteúdo fica centralizado, como no CyberHUD).</summary>
     public const int MaxContent = 1600;
 
+    /// <summary>
+    /// Parágrafos (rótulos com quebra de linha de 600 a 1600 px) passam a usar a largura do cartão (até 1100 px),
+    /// sem sobrar faixa vazia à direita em tela grande. Rótulos curtos e de linha não mudam.
+    /// </summary>
+    public static void WidenParagraphs(Control root, int width)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c is Label { AutoSize: true } l && l.MaximumSize.Width is >= 600 and <= MaxContent)
+            {
+                int mw = Math.Clamp(width - l.Margin.Horizontal, 600, 1100);   // linha longa demais cansa a leitura
+                if (l.MaximumSize.Width != mw) l.MaximumSize = new Size(mw, 0);
+            }
+            if (c.HasChildren) WidenParagraphs(c, width);
+        }
+    }
+
     /// <summary>Ajusta o Padding da esquerda/direita para centralizar o conteúdo em até MaxContent de largura.</summary>
     public static void CenterPadding(Control c)
     {
@@ -846,7 +863,7 @@ public class HudTitle : Control
         }
         using var tf = Ui.Hud(10.5f);
         TextRenderer.DrawText(g, Text.ToUpperInvariant(), tf, new Rectangle(x, 0, Math.Max(10, right - x), 20), Theme.Text,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         if (!string.IsNullOrEmpty(Sub))
         {
             using var sf = Ui.Mono(7.5f, false);

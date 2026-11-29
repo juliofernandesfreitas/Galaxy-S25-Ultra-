@@ -579,7 +579,7 @@ public sealed partial class RemoteServer
             if (!TryMode(Str(mv), out var mode)) throw Bad("Modo inválido. Use Auto, Manual ou Curva.");
             s.Mode = mode;
         }
-        if (Num(b, "manualPercent", 0, 100) is float mp) s.ManualPercent = mp;
+        if (Num(b, "manualPercent", 0, 100) is float mp) s.ManualPercent = Math.Max(mp, AppConfig.MinManualPercent);
         if (Has(b, "tempSource", out var tv)) s.TempSource = Source(Str(tv));
         if (Has(b, "curve", out var cv)) s.Curve = Curve(cv, "curve");
         if (Num(b, "minPercent", 0, 100) is float mn) s.MinPercent = mn;

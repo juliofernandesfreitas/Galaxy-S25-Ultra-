@@ -195,6 +195,8 @@ public class RemoteDevice
 public class AppConfig
 {
     public const string BiosProfile = "BIOS (automático)";
+    /// <summary>Mínimo do modo Manual: abaixo disso muitas ventoinhas param (para parar de propósito existe o 0 RPM da curva).</summary>
+    public const float MinManualPercent = 20;
 
     public ThemeMode Theme { get; set; } = ThemeMode.Sistema;
     public int IntervalMs { get; set; } = 1000;
