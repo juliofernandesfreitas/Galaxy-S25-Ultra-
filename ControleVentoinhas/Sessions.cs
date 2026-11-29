@@ -818,23 +818,23 @@ public class SessionsPage : Panel
         var ask = new NiceButton(r.AiText == null ? "Analisar com a IA" : "Analisar de novo com a IA", NiceButton.Kind.Ghost, Icon2.Spark) { Margin = new Padding(0, 0, 8, 0) };
         ask.Click += async (_, _) =>
         {
-            var key = AiKeyStore.Load(_cfg);
-            if (string.IsNullOrEmpty(key))
+            var aiSet = AiSettings.From(_cfg);
+            if (aiSet.Missing is string miss)
             {
-                MessageBox.Show(this, "Para usar a IA, coloque a chave da Anthropic em Configurações → Assistente de IA.", "Assistente de IA", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, miss, "Assistente de IA", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            ask.Enabled = false; ai.Visible = true; ai.ForeColor = Theme.SubText; ai.Text = "A IA está analisando… (10 a 30 segundos)";
+            ask.Enabled = false; ai.Visible = true; ai.ForeColor = Theme.SubText; ai.Text = aiSet.Provider == AiProvider.Local ? "A IA local está analisando… (pode levar alguns minutos)" : "A IA está analisando… (10 a 30 segundos)";
             try
             {
                 string ctx = SessionAnalyzer.AiContext(r, _cfg, _hw);
-                using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-                var text = await Task.Run(() => AiProfileBuilder.AskTextAsync(key, SessionAnalyzer.AiSystem, ctx, cts.Token));
+                using var cts = new CancellationTokenSource(aiSet.Provider == AiProvider.Local ? TimeSpan.FromMinutes(8) : TimeSpan.FromMinutes(2));
+                var text = await Task.Run(() => AiClient.AskTextAsync(aiSet, SessionAnalyzer.AiSystem, ctx, cts.Token));
                 r.AiText = text;
                 SessionStore.Save(r);
                 ai.ForeColor = Theme.Text; ai.Text = "IA: " + text;
             }
-            catch (Exception ex) { ai.ForeColor = Theme.Danger; ai.Text = AiProfileBuilder.FriendlyError(ex); }
+            catch (Exception ex) { ai.ForeColor = Theme.Danger; ai.Text = AiClient.FriendlyError(ex, aiSet); }
             finally { if (!ask.IsDisposed) ask.Enabled = true; }
         };
         var del = new NiceButton("Apagar", NiceButton.Kind.Ghost, Icon2.Trash);
