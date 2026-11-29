@@ -18,7 +18,9 @@ public class FanPanel : Card
     readonly FanBadge _badge = new() { Location = new Point(0, 2) };
     readonly TextBox _name = new() { Width = 230, Font = Ui.Hud(12.5f), BorderStyle = BorderStyle.None, Location = new Point(54, 3) };
     readonly Label _sub = new() { AutoSize = true, Font = Ui.F(8.5f), Location = new Point(55, 27) };
-    readonly Label _rpm = new() { AutoSize = true, Font = Ui.Hud(19f), TextAlign = ContentAlignment.MiddleRight };
+    readonly SmoothLabel _rpm = new() { AutoSize = false, Font = Ui.Hud(19f), TextAlign = ContentAlignment.MiddleRight };
+    readonly Smooth _rpmShown = new() { Tau = .3f, Eps = 1f };
+    Func<float, bool>? _rpmAnim;
     readonly Pill _status = new();
     readonly Sparkline _spark = new();
     readonly Chip _tag = new();
@@ -84,6 +86,8 @@ public class FanPanel : Card
         _name.BackColor = Theme.Surface; _name.ForeColor = Theme.Text;
         _sub.ForeColor = Theme.SubText; _sub.BackColor = Theme.Surface;
         _rpm.BackColor = Theme.Surface;
+        _rpm.Size = new Size(TextRenderer.MeasureText("00000 RPM", _rpm.Font).Width + 6, 36);
+        _rpm.Text = "—";
         _spark.Tint = FanAccent; _spark.BackColor = Theme.Surface;
         _track.Tint = FanAccent; _track.Height = 30;
         _curve.Tint = FanAccent;
@@ -436,8 +440,7 @@ public class FanPanel : Card
     {
         int right = _head.Width;
         _status.Location = new Point(right - _status.Width, 11);
-        var sz = TextRenderer.MeasureText(_rpm.Text, _rpm.Font);
-        _rpm.Location = new Point(right - _status.Width - 14 - sz.Width, 5);
+        _rpm.Location = new Point(right - _status.Width - 14 - _rpm.Width, 4);
         _spark.Location = new Point(_rpm.Left - 18 - _spark.Width, 2);
         LayoutName();
         _spark.Visible = _spark.Left > (_tag.Visible ? _tag.Right : _name.Right) + 10;
@@ -455,9 +458,11 @@ public class FanPanel : Card
         float? rpm = r.Rpm;
         // O sensor de RPM da placa pode aparecer alguns segundos depois de abrir o programa
         if (!_calBtn.Enabled && _fan.RpmSensor != null && r.Calibrating == false) UpdateCalInfo();
-        string rpmText = rpm is null ? "—" : $"{rpm:0} RPM";
         bool relayout = false;
-        if (_rpm.Text != rpmText) { _rpm.Text = rpmText; relayout = true; }
+        // O número desliza até a leitura nova (não pula)
+        if (_rpmShown.Set(rpm))
+            Anim.Run(_rpmAnim ??= dt => { bool more = _rpmShown.Step(dt); SetRpmText(_rpmShown.Current); return more && !IsDisposed; });
+        else SetRpmText(rpm);
         _rpm.ForeColor = rpm is null or < 1 ? Theme.SubText : Theme.Text;
 
         string pct = r.Applied is float a ? $"{a:0}%" : r.ControlPercent is float v ? $"{v:0}% (BIOS)" : "";
@@ -481,6 +486,12 @@ public class FanPanel : Card
         if (!r.Calibrating && _calBtn.Text != "Calibrar" && _hw.Latest.Fans[_fan.Index].Calibrating == false && _calInfo.Text == "Calibrando…") _calBtn.Text = "Calibrar";
         var state = (r.Alert, r.Applied != null);
         if (state != _lastState) { _lastState = state; BorderColor = r.Alert ? Theme.Danger : null; Stripe = r.Alert ? Theme.Danger : FanAccent; Invalidate(); }
+    }
+
+    void SetRpmText(float? rpm)
+    {
+        string t = rpm is float v ? $"{v:0} RPM" : "—";
+        if (_rpm.Text != t) _rpm.Text = t;
     }
 
     /// <summary>Nome do tamanho do texto, com a etiqueta logo depois (o nome continua editável).</summary>
@@ -511,32 +522,38 @@ public class FanPanel : Card
     (bool alert, bool controlled) _lastState = (false, false);
 }
 
-/// <summary>Ícone redondo da ventoinha que gira mais rápido conforme a rotação.</summary>
+/// <summary>Ícone da ventoinha que gira mais rápido conforme a rotação (60 quadros/s, acelera e freia aos poucos).</summary>
 public class FanBadge : Control
 {
-    float _angle;
-    float _rpm;
-    bool _on;
+    float _angle, _speed, _rpm;
     /// <summary>Cor do ícone.</summary>
     public Color Tint { get; set; } = Theme.Accent;
-    readonly System.Windows.Forms.Timer _t = new() { Interval = 50 };
+    Func<float, bool>? _anim;
 
     public FanBadge()
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
         Size = new Size(40, 40);
-        _t.Tick += (_, _) =>
-        {
-            if (!Visible || FindForm() is not { Visible: true } f || f.WindowState == FormWindowState.Minimized) return;
-            _angle = (_angle + Math.Min(40, _rpm / 60f)) % 360; Invalidate();
-        };
     }
+
+    /// <summary>Velocidade de giro na tela (graus/s) para uma rotação real. 1400 RPM ≈ 1 volta por segundo.</summary>
+    static float VisualSpeed(float rpm) => rpm < 1 ? 0 : Math.Min(900, 60 + rpm * 0.22f);
 
     public void Spin(float rpm, bool controlled)
     {
-        _rpm = rpm; _on = controlled;
-        _t.Enabled = rpm > 1;
+        _rpm = rpm;
+        if (VisualSpeed(rpm) > 0 || _speed > 0.5f) Anim.Run(_anim ??= Step);
+    }
+
+    bool Step(float dt)
+    {
+        if (!Anim.OnScreen(this)) return false;
+        float target = VisualSpeed(_rpm);
+        _speed += (target - _speed) * (1 - MathF.Exp(-dt / 0.7f));
+        if (target == 0 && _speed < 0.5f) _speed = 0;
+        _angle = (_angle + _speed * dt) % 360;
         Invalidate();
+        return _speed > 0 || target > 0;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -556,6 +573,4 @@ public class FanBadge : Control
         Ui.DrawIcon(g, Icon2.Fan, new RectangleF(-11, -11, 22, 22), Tint);
         g.Restore(st);
     }
-
-    protected override void Dispose(bool disposing) { if (disposing) _t.Dispose(); base.Dispose(disposing); }
 }

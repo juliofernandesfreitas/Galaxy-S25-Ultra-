@@ -801,8 +801,8 @@ public class MainForm : Form, IRemoteHost
         RowOf(t1, "Ícone perto do relógio mostra", tray);
 
         var t2 = t1;
-        int[] intervals = { 500, 1000, 2000, 3000 };
-        var interval = Combo(new[] { "0,5 segundo", "1 segundo", "2 segundos", "3 segundos" }, Array.IndexOf(intervals, _cfg.IntervalMs));
+        int[] intervals = { 250, 500, 1000, 2000, 3000 };
+        var interval = Combo(new[] { "0,25 segundo (mais fluido)", "0,5 segundo", "1 segundo", "2 segundos", "3 segundos" }, Array.IndexOf(intervals, _cfg.IntervalMs));
         interval.SelectedIndexChanged += (_, _) =>
         {
             _cfg.IntervalMs = intervals[interval.SelectedIndex];

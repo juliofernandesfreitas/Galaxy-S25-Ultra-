@@ -14,6 +14,8 @@ public class ChassisView : Control
     string _cpuName = "CPU", _gpuName = "GPU", _driveName = "";
     readonly List<(string name, float? rpm, Color color)> _fans = new();
     float _phase;
+    Func<float, bool>? _anim;
+    float _frameAcc;
 
     public ChassisView()
     {
@@ -56,7 +58,15 @@ public class ChassisView : Control
             if (_driveName == "") _driveName = Short(t.Sensor.Hardware.Name, "SSD");
             if (snap.Temps.TryGetValue(t.Id, out var v) && v is float dv && dv > 0 && (_driveT == null || dv > _driveT)) { _driveT = dv; _driveName = Short(t.Sensor.Hardware.Name, "SSD"); }
         }
-        _phase = (_phase + 3) % 600;
+        // O ar "corre" continuamente (redesenha ~30 vezes por segundo enquanto está na tela)
+        Anim.Run(_anim ??= dt =>
+        {
+            if (!Anim.OnScreen(this)) return false;
+            _phase = (_phase + dt * 14f) % 6000;
+            _frameAcc += dt;
+            if (_frameAcc >= 1 / 30f) { _frameAcc = 0; Invalidate(); }
+            return true;
+        });
         Invalidate();
     }
 
@@ -160,7 +170,7 @@ public class ChassisView : Control
     void Flow(Graphics g, PointF a, PointF b, Color c)
     {
         if (b.X - a.X < 6) return;
-        using var pen = new Pen(Theme.Alpha(c, 230), 2.2f) { DashPattern = new[] { 3f, 2.5f }, DashOffset = -_phase / 2.2f };
+        using var pen = new Pen(Theme.Alpha(c, 230), 2.2f) { DashPattern = new[] { 3f, 2.5f }, DashOffset = -_phase };
         var mid = (a.X + b.X) / 2;
         g.DrawBezier(pen, a, new PointF(mid, a.Y), new PointF(mid, b.Y), b);
     }
@@ -186,6 +196,8 @@ public class ChassisView : Control
 public class LoadBars : Control
 {
     readonly List<(string label, string value, float frac, Color color)> _rows = new();
+    readonly List<Smooth> _shown = new();
+    Func<float, bool>? _anim;
     const int RowH = 36;
 
     public LoadBars()
@@ -217,6 +229,18 @@ public class LoadBars : Control
         }
         _rows.Add(($"Carga térmica CPU ({cpu})", snap.Cpu is float c ? $"{c:0}°C" : "—", snap.Cpu is float c2 ? Math.Clamp((c2 - 20) / 80f, 0, 1) : 0, Theme.Cpu));
         _rows.Add(($"Carga térmica GPU ({gpu})", snap.Gpu is float g ? $"{g:0}°C" : "—", snap.Gpu is float g2 ? Math.Clamp((g2 - 20) / 80f, 0, 1) : 0, Theme.Orange));
+        // As barras deslizam até o valor novo
+        while (_shown.Count < _rows.Count) _shown.Add(new Smooth { Tau = .3f, Eps = .002f });
+        if (_shown.Count > _rows.Count) _shown.RemoveRange(_rows.Count, _shown.Count - _rows.Count);
+        bool anim = false;
+        for (int i = 0; i < _rows.Count; i++) anim |= _shown[i].Set(_rows[i].frac);
+        if (anim) Anim.Run(_anim ??= dt =>
+        {
+            bool more = false;
+            foreach (var sm in _shown) more |= sm.Step(dt);
+            if (Anim.OnScreen(this)) Invalidate();
+            return more && !IsDisposed;
+        });
         Invalidate();
     }
 
@@ -231,6 +255,7 @@ public class LoadBars : Control
         for (int i = 0; i < _rows.Count; i++)
         {
             var (label, value, frac, color) = _rows[i];
+            if (i < _shown.Count && _shown[i].HasValue) frac = _shown[i].Current;
             int y = i * RowH;
             var vs = TextRenderer.MeasureText(value, vf);
             TextRenderer.DrawText(g, value, vf, new Point(Width - vs.Width, y + 2), color, TextFormatFlags.NoPadding);

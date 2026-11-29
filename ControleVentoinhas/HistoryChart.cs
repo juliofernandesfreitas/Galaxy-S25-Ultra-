@@ -6,7 +6,10 @@ namespace ControleVentoinhas;
 /// <summary>Guarda os últimos valores de cada série (temperaturas, RPM).</summary>
 public class History
 {
-    public const int Capacity = 3600;
+    /// <summary>Quantas leituras guarda (60 min mesmo lendo a cada 0,25 s).</summary>
+    public const int Capacity = 14400;
+    /// <summary>Momento (Anim.Now) da última leitura: usado para o gráfico rolar suave entre leituras.</summary>
+    public double LastPush { get; private set; }
     readonly Dictionary<string, float[]> _data = new();
     public int Count { get; private set; }
     int _head;
@@ -25,6 +28,7 @@ public class History
         }
         _head = (_head + 1) % Capacity;
         Count = Math.Min(Count + 1, Capacity);
+        LastPush = Anim.Now;
     }
 
     /// <summary>Últimos n valores, do mais antigo ao mais recente.</summary>
@@ -76,6 +80,8 @@ public class HistoryChart : Control
     public float? Limit { get; set; }
 
     int _mouseX = -1;
+    Func<float, bool>? _anim;
+    float _frameAcc;
 
     // Reaproveitados entre pinturas (o gráfico redesenha a cada leitura).
     static readonly Font TitleFont = new(Theme.FontHud, 10.5f, FontStyle.Bold);
@@ -195,7 +201,27 @@ public class HistoryChart : Control
             g.DrawString(lbl, AxisFont, subB, x - 14, r.Bottom + 4);
         }
 
-        float X(int i) => r.Left + (n <= 1 ? 0 : r.Width * i / (float)(n - 1));
+        // Rolagem suave: entre uma leitura e outra as linhas andam para a esquerda aos poucos
+        // (só quando cada leitura ocupa pelo menos 1,5 px; senão o movimento nem aparece).
+        float stepPx = n <= 1 ? 0 : r.Width / (float)(n - 1);
+        float shift = 0;
+        if (stepPx >= 1.5f && IntervalMs > 0)
+        {
+            float frac = (float)Math.Clamp((Anim.Now - Source.LastPush) * 1000 / IntervalMs, 0, 1);
+            shift = frac * stepPx;
+            Anim.Run(_anim ??= dt =>
+            {
+                if (!Anim.OnScreen(this)) return false;
+                _frameAcc += dt;
+                if (_frameAcc >= 1 / 45f) { _frameAcc = 0; Invalidate(); }
+                return true;
+            });
+        }
+        float X(int i) => r.Left - shift + (n <= 1 ? 0 : r.Width * i / (float)(n - 1));
+        // Com muitas leituras (60 min a 0,25 s) desenha no máximo ~2 pontos por pixel
+        int stride = Math.Max(1, n / Math.Max(1, r.Width * 2));
+        var clipState = g.Save();
+        g.SetClip(new RectangleF(r.Left, r.Top - 4, r.Width + 1, r.Height + 8));
         float Y(float v) => r.Bottom - (v - lo) / (hi - lo) * r.Height;
 
         if (Limit is float lv && lv > lo && lv < hi)
@@ -227,7 +253,7 @@ public class HistoryChart : Control
                 g.DrawLines(pen, _points.AsSpan(0, count));
             }
             int count = 0;
-            for (int i = 0; i < vals.Length; i++)
+            for (int i = 0; i < vals.Length; i += (i + stride < vals.Length || i == vals.Length - 1) ? stride : Math.Max(1, vals.Length - 1 - i))
             {
                 if (float.IsNaN(vals[i]))
                 {
@@ -239,11 +265,12 @@ public class HistoryChart : Control
             }
             Flush(count);
         }
+        g.Restore(clipState);
 
         // Cursor com valores
         if (_mouseX >= r.Left && _mouseX <= r.Right && n > 1)
         {
-            int idx = (int)Math.Round((_mouseX - r.Left) / (float)r.Width * (n - 1));
+            int idx = Math.Clamp((int)Math.Round((_mouseX + shift - r.Left) / (float)r.Width * (n - 1)), 0, n - 1);
             float x = X(idx);
             using var cp = new Pen(Theme.SubText) { DashStyle = DashStyle.Dot };
             g.DrawLine(cp, x, r.Top, x, r.Bottom);

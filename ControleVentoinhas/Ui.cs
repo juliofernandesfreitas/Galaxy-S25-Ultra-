@@ -252,6 +252,84 @@ public static class Ui
 }
 
 /// <summary>Botão arredondado com hover. Herda de Button (funciona com AcceptButton/DialogResult).</summary>
+/// <summary>
+/// Relógio único de animação (~60 quadros/s). Cada animação é uma função que recebe o tempo do quadro
+/// (segundos) e devolve se ainda precisa de mais quadros. O relógio para sozinho quando nada está animando.
+/// </summary>
+public static class Anim
+{
+    static System.Windows.Forms.Timer? _timer;
+    static readonly List<Func<float, bool>> Items = new();
+    static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+    static long _last;
+
+    /// <summary>Segundos desde que o programa abriu (para animações contínuas).</summary>
+    public static double Now => Clock.Elapsed.TotalSeconds;
+
+    public static void Run(Func<float, bool> step)
+    {
+        if (Items.Contains(step)) return;
+        Items.Add(step);
+        if (_timer == null) { _timer = new System.Windows.Forms.Timer { Interval = 15 }; _timer.Tick += (_, _) => Tick(); }
+        if (!_timer.Enabled) { _last = Clock.ElapsedTicks; _timer.Start(); }
+    }
+
+    static void Tick()
+    {
+        long now = Clock.ElapsedTicks;
+        float dt = Math.Clamp((now - _last) / (float)System.Diagnostics.Stopwatch.Frequency, 0.001f, 0.1f);
+        _last = now;
+        for (int i = Items.Count - 1; i >= 0; i--)
+        {
+            bool keep;
+            try { keep = Items[i](dt); } catch { keep = false; }
+            if (!keep) Items.RemoveAt(i);
+        }
+        if (Items.Count == 0) _timer?.Stop();
+    }
+
+    /// <summary>Controle visível na tela agora (janela aberta e não minimizada)?</summary>
+    public static bool OnScreen(Control c) =>
+        !c.IsDisposed && c.Visible && c.FindForm() is { Visible: true } f && f.WindowState != FormWindowState.Minimized;
+}
+
+/// <summary>Valor que desliza suavemente até o alvo (a leitura nova), em vez de pular.</summary>
+public sealed class Smooth
+{
+    public float Current { get; private set; }
+    public float? Target { get; private set; }
+    public bool HasValue => Target != null;
+    /// <summary>Constante de tempo (s): quanto menor, mais rápido chega.</summary>
+    public float Tau = 0.22f;
+    /// <summary>Diferença em que já considera que chegou.</summary>
+    public float Eps = 0.05f;
+
+    /// <summary>Define o alvo. Devolve true se precisa animar até ele.</summary>
+    public bool Set(float? v)
+    {
+        if (v is not float f || float.IsNaN(f)) { Target = null; return false; }
+        bool had = Target != null;
+        Target = f;
+        if (!had) { Current = f; return false; }
+        return Math.Abs(Current - f) > Eps;
+    }
+
+    /// <summary>Avança um quadro. Devolve true enquanto ainda não chegou.</summary>
+    public bool Step(float dt)
+    {
+        if (Target is not float t) return false;
+        Current += (t - Current) * (1 - MathF.Exp(-dt / Tau));
+        if (Math.Abs(t - Current) <= Eps) { Current = t; return false; }
+        return true;
+    }
+}
+
+/// <summary>Label com buffer duplo (o número muda a cada quadro sem piscar).</summary>
+public class SmoothLabel : Label
+{
+    public SmoothLabel() { DoubleBuffered = true; }
+}
+
 public class NiceButton : Button
 {
     public enum Kind { Secondary, Primary, Ghost, Danger }
@@ -464,7 +542,30 @@ public class Segmented : Control
     public int SelectedIndex
     {
         get => _sel;
-        set { if (_sel == value) return; _sel = value; Invalidate(); SelectedIndexChanged?.Invoke(this, EventArgs.Empty); }
+        set
+        {
+            if (_sel == value) return;
+            int old = _sel;
+            _sel = value;
+            // O destaque desliza da opção anterior até a nova
+            if (_sel >= 0 && _sel < _items.Length && IsHandleCreated)
+            {
+                var r = ItemRect(_sel);
+                if (!_slideX.HasValue && old >= 0 && old < _items.Length) { var o = ItemRect(old); _slideX.Set(o.X); _slideW.Set(o.Width); }
+                bool a = _slideX.Set(r.X), b = _slideW.Set(r.Width);
+                if (a || b) Anim.Run(_anim ??= dt => { bool more = _slideX.Step(dt) | _slideW.Step(dt); if (Anim.OnScreen(this)) Invalidate(); return more && !IsDisposed; });
+            }
+            Invalidate();
+            SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+    readonly Smooth _slideX = new() { Tau = .06f, Eps = .3f }, _slideW = new() { Tau = .06f, Eps = .3f };
+    Func<float, bool>? _anim;
+
+    protected override void OnFontChanged(EventArgs e)
+    {
+        base.OnFontChanged(e);
+        Width = _items.Sum(i => TextRenderer.MeasureText(i, Font).Width + 28) + 8;
     }
 
     RectangleF ItemRect(int i)
@@ -483,21 +584,26 @@ public class Segmented : Control
         using (var b = new SolidBrush(Theme.Surface2))
         using (var p = new Pen(Theme.HudBorder))
         { g.FillPath(b, path); g.DrawPath(p, path); }
+        if (_hover >= 0 && _hover != _sel && _hover < _items.Length)
+        {
+            using var hp = Ui.Round(ItemRect(_hover), 7);
+            using var hb = new SolidBrush(Theme.Hover);
+            g.FillPath(hb, hp);
+        }
+        if (_sel >= 0 && _sel < _items.Length)
+        {
+            var sr = ItemRect(_sel);
+            var anim = _slideX.HasValue && _slideX.Target is float tx && Math.Abs(tx - sr.X) < 0.5f
+                ? new RectangleF(_slideX.Current, sr.Y, _slideW.Current, sr.Height) : sr;
+            using var path = Ui.Round(anim, 7);
+            var ic = ItemColor(_sel);
+            using (var eb = new SolidBrush(Theme.Mix(Theme.Elevated, ic, Theme.Dark ? .24f : .16f))) g.FillPath(eb, path);
+            using (var ep = new Pen(Theme.Alpha(ic, Theme.Dark ? 210 : 190), 1.2f)) g.DrawPath(ep, path);
+        }
         for (int i = 0; i < _items.Length; i++)
         {
             var r = ItemRect(i);
             bool on = i == _sel;
-            if (on || i == _hover)
-            {
-                using var path = Ui.Round(r, 7);
-                if (on)
-                {
-                    var ic = ItemColor(i);
-                    using (var eb = new SolidBrush(Theme.Mix(Theme.Elevated, ic, Theme.Dark ? .24f : .16f))) g.FillPath(eb, path);
-                    using (var ep = new Pen(Theme.Alpha(ic, Theme.Dark ? 210 : 190), 1.2f)) g.DrawPath(ep, path);
-                }
-                else { using var hb = new SolidBrush(Theme.Hover); g.FillPath(hb, path); }
-            }
             TextRenderer.DrawText(g, _items[i], Font, Rectangle.Round(r), on ? (Theme.Dark ? Color.White : Theme.Text) : i == _hover ? Theme.Text : Theme.SubText,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
@@ -581,6 +687,8 @@ public class NavItem : Control
 public class Gauge : Control
 {
     float? _value;
+    readonly Smooth _shown = new() { Tau = .28f, Eps = .05f };
+    Func<float, bool>? _anim;
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Caption { get; set; } = "";
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -599,7 +707,13 @@ public class Gauge : Control
     public float? Value
     {
         get => _value;
-        set { if (_value is float a && value is float b && Math.Abs(a - b) < 0.5f) return; _value = value; Invalidate(); }
+        set
+        {
+            if (_value is float a && value is float b && Math.Abs(a - b) < 0.05f) return;
+            _value = value;
+            if (_shown.Set(value)) Anim.Run(_anim ??= dt => { bool more = _shown.Step(dt); if (Anim.OnScreen(this)) Invalidate(); return more && !IsDisposed; });
+            else Invalidate();
+        }
     }
 
     public void SetSub(string sub) { if (SubCaption == sub) return; SubCaption = sub; Invalidate(); }
@@ -639,7 +753,7 @@ public class Gauge : Control
         }
         using (var bp = new Pen(Theme.Dark ? Color.FromArgb(24, 255, 255, 255) : Theme.Grid, pw) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             g.DrawArc(bp, r, 135, 270);
-        float? hv = _value is float vv && !float.IsNaN(vv) ? vv : null;
+        float? hv = _value is float vv && !float.IsNaN(vv) ? (_shown.HasValue ? _shown.Current : vv) : null;
         if (hv is float v)
         {
             float frac = Math.Clamp((v - 20) / 80f, 0.01f, 1);
@@ -833,7 +947,20 @@ public class PercentBar : Control
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public float? Value { get => _value; set { if (_value == value) return; _value = value; Invalidate(); } }
+    public float? Value
+    {
+        get => _value;
+        set
+        {
+            if (_value == value) return;
+            _value = value;
+            if (_shown.Set(value)) Anim.Run(_anim ??= dt => { bool more = _shown.Step(dt); if (Anim.OnScreen(this)) Invalidate(); return more && !IsDisposed; });
+            else Invalidate();
+        }
+    }
+    readonly Smooth _shown = new() { Tau = .28f, Eps = .1f };
+    Func<float, bool>? _anim;
+    float? Shown => _value is float v && !float.IsNaN(v) ? (_shown.HasValue ? _shown.Current : v) : null;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public bool Muted { get; set; }
@@ -851,7 +978,7 @@ public class PercentBar : Control
         Ui.Smooth(g);
         var r = new RectangleF(0, 0, Width - 1, Height - 1);
         using (var path = Ui.Round(r, Height / 2f)) using (var b = new SolidBrush(Theme.Grid)) g.FillPath(b, path);
-        if (HeatColors && _value is float hv && hv > 0)
+        if (HeatColors && Shown is float hv && hv > 0)
         {
             var fr = new RectangleF(0, 0, Math.Max(Height, (Width - 1) * Math.Clamp(hv, 0, 100) / 100f), Height - 1);
             using var path = Ui.Round(fr, Height / 2f);
@@ -865,7 +992,7 @@ public class PercentBar : Control
             if (Muted) { using var mb = new SolidBrush(Theme.Alpha(Theme.Surface, 90)); g.FillPath(mb, path); }
             return;
         }
-        if (_value is float v && v > 0)
+        if (Shown is float v && v > 0)
         {
             var fr = new RectangleF(0, 0, Math.Max(Height, (Width - 1) * Math.Clamp(v, 0, 100) / 100f), Height - 1);
             using var path = Ui.Round(fr, Height / 2f);
@@ -933,10 +1060,20 @@ public class Slider : Control
     public int Value
     {
         get => _value;
-        set { value = Math.Clamp(value, _min, _max); if (_value == value) return; _value = value; Invalidate(); ValueChanged?.Invoke(this, EventArgs.Empty); }
+        set
+        {
+            value = Math.Clamp(value, _min, _max);
+            if (_value == value) return;
+            _value = value;
+            if (_shown.Set(value)) Anim.Run(_anim ??= dt => { bool more = _shown.Step(dt); if (Anim.OnScreen(this)) Invalidate(); return more && !IsDisposed; });
+            else Invalidate();
+            ValueChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     float Frac => _max == _min ? 0 : (_value - _min) / (float)(_max - _min);
+    readonly Smooth _shown = new() { Tau = .09f, Eps = .05f };
+    Func<float, bool>? _anim;
     /// <summary>Cor das células acesas.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Color Tint { get; set; } = Theme.Accent;
@@ -954,7 +1091,8 @@ public class Slider : Control
         var ch = Math.Max(8, Height - 8);
         float y0 = (Height - ch) / 2f;
         // Células contam de 0 ao máximo (o mínimo da ventoinha só limita até onde dá para baixar)
-        float lit = (_min >= 0 && _max > 0 ? _value / (float)_max : Frac) * cells;
+        float sv = _shown.HasValue ? _shown.Current : _value;
+        float lit = (_min >= 0 && _max > 0 ? sv / (float)_max : (_max == _min ? 0 : (sv - _min) / (_max - _min))) * cells;
         using var off = new SolidBrush(Theme.Surface2);
         using var offPen = new Pen(Theme.HudBorder);
         for (int i = 0; i < cells; i++)
