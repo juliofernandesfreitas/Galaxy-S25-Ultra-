@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 namespace ControleVentoinhas;
 
-public class MainForm : Form
+public class MainForm : Form, IRemoteHost
 {
     readonly AppConfig _cfg;
     readonly HardwareService _hw;
@@ -18,6 +18,7 @@ public class MainForm : Form
     readonly Dictionary<string, float?> _sample = new();
     readonly NotifyIcon _tray = new();
     readonly History _history = new();
+    readonly RemoteServer _remote;
     readonly List<FanPanel> _panels = new();
 
     // Barra superior
@@ -44,6 +45,7 @@ public class MainForm : Form
     {
         _cfg = cfg; _hw = hw; _startHidden = startHidden;
         _saver = new ConfigSaver(cfg);
+        _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request());
         Text = "Controle de Ventoinhas";
         Font = new Font("Segoe UI", 9f);
         ClientSize = new Size(760, 820);
@@ -77,6 +79,7 @@ public class MainForm : Form
 
         SystemEvents.SessionEnding += (_, _) => { _saver.Flush(); _hw.Shutdown(); };
         RefreshUi(_hw.Latest, pushHistory: false);
+        if (_cfg.RemoteEnabled) _ = _remote.StartAsync();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -405,6 +408,10 @@ public class MainForm : Form
         nStop.CheckedChanged += (_, _) => { _cfg.NotifyFanStop = nStop.Checked; _saver.Request(); };
         RowOf("Ventoinha parada", nStop);
 
+        Section("Celular");
+        var remote = new RemotePanel(_cfg, _remote, () => _saver.Request());
+        t.Controls.Add(remote); t.SetColumnSpan(remote, 2);
+
         Section("Backup");
         var btns = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0) };
         var exp = Theme.FlatButton("Exportar…"); var imp = Theme.FlatButton("Importar…");
@@ -569,6 +576,7 @@ public class MainForm : Form
         if (tip.Length > 127) tip = tip[..127];
         if (tip != _lastTip) { _tray.Text = tip; _lastTip = tip; }
         UpdateTrayIcon(snap);
+        if (pushHistory) _remote.Publish(snap);
 
         if (!Visible || WindowState == FormWindowState.Minimized) return;
         _cpu.Text = $"CPU {cs}";
@@ -581,6 +589,34 @@ public class MainForm : Form
         if (_pages["Ventoinhas"].page.Visible)
             foreach (var p in _panels) if (p.Visible) p.RefreshReadings(snap);
         if (_pages["Gráficos"].page.Visible) { _tempChart.Invalidate(); _rpmChart.Invalidate(); }
+    }
+
+    // ================= Comandos do celular (thread da interface) =================
+
+    bool IRemoteHost.SetProfile(string name)
+    {
+        var p = _cfg.Profiles.FirstOrDefault(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (p == null) return false;
+        if (p.Name != _cfg.ActiveProfile) SwitchProfile(p.Name);
+        return true;
+    }
+
+    void IRemoteHost.SetPaused(bool paused)
+    {
+        if (_pause.Checked != paused) _pause.Checked = paused; // o evento CheckedChanged aplica e atualiza a tela
+    }
+
+    bool IRemoteHost.SetFanMode(string fanId, FanMode mode, float? manualPercent)
+    {
+        var fan = _hw.Fans.FirstOrDefault(f => f.Id == fanId);
+        if (fan == null) return false;
+        var st = _cfg.Settings(fan.Id);
+        st.Mode = mode;
+        if (manualPercent is float pct && !float.IsNaN(pct)) st.ManualPercent = Math.Clamp(pct, 0, 100);
+        ConfigChanged();
+        _hw.RequestUpdate();
+        _panels.FirstOrDefault(p => p.Fan == fan)?.Reload();
+        return true;
     }
 
     // ================= Janela / saída =================
@@ -609,6 +645,7 @@ public class MainForm : Form
     void ExitApp()
     {
         _exiting = true;
+        _remote.Dispose();
         _hw.Shutdown();
         _tray.Visible = false;
         Close();
@@ -641,6 +678,7 @@ public class MainForm : Form
             return;
         }
         if (_noSave) _saver.Cancel(); else _saver.Flush();
+        _remote.Dispose();
         _hw.Shutdown();
         _tray.Visible = false;
         base.OnFormClosing(e);

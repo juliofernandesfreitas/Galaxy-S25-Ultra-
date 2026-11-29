@@ -91,6 +91,14 @@ public class LegacyFan
     public List<CurvePoint>? Curve { get; set; }
 }
 
+/// <summary>Celular pareado com o servidor local (guardamos só o hash do token).</summary>
+public class RemoteDevice
+{
+    public string Name { get; set; } = "";
+    public string TokenHash { get; set; } = "";
+    public DateTime PairedAt { get; set; }
+}
+
 public class AppConfig
 {
     public const string BiosProfile = "BIOS (automático)";
@@ -107,6 +115,11 @@ public class AppConfig
     public Dictionary<string, FanInfo> FanInfo { get; set; } = new();
     public bool ShowHidden { get; set; }
     public int ChartMinutes { get; set; } = 5;
+
+    // Controle pelo celular (servidor na rede local)
+    public bool RemoteEnabled { get; set; }
+    public int RemotePort { get; set; } = 5577;
+    public List<RemoteDevice> RemoteDevices { get; set; } = new();
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<LegacyFan>? Fans { get; set; }
@@ -171,6 +184,8 @@ public class AppConfig
 
         if (!Profiles.Any(p => p.Name == ActiveProfile)) ActiveProfile = Profiles[0].Name;
         IntervalMs = Math.Clamp(IntervalMs, 250, 5000);
+        RemotePort = Math.Clamp(RemotePort, 1024, 65534);
+        RemoteDevices ??= new();
     }
 
     // ---------- Persistência ----------
