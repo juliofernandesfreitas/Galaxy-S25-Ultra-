@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<Shell x:Class="ControleVentoinhasMobile.AppShell"
+       xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+       xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+       xmlns:pages="clr-namespace:ControleVentoinhasMobile.Pages"
+       Title="Controle de Ventoinhas">
+    <TabBar>
+        <ShellContent Title="Painel" Icon="tab_painel.png" Route="painel"
+                      ContentTemplate="{DataTemplate pages:DashboardPage}" />
+        <ShellContent Title="Ventoinhas" Icon="tab_ventoinhas.png" Route="ventoinhas"
+                      ContentTemplate="{DataTemplate pages:FansPage}" />
+        <ShellContent Title="Ajustes" Icon="tab_ajustes.png" Route="ajustes"
+                      ContentTemplate="{DataTemplate pages:SettingsPage}" />
+    </TabBar>
+</Shell>

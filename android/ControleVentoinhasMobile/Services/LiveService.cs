@@ -1,0 +1,193 @@
+using System.Net;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+
+namespace ControleVentoinhasMobile.Services;
+
+public enum LinkState { Connecting, Online, Offline, Unauthorized }
+
+/// <summary>
+/// Mantém o status do PC atualizado: WebSocket (/ws) com envio a cada leitura;
+/// se o WebSocket falhar, cai para consulta HTTP a cada 2 s e tenta o WebSocket de novo.
+/// Comandos vão por HTTP para receber a resposta (e o erro) na hora.
+/// </summary>
+public sealed class LiveService
+{
+    public static LiveService Instance { get; } = new();
+
+    public ApiClient? Api { get; private set; }
+    public StatusDto? Status { get; private set; }
+    public LinkState State { get; private set; } = LinkState.Connecting;
+    public string? LastError { get; private set; }
+    public DateTime LastUpdate { get; private set; }
+
+    public event Action? Changed;
+
+    CancellationTokenSource? _cts;
+    bool _lastAlert;
+
+    public async Task StartAsync()
+    {
+        Stop();
+        if (!ConnectionStore.HasPc) return;
+        Api = new ApiClient(ConnectionStore.Host, ConnectionStore.Port, await ConnectionStore.GetTokenAsync());
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+        SetState(LinkState.Connecting);
+        _ = Task.Run(() => LoopAsync(ct));
+    }
+
+    public void Stop()
+    {
+        _cts?.Cancel();
+        _cts = null;
+    }
+
+    async Task LoopAsync(CancellationToken ct)
+    {
+        var api = Api!;
+        int wsFailures = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            // 1) WebSocket
+            if (wsFailures < 3 || wsFailures % 5 == 0)
+            {
+                var result = await RunWebSocketAsync(api, ct);
+                if (result == HttpStatusCode.Unauthorized) { SetState(LinkState.Unauthorized); return; }
+                wsFailures = result == HttpStatusCode.OK ? 0 : wsFailures + 1;
+                if (ct.IsCancellationRequested) return;
+            }
+            else wsFailures++;
+
+            // 2) HTTP (plano B)
+            try
+            {
+                Publish(await api.GetStatusAsync(ct));
+            }
+            catch (ApiException ex) when (ex.Unauthorized) { SetState(LinkState.Unauthorized); return; }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex)
+            {
+                LastError = ex.Message;
+                SetState(LinkState.Offline);
+            }
+            try { await Task.Delay(2000, ct); } catch { return; }
+        }
+    }
+
+    /// <returns>OK se recebeu dados antes de cair; Unauthorized se o token foi recusado; null em outras falhas.</returns>
+    async Task<HttpStatusCode?> RunWebSocketAsync(ApiClient api, CancellationToken ct)
+    {
+        using var ws = new ClientWebSocket();
+        ws.Options.CollectHttpResponseDetails = true;
+        ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
+        if (!string.IsNullOrEmpty(api.Token)) ws.Options.SetRequestHeader("X-Token", api.Token);
+        bool gotData = false;
+        try
+        {
+            using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                connectCts.CancelAfter(TimeSpan.FromSeconds(6));
+                await ws.ConnectAsync(api.WebSocketUri, connectCts.Token);
+            }
+            var buffer = new byte[64 * 1024];
+            using var ms = new MemoryStream();
+            while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
+            {
+                // Sem dados por 8 s = conexão morta
+                using var recvCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                recvCts.CancelAfter(TimeSpan.FromSeconds(8));
+                var r = await ws.ReceiveAsync(buffer, recvCts.Token);
+                if (r.MessageType == WebSocketMessageType.Close) break;
+                ms.Write(buffer, 0, r.Count);
+                if (!r.EndOfMessage) continue;
+                var text = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+                ms.SetLength(0);
+                if (HandleMessage(text)) gotData = true;
+            }
+        }
+        catch (Exception) when (ws.HttpStatusCode == HttpStatusCode.Unauthorized)
+        {
+            return HttpStatusCode.Unauthorized;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            LastError = ex.Message;
+        }
+        catch { }
+        try
+        {
+            if (ws.State == WebSocketState.Open)
+                await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+        }
+        catch { }
+        return gotData ? HttpStatusCode.OK : null;
+    }
+
+    bool HandleMessage(string text)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            var root = doc.RootElement;
+            string? type = root.TryGetProperty("type", out var t) ? t.GetString() : null;
+            if (type == "status" && root.TryGetProperty("data", out var data))
+            {
+                var s = data.Deserialize<StatusDto>(Json.Options);
+                if (s != null) { Publish(s); return true; }
+            }
+            else if (type == "error" && root.TryGetProperty("message", out var m))
+            {
+                LastError = m.GetString();
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    void Publish(StatusDto s)
+    {
+        Status = s;
+        LastUpdate = DateTime.Now;
+        LastError = null;
+        bool alert = s.SafetyActive || s.Fans.Any(f => f.Alert);
+        if (alert && !_lastAlert && ConnectionStore.VibrateOnAlert)
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                try { Vibration.Default.Vibrate(TimeSpan.FromMilliseconds(600)); } catch { }
+            });
+        _lastAlert = alert;
+        SetState(LinkState.Online, force: true);
+    }
+
+    void SetState(LinkState st, bool force = false)
+    {
+        if (State == st && !force) return;
+        State = st;
+        MainThread.BeginInvokeOnMainThread(() => Changed?.Invoke());
+        if (st == LinkState.Unauthorized)
+            MainThread.BeginInvokeOnMainThread(() => App.ShowPairing("O PC não reconhece mais este celular. Pareie de novo."));
+    }
+
+    // ---------- Comandos ----------
+
+    public Task SetProfileAsync(string name) => RunAsync(a => a.SetProfileAsync(name));
+    public Task SetPauseAsync(bool paused) => RunAsync(a => a.SetPauseAsync(paused));
+    public Task SetFanModeAsync(string id, string mode, float? percent) => RunAsync(a => a.SetFanModeAsync(id, mode, percent));
+
+    async Task RunAsync(Func<ApiClient, Task<StatusDto>> call)
+    {
+        if (Api == null) throw new ApiException(null, "Nenhum PC conectado.");
+        try { Publish(await call(Api)); }
+        catch (ApiException ex) when (ex.Unauthorized) { SetState(LinkState.Unauthorized); throw; }
+    }
+
+    public async Task RefreshAsync()
+    {
+        if (Api == null) return;
+        try { Publish(await Api.GetStatusAsync()); }
+        catch (ApiException ex) when (ex.Unauthorized) { SetState(LinkState.Unauthorized); }
+        catch (Exception ex) { LastError = ex.Message; SetState(LinkState.Offline, force: true); }
+    }
+}
