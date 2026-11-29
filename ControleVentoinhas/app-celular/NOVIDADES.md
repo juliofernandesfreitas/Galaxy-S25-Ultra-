@@ -1,2 +1,1 @@
-Atualização do app independente do PC: o app procura a versão nova direto nos arquivos do GitHub, sem a API que tem limite por hora (o erro 403 que o PC teve).
-Se não achar por esse caminho, usa a API do GitHub e, sem internet, o PC.
+Ventoinhas: cada ventoinha ganhou gráficos dos últimos 10 min (rotação e a temperatura que ela segue), e o espaço vazio dos modos Auto e Manual sumiu.

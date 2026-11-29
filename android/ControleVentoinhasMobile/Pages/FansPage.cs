@@ -21,6 +21,16 @@ public sealed class FansPage : LivePage
         Body.Add(Ui.Sub("Auto: a BIOS decide. Manual: velocidade fixa. Curva: segue a temperatura escolhida. Ventoinhas escondidas no PC não aparecem aqui.", 12));
     }
 
+    protected override int PollSeconds => 4;
+
+    /// <summary>Histórico dos últimos 10 min: cada ventoinha mostra a própria rotação e a temperatura que ela segue.</summary>
+    protected override async Task PollAsync()
+    {
+        var h = await Call(a => a.GetAsync<HistoryDto>("/api/history?minutes=10&points=120"), quiet: true);
+        if (h == null) return;
+        foreach (var p in _panels.Values) p.ShowHistory(h);
+    }
+
     protected override void Render(StatusDto s)
     {
         _profile.FormattedText = new FormattedString
@@ -43,6 +53,7 @@ public sealed class FansPage : LivePage
             card.ModeShown += mode => panel.SetVisible(mode == FanModes.Curva);
             panel.SetVisible(card.Fan?.Mode == FanModes.Curva);
             panel.Live(s);
+            _ = PollOnceAsync();
         }
         foreach (var id in _panels.Keys.Where(k => !_cards.ContainsKey(k)).ToList()) _panels.Remove(id);
     }
@@ -54,7 +65,14 @@ public sealed class FansPage : LivePage
         readonly FansPage _page;
         readonly FanCard _card;
         string Id => _card.FanId;
-        public readonly VerticalStackLayout View = new() { Spacing = 8, Margin = new Thickness(0, 12, 0, 0), IsVisible = false };
+        /// <summary>Sempre visível: histórico da ventoinha. A parte da curva (_curve) entra só no modo Curva.</summary>
+        public readonly VerticalStackLayout View = new() { Spacing = 8, Margin = new Thickness(0, 12, 0, 0) };
+        readonly VerticalStackLayout _curve = new() { Spacing = 8 };
+        readonly LineChart _rpmChart = new() { HeightRequest = 150, FixedMin = 0, Fill = true, LeftLabel = "-10 min" };
+        readonly LineChart _tempChart = new() { HeightRequest = 130, AxisSuffix = "°", LeftLabel = "-10 min" };
+        readonly Label _rpmTitle = Ui.Caption("Rotação · 10 min", Ui.Teal), _tempTitle = Ui.Caption("Temperatura · 10 min", Ui.Orange);
+        readonly Label _histEmpty = Ui.Sub("O histórico aparece em alguns segundos…", 12);
+        readonly VerticalStackLayout _history = new() { Spacing = 4 };
         readonly CurveEditor _editor = new();
         readonly Button _source, _preset, _copy, _more;
         readonly FlexLayout _chips = new() { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap };
@@ -81,11 +99,18 @@ public sealed class FansPage : LivePage
             bottom.Add(_more, 0, 0);
             bottom.Add(_copy, 1, 0);
 
-            View.Add(top);
-            View.Add(_editor);
-            View.Add(_hint);
-            View.Add(_chips);
-            View.Add(bottom);
+            _curve.Add(top);
+            _curve.Add(_editor);
+            _curve.Add(_hint);
+            _curve.Add(_chips);
+            _curve.Add(bottom);
+            _history.Add(_rpmTitle);
+            _history.Add(_rpmChart);
+            _history.Add(_tempTitle);
+            _history.Add(_tempChart);
+            _history.Add(_histEmpty);
+            _rpmTitle.IsVisible = _rpmChart.IsVisible = _tempTitle.IsVisible = _tempChart.IsVisible = false;
+            View.Add(_history);
 
             _editor.Edited += async () => { _dirty = true; await SaveAsync(); };
             _source.Clicked += async (_, _) => await PickSourceAsync();
@@ -100,10 +125,39 @@ public sealed class FansPage : LivePage
             BorderColor = Ui.HudBorder, BorderWidth = 1, CornerRadius = 4, Padding = new Thickness(12, 4), HeightRequest = 44,
         };
 
+        /// <summary>Curva só no modo Curva: fora dele o editor sai da tela (não deixa área vazia no cartão).</summary>
         public void SetVisible(bool on)
         {
-            View.IsVisible = on;
+            if (on && !View.Contains(_curve)) View.Insert(0, _curve);
+            else if (!on && View.Contains(_curve)) View.Remove(_curve);
             if (on && (_detail == null || (DateTime.UtcNow - _loadedAt).TotalSeconds > 20)) _ = LoadAsync();
+        }
+
+        public void ShowHistory(HistoryDto h)
+        {
+            var rpm = h.Series.FirstOrDefault(s => s.Key == "rpm:" + Id)
+                      ?? h.Series.FirstOrDefault(s => s.Group == "rpm" && s.Label.Contains(_card.Fan?.Name ?? "\0", StringComparison.OrdinalIgnoreCase));
+            var color = _card.Fan != null ? FanRoles.ColorOf(_card.Fan) : Ui.Teal;
+            if (color == Ui.Good) color = Ui.Teal;
+            _rpmChart.SetData(rpm == null ? new() : new() { new ChartSeries { Key = rpm.Key, Label = rpm.Label, Unit = "RPM", Color = color, Values = rpm.Values } });
+
+            // Temperatura que a curva segue (fonte escolhida) ou, sem curva, a da CPU e da GPU
+            var temps = new List<ChartSeries>();
+            string? src = _detail?.Settings.TempSource;
+            foreach (var key in src != null ? new[] { src } : new[] { "t:virtual:cpu", "t:virtual:gpu" })
+            {
+                var t = h.Series.FirstOrDefault(s => s.Key == key || s.Key == "t:" + key);
+                if (t != null) temps.Add(new ChartSeries { Key = t.Key, Label = t.Label, Unit = "°C", Color = temps.Count == 0 ? Ui.Orange : Ui.Accent, Values = t.Values });
+            }
+            if (temps.Count == 0)
+                foreach (var t in h.Series.Where(s => s.Group == "temp").Take(2))
+                    temps.Add(new ChartSeries { Key = t.Key, Label = t.Label, Unit = "°C", Color = temps.Count == 0 ? Ui.Orange : Ui.Accent, Values = t.Values });
+            _tempChart.SetData(temps);
+
+            _rpmTitle.IsVisible = _rpmChart.IsVisible = rpm != null;
+            _tempTitle.IsVisible = _tempChart.IsVisible = temps.Count > 0;
+            _histEmpty.IsVisible = rpm == null && temps.Count == 0;
+            _histEmpty.Text = "Sem histórico desta ventoinha no PC ainda.";
         }
 
         /// <summary>A cada status: temperatura atual na curva.</summary>
