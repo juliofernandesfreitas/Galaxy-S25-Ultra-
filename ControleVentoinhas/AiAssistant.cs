@@ -1,40 +1,44 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Anthropic;
-using Anthropic.Models.Beta;
-using Anthropic.Models.Beta.Messages;
 
 namespace ControleVentoinhas;
 
-/// <summary>Guarda a chave da API protegida com a conta do Windows (DPAPI), nunca em texto puro.</summary>
+/// <summary>Guarda as chaves das APIs protegidas com a conta do Windows (DPAPI), nunca em texto puro.</summary>
 public static class AiKeyStore
 {
     static readonly byte[] Entropy = Encoding.UTF8.GetBytes("ControleVentoinhas.AI");
 
-    public static bool Has(AppConfig cfg) => !string.IsNullOrEmpty(cfg.AiKeyProtected);
+    static string? Get(AppConfig cfg, AiProvider p) => p == AiProvider.Claude ? cfg.AiKeyProtected : p == AiProvider.Gemini ? cfg.GeminiKeyProtected : null;
+    static void Set(AppConfig cfg, AiProvider p, string? v)
+    {
+        if (p == AiProvider.Claude) cfg.AiKeyProtected = v;
+        else if (p == AiProvider.Gemini) cfg.GeminiKeyProtected = v;
+    }
 
-    public static void Save(AppConfig cfg, string key) =>
-        cfg.AiKeyProtected = Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key), Entropy, DataProtectionScope.CurrentUser));
+    public static bool Has(AppConfig cfg, AiProvider p) => !string.IsNullOrEmpty(Get(cfg, p));
 
-    public static void Clear(AppConfig cfg) => cfg.AiKeyProtected = null;
+    public static void Save(AppConfig cfg, AiProvider p, string key) =>
+        Set(cfg, p, Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key), Entropy, DataProtectionScope.CurrentUser)));
 
-    public static string? Load(AppConfig cfg)
+    public static void Clear(AppConfig cfg, AiProvider p) => Set(cfg, p, null);
+
+    public static string? Load(AppConfig cfg, AiProvider p)
     {
         try
         {
-            if (string.IsNullOrEmpty(cfg.AiKeyProtected)) return Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY");
-            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(cfg.AiKeyProtected), Entropy, DataProtectionScope.CurrentUser));
+            var v = Get(cfg, p);
+            if (string.IsNullOrEmpty(v))
+                return Environment.GetEnvironmentVariable(p == AiProvider.Claude ? "ANTHROPIC_API_KEY" : p == AiProvider.Gemini ? "GEMINI_API_KEY" : "_");
+            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(v), Entropy, DataProtectionScope.CurrentUser));
         }
         catch { return null; }
     }
 }
 
-/// <summary>Monta o pedido para o Claude e transforma a resposta num perfil validado.</summary>
+/// <summary>Monta o pedido para a IA escolhida e transforma a resposta num perfil validado.</summary>
 public static class AiProfileBuilder
 {
-    const string Model = "claude-opus-5-5";
-
     const string SystemPrompt = """
         Você configura ventoinhas de um PC Windows através de um programa de controle de ventoinhas.
         O usuário diz o que vai fazer no PC (jogar, trabalhar, renderizar, dormir com o PC ligado...) e o quanto quer de silêncio ou de temperatura baixa.
@@ -137,59 +141,11 @@ public static class AiProfileBuilder
     public sealed record FanProposal(string FanId, string Name, FanSettings Settings, string Reason);
     public sealed record Proposal(string Explanation, List<FanProposal> Fans);
 
-    public static async Task<Proposal> AskAsync(string apiKey, string context, IEnumerable<FanChannel> fans, HardwareService hw, CancellationToken ct)
+    public static async Task<Proposal> AskAsync(AiSettings ai, string context, IEnumerable<FanChannel> fans, HardwareService hw, CancellationToken ct)
     {
-        AnthropicClient client = new() { ApiKey = apiKey };
-        var resp = await client.Beta.Messages.Create(new MessageCreateParams
-        {
-            Model = Model,
-            MaxTokens = 16000,
-            Betas = ["server-side-fallback-2026-07-01"],
-            Fallbacks = new Default(),
-            System = SystemPrompt,
-            OutputConfig = new BetaOutputConfig
-            {
-                Effort = Effort.Medium,
-                Format = new BetaJsonOutputFormat { Schema = Schema() },
-            },
-            Messages = [new BetaUserMessageParam { Content = context }],
-        }, ct);
-
-        if (resp.StopReason == "refusal")
-            throw new InvalidOperationException("A IA recusou o pedido. Tente descrever a atividade de outro jeito.");
-        string json = string.Concat(resp.Content.Select(b => b.Value).OfType<BetaTextBlock>().Select(t => t.Text));
-        if (string.IsNullOrWhiteSpace(json)) throw new InvalidOperationException("A IA não devolveu um perfil.");
+        string json = await AiClient.AskJsonAsync(ai, SystemPrompt, context, Schema(), ct);
         return Parse(json, fans, hw);
     }
-
-    /// <summary>Pergunta livre (resposta em texto). Usado na análise de sessões gravadas.</summary>
-    public static async Task<string> AskTextAsync(string apiKey, string system, string user, CancellationToken ct)
-    {
-        AnthropicClient client = new() { ApiKey = apiKey };
-        var resp = await client.Beta.Messages.Create(new MessageCreateParams
-        {
-            Model = Model,
-            MaxTokens = 8000,
-            Betas = ["server-side-fallback-2026-07-01"],
-            Fallbacks = new Default(),
-            System = system,
-            OutputConfig = new BetaOutputConfig { Effort = Effort.Medium },
-            Messages = [new BetaUserMessageParam { Content = user }],
-        }, ct);
-        if (resp.StopReason == "refusal") throw new InvalidOperationException("A IA recusou o pedido.");
-        string text = string.Concat(resp.Content.Select(b => b.Value).OfType<BetaTextBlock>().Select(t => t.Text)).Trim();
-        if (text.Length == 0) throw new InvalidOperationException("A IA não respondeu nada.");
-        return text;
-    }
-
-    public static string FriendlyError(Exception ex) => ex switch
-    {
-        Anthropic.Exceptions.AnthropicUnauthorizedException => "Chave da API inválida.",
-        Anthropic.Exceptions.AnthropicRateLimitException => "Muitos pedidos agora. Tente de novo em 1 minuto.",
-        OperationCanceledException => "Demorou demais. Tente de novo.",
-        HttpRequestException => "Sem conexão com a internet.",
-        _ => "Erro: " + ex.Message
-    };
 
     static readonly string[] NoZero = { "cpu", "processador", "pump", "bomba", "aio" };
 
@@ -266,7 +222,6 @@ public class AiAssistantForm : Form
     readonly Action _saveCfg;
     readonly TextBox _activity = new() { Multiline = true, Height = 70, ScrollBars = ScrollBars.Vertical };
     readonly TextBox _name = new() { Width = 260 };
-    readonly TextBox _key = new() { Width = 360, UseSystemPasswordChar = true, PlaceholderText = "sk-ant-…" };
     readonly Segmented _priority = new("Mais silencioso", "Equilibrado", "Mais frio") { SelectedIndex = 2 };
     readonly NiceButton _go = new("Gerar perfil", NiceButton.Kind.Primary, Icon2.Spark) { Height = 36 };
     readonly NiceButton _apply = new("Criar e ativar perfil", NiceButton.Kind.Primary) { Height = 36, Enabled = false };
@@ -299,7 +254,7 @@ public class AiAssistantForm : Form
         int w = 560;
         Label H(string t) => new() { Text = t, AutoSize = true, Font = Ui.Semi(10f), ForeColor = Theme.Text, Margin = new Padding(0, 10, 0, 4) };
         Label Sub(string t) => new() { Text = t, AutoSize = true, MaximumSize = new Size(w, 0), ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 4) };
-        foreach (var tb in new[] { _activity, _name, _key, _preview }) { tb.BackColor = Theme.Surface2; tb.ForeColor = Theme.Text; if (tb.BorderStyle != BorderStyle.None) tb.BorderStyle = BorderStyle.FixedSingle; }
+        foreach (var tb in new[] { _activity, _name, _preview }) { tb.BackColor = Theme.Surface2; tb.ForeColor = Theme.Text; if (tb.BorderStyle != BorderStyle.None) tb.BorderStyle = BorderStyle.FixedSingle; }
         _activity.Width = w; _preview.Width = w;
         _state.ForeColor = Theme.SubText;
 
@@ -328,11 +283,13 @@ public class AiAssistantForm : Form
         _name.TextChanged += (_, _) => _name.Tag = false;
         f.Controls.Add(_name);
 
-        if (!AiKeyStore.Has(_cfg) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY")))
+        var ai = AiSettings.From(_cfg);
+        f.Controls.Add(Sub($"IA usada: {ai.Display} (troque em Configurações → Assistente de IA)."));
+        if (ai.Missing is string miss)
         {
-            f.Controls.Add(H("Chave da API da Anthropic"));
-            f.Controls.Add(Sub("Crie em console.anthropic.com → API Keys. Fica guardada protegida com sua conta do Windows. Cada uso custa alguns centavos de dólar."));
-            f.Controls.Add(_key);
+            var warn = Sub(miss);
+            warn.ForeColor = Theme.Warn;
+            f.Controls.Add(warn);
         }
 
         var actions = new FlowLayoutPanel { AutoSize = true, BackColor = Theme.Surface, Margin = new Padding(0, 14, 0, 4) };
@@ -353,19 +310,18 @@ public class AiAssistantForm : Form
     async Task Generate()
     {
         if (string.IsNullOrWhiteSpace(_activity.Text)) { _state.Text = "Escreva o que você vai fazer."; return; }
-        if (!string.IsNullOrWhiteSpace(_key.Text)) { AiKeyStore.Save(_cfg, _key.Text.Trim()); _saveCfg(); }
-        var key = AiKeyStore.Load(_cfg);
-        if (string.IsNullOrEmpty(key)) { _state.Text = "Coloque a chave da API para continuar."; return; }
+        var ai = AiSettings.From(_cfg);
+        if (ai.Missing is string miss) { _state.ForeColor = Theme.Warn; _state.Text = miss; return; }
 
         string priority = _priority.SelectedIndex switch { 0 => "silêncio acima de tudo", 2 => "temperaturas baixas acima de tudo (barulho é aceitável)", _ => "equilíbrio entre silêncio e temperatura" };
         string context = AiProfileBuilder.BuildContext(_cfg, _hw, _history, _activity.Text.Trim(), priority);
         _go.Enabled = _apply.Enabled = false;
         _state.ForeColor = Theme.SubText;
-        _state.Text = "Pensando… (costuma levar de 10 a 40 segundos)";
+        _state.Text = ai.Provider == AiProvider.Local ? "Pensando… (IA local pode levar alguns minutos)" : "Pensando… (costuma levar de 10 a 40 segundos)";
         _cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         try
         {
-            _proposal = await Task.Run(() => AiProfileBuilder.AskAsync(key, context, _hw.Fans, _hw, _cts.Token));
+            _proposal = await Task.Run(() => AiProfileBuilder.AskAsync(ai, context, _hw.Fans, _hw, _cts.Token));
             ShowPreview(_proposal);
             _state.Text = "Pronto. Revise e ative.";
             _apply.Enabled = true;
@@ -373,7 +329,7 @@ public class AiAssistantForm : Form
         catch (Exception ex)
         {
             _state.ForeColor = Theme.Danger;
-            _state.Text = AiProfileBuilder.FriendlyError(ex);
+            _state.Text = AiClient.FriendlyError(ex, ai);
         }
         finally { _go.Enabled = true; }
     }

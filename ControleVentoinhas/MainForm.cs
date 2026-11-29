@@ -530,22 +530,83 @@ public class MainForm : Form, IRemoteHost
         nStop.CheckedChanged += (_, _) => { _cfg.NotifyFanStop = nStop.Checked; _saver.Request(); };
         RowOf(t4, "Ventoinha parada", nStop);
 
-        var t5 = Section("Assistente de IA", "Usa o Claude, da Anthropic. Você precisa de uma chave da API (console.anthropic.com). Cada uso custa alguns centavos de dólar.");
-        var keyBox = new TextBox { Width = 300, UseSystemPasswordChar = true, BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle,
-            PlaceholderText = AiKeyStore.Has(_cfg) ? "•••••••• (chave salva)" : "sk-ant-…" };
+        var t5 = Section("Assistente de IA", "A IA monta perfis de ventoinha e analisa as sessões de jogo. Escolha qual IA usar.");
+        var prov = new Segmented("Gemini (grátis)", "Claude", "IA local (Ollama)") { SelectedIndex = (int)_cfg.AiProvider };
+        var provHint = new Label { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Theme.SubText, Margin = new Padding(0, 2, 0, 6) };
+        var keyBox = new TextBox { Width = 300, UseSystemPasswordChar = true, BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
         var saveKey = new NiceButton("Salvar chave", NiceButton.Kind.Secondary);
         var clearKey = new NiceButton("Apagar", NiceButton.Kind.Ghost);
         var keyRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface };
         keyBox.Margin = new Padding(0, 7, 8, 0);
         keyRow.Controls.AddRange(new Control[] { keyBox, saveKey, clearKey });
+        var modelBox = new TextBox { Width = 220, BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
+        var urlBox = new TextBox { Width = 220, Text = _cfg.OllamaUrl, BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
+        var test = new NiceButton("Testar", NiceButton.Kind.Secondary, Icon2.Spark);
+        var testResult = new Label { AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Theme.SubText, Margin = new Padding(8, 9, 0, 0) };
+        var testRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface };
+        testRow.Controls.AddRange(new Control[] { test, testResult });
+
+        Label RowLabel(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(0, 9, 10, 4), ForeColor = Theme.Text };
+        void Row2(Label l, Control c) { c.Margin = new Padding(0, 4, 0, 4); t5.Controls.Add(l); t5.Controls.Add(c); }
+        var provLbl = RowLabel("Qual IA usar"); Row2(provLbl, prov);
+        var hintLbl = RowLabel(""); Row2(hintLbl, provHint);
+        var keyLbl = RowLabel("Chave da API"); Row2(keyLbl, keyRow);
+        var modelLbl = RowLabel("Modelo"); Row2(modelLbl, modelBox);
+        var urlLbl = RowLabel("Endereço do Ollama"); Row2(urlLbl, urlBox);
+        var testLbl = RowLabel("Conferir"); Row2(testLbl, testRow);
+
+        void ShowProvider()
+        {
+            var p = _cfg.AiProvider;
+            bool hasKey = p != AiProvider.Local;
+            keyLbl.Visible = keyRow.Visible = hasKey;
+            urlLbl.Visible = urlBox.Visible = p == AiProvider.Local;
+            modelBox.Enabled = p != AiProvider.Claude;
+            modelBox.Text = p switch { AiProvider.Claude => AiClient.ClaudeModel, AiProvider.Local => _cfg.OllamaModel, _ => _cfg.GeminiModel };
+            keyBox.Text = "";
+            keyBox.PlaceholderText = AiKeyStore.Has(_cfg, p) ? "•••••••• (chave salva)" : p == AiProvider.Claude ? "sk-ant-…" : "AIza…";
+            provHint.Text = p switch
+            {
+                AiProvider.Claude => "Claude, da Anthropic. Crie a chave em console.anthropic.com → API Keys (precisa colocar créditos; cada uso custa alguns centavos de dólar).",
+                AiProvider.Local => "Roda no seu próprio PC, sem internet e de graça. Instale o Ollama (ollama.com) e baixe um modelo no Prompt de Comando, ex.: ollama pull llama3.2:3b. Com uma placa de vídeo de 4 GB, prefira modelos pequenos (3B); é mais lento e menos esperto que os da internet.",
+                _ => "Gemini, do Google. A chave é grátis: entre em aistudio.google.com com sua conta Google → Get API key → Create API key. O plano grátis tem limite de pedidos por minuto e por dia, que sobra para este uso."
+            };
+            testResult.Text = "";
+        }
+        ShowProvider();
+
+        prov.SelectedIndexChanged += (_, _) => { _cfg.AiProvider = (AiProvider)prov.SelectedIndex; _saver.Request(); ShowProvider(); };
+        modelBox.TextChanged += (_, _) =>
+        {
+            if (!modelBox.Enabled) return;
+            var v = modelBox.Text.Trim();
+            if (_cfg.AiProvider == AiProvider.Local) _cfg.OllamaModel = v.Length > 0 ? v : AiClient.DefaultLocalModel;
+            else if (_cfg.AiProvider == AiProvider.Gemini) _cfg.GeminiModel = v.Length > 0 ? v : AiClient.DefaultGeminiModel;
+            _saver.Request();
+        };
+        urlBox.TextChanged += (_, _) => { _cfg.OllamaUrl = string.IsNullOrWhiteSpace(urlBox.Text) ? AiClient.DefaultLocalUrl : urlBox.Text.Trim(); _saver.Request(); };
         saveKey.Click += (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(keyBox.Text)) return;
-            AiKeyStore.Save(_cfg, keyBox.Text.Trim()); _saver.Request();
+            AiKeyStore.Save(_cfg, _cfg.AiProvider, keyBox.Text.Trim()); _saver.Request();
             keyBox.Text = ""; keyBox.PlaceholderText = "•••••••• (chave salva)";
         };
-        clearKey.Click += (_, _) => { AiKeyStore.Clear(_cfg); _saver.Request(); keyBox.PlaceholderText = "sk-ant-…"; };
-        RowOf(t5, "Chave da API (guardada protegida)", keyRow);
+        clearKey.Click += (_, _) => { AiKeyStore.Clear(_cfg, _cfg.AiProvider); _saver.Request(); ShowProvider(); };
+        test.Click += async (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(keyBox.Text)) saveKey.PerformClick();
+            var ai = AiSettings.From(_cfg);
+            if (ai.Missing is string miss) { testResult.ForeColor = Theme.Warn; testResult.Text = miss; return; }
+            test.Enabled = false; testResult.ForeColor = Theme.SubText; testResult.Text = "Testando…";
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(ai.Provider == AiProvider.Local ? 5 : 1));
+                var answer = await Task.Run(() => AiClient.AskTextAsync(ai, "Responda em português do Brasil, em no máximo 8 palavras.", "Diga que a conexão funcionou.", cts.Token));
+                testResult.ForeColor = Theme.Good; testResult.Text = $"Funcionando ({ai.Display}): {answer}";
+            }
+            catch (Exception ex) { testResult.ForeColor = Theme.Danger; testResult.Text = AiClient.FriendlyError(ex, ai); }
+            finally { test.Enabled = true; }
+        };
 
         var t6 = Section("Celular", "Controle o PC pelo app Android na mesma rede Wi-Fi.");
         var remote = new RemotePanel(_cfg, _remote, () => _saver.Request());

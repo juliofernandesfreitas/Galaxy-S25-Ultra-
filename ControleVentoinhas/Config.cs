@@ -176,6 +176,12 @@ public class AppConfig
     public Dictionary<string, SensorPrefs> Sensors { get; set; } = new();
     /// <summary>Chave da API da Anthropic para o assistente de IA, protegida com a conta do Windows (DPAPI).</summary>
     public string? AiKeyProtected { get; set; }
+    /// <summary>Qual IA o assistente usa.</summary>
+    public AiProvider AiProvider { get; set; } = AiProvider.Gemini;
+    public string? GeminiKeyProtected { get; set; }
+    public string GeminiModel { get; set; } = AiClient.DefaultGeminiModel;
+    public string OllamaUrl { get; set; } = AiClient.DefaultLocalUrl;
+    public string OllamaModel { get; set; } = AiClient.DefaultLocalModel;
     /// <summary>Gravação automática de datalog quando um jogo/programa abre.</summary>
     public DatalogPrefs Datalog { get; set; } = new();
 
