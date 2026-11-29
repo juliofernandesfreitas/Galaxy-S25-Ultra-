@@ -12,7 +12,7 @@ public sealed class PairPage : ContentPage
     readonly Entry _code = new()
     {
         Placeholder = "000000", Keyboard = Keyboard.Numeric, MaxLength = 6, FontSize = 34,
-        HorizontalTextAlignment = TextAlignment.Center, FontFamily = "OpenSansSemibold", CharacterSpacing = 8
+        HorizontalTextAlignment = TextAlignment.Center, FontFamily = "Hud", CharacterSpacing = 8
     };
     readonly Button _pair = new() { Text = "Parear", IsEnabled = false };
     readonly Label _error = new() { TextColor = Ui.Danger, FontSize = 13, IsVisible = false };
@@ -56,6 +56,7 @@ public sealed class PairPage : ContentPage
         scan.Clicked += async (_, _) => await Navigation.PushAsync(new QrScanPage());
         layout.Add(scan);
         Content = new ScrollView { Content = layout };
+        Content = Ui.WithGrid(Content);
     }
 
     protected override void OnAppearing()

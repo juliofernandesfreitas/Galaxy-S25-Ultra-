@@ -46,8 +46,12 @@ public sealed class SettingsPage : LivePage
             }
         }));
 
+        Body.Add(Ui.Section("Widget"));
+        Body.Add(Ui.Card(Ui.Sub("Para ver as temperaturas sem abrir o app: segure o dedo num espaço vazio da tela inicial, toque em Widgets e escolha \"Central do PC\". " +
+                                "O widget atualiza a cada minuto (a cada 3 s com o app aberto) e tem botões para trocar de perfil.")));
+
         Body.Add(Ui.Section("Sobre"));
-        Body.Add(Ui.Card(Ui.Sub($"Controle de Ventoinhas para Android, versão {AppInfo.Current.VersionString}.\n" +
+        Body.Add(Ui.Card(Ui.Sub($"Central do PC para Android, versão {AppInfo.Current.VersionString}.\n" +
                                 "Conexão pela rede local (HTTP). As leituras não saem da sua casa.")));
     }
 

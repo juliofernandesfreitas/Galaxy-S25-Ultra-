@@ -8,7 +8,7 @@ namespace ControleVentoinhasMobile.Pages;
 public abstract class LivePage : ContentPage
 {
     protected readonly VerticalStackLayout Body = new() { Padding = new Thickness(16, 4, 16, 24), Spacing = 0 };
-    readonly Label _link = new() { FontSize = 12.5, TextColor = Ui.SubText, VerticalOptions = LayoutOptions.Center };
+    readonly Label _link = new() { FontSize = 14, FontFamily = Ui.FontHud, CharacterSpacing = 0.6, TextColor = Ui.SubText, VerticalOptions = LayoutOptions.Center };
     readonly Ellipse _dot = new() { WidthRequest = 8, HeightRequest = 8, Fill = Ui.Good, VerticalOptions = LayoutOptions.Center };
     readonly ContentView _banner = new();
     readonly RefreshView _refresh;
@@ -18,7 +18,8 @@ public abstract class LivePage : ContentPage
         Title = title;
         _refresh = new RefreshView
         {
-            Content = new ScrollView { Content = Body }
+            Content = new ScrollView { Content = Body, BackgroundColor = Colors.Transparent },
+            BackgroundColor = Colors.Transparent,
         };
         _refresh.Command = new Command(async () =>
         {
@@ -27,7 +28,7 @@ public abstract class LivePage : ContentPage
         });
         Body.Add(new HorizontalStackLayout { Spacing = 6, Margin = new Thickness(0, 4, 0, 8), Children = { _dot, _link } });
         Body.Add(_banner);
-        Content = _refresh;
+        Content = Ui.WithGrid(_refresh);
     }
 
     protected override void OnAppearing()
@@ -52,7 +53,7 @@ public abstract class LivePage : ContentPage
         {
             case LinkState.Online:
                 _dot.Fill = s?.Paused == true ? Ui.Warn : Ui.Good;
-                _link.Text = $"Conectado a {pc} · {ConnectionStore.Host}" + (s?.Paused == true ? " · pausado (BIOS)" : "");
+                _link.Text = $"ONLINE · {pc} · {ConnectionStore.Host}" + (s?.Paused == true ? " · pausado (BIOS)" : "");
                 break;
             case LinkState.Connecting:
                 _dot.Fill = Ui.SubText;

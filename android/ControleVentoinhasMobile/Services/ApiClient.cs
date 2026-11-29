@@ -41,6 +41,20 @@ public sealed class ApiClient
     public Task<StatusDto> SetProfileAsync(string name, CancellationToken ct = default) =>
         SendAsync<StatusDto>(HttpMethod.Post, "/api/profile", new { name }, ct);
 
+    /// <summary>Próximo perfil (pula o da BIOS). Em servidor antigo, calcula aqui e usa /api/profile.</summary>
+    public async Task<StatusDto> NextProfileAsync(CancellationToken ct = default)
+    {
+        try { return await SendAsync<StatusDto>(HttpMethod.Post, "/api/profile/next", new { }, ct); }
+        catch (ApiException ex) when (ex.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+        {
+            var s = await GetStatusAsync(ct);
+            var list = s.Profiles.Where(p => !p.StartsWith("BIOS", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (list.Count == 0) return s;
+            int i = list.IndexOf(s.ActiveProfile);
+            return await SetProfileAsync(list[(i + 1) % list.Count], ct);
+        }
+    }
+
     public Task<StatusDto> SetPauseAsync(bool paused, CancellationToken ct = default) =>
         SendAsync<StatusDto>(HttpMethod.Post, "/api/pause", new { paused }, ct);
 

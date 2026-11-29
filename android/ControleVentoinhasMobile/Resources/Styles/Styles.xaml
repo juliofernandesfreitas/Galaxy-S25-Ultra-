@@ -2,15 +2,15 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml">
     <!-- Mesma paleta escura do app do PC (Theme.cs) -->
-    <Color x:Key="Back">#1C1C1E</Color>
-    <Color x:Key="Surface">#242528</Color>
-    <Color x:Key="Surface2">#2D2E32</Color>
-    <Color x:Key="Bar">#161618</Color>
-    <Color x:Key="Border">#3E4046</Color>
-    <Color x:Key="Text">#EBEBEE</Color>
-    <Color x:Key="SubText">#A0A3AA</Color>
-    <Color x:Key="Accent">#50A0FF</Color>
-    <Color x:Key="OnAccent">#08121F</Color>
+    <Color x:Key="Back">#05080F</Color>
+    <Color x:Key="Surface">#0A0F1A</Color>
+    <Color x:Key="Surface2">#070B14</Color>
+    <Color x:Key="Bar">#080C15</Color>
+    <Color x:Key="Border">#193448</Color>
+    <Color x:Key="Text">#F1F5F9</Color>
+    <Color x:Key="SubText">#94A3B8</Color>
+    <Color x:Key="Accent">#38BDF8</Color>
+    <Color x:Key="OnAccent">#04121C</Color>
 
     <Style TargetType="Page" ApplyToDerivedTypes="True">
         <Setter Property="BackgroundColor" Value="{StaticResource Back}" />
@@ -18,21 +18,22 @@
     </Style>
     <Style TargetType="Label">
         <Setter Property="TextColor" Value="{StaticResource Text}" />
-        <Setter Property="FontFamily" Value="OpenSansRegular" />
-        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontFamily" Value="Body" />
+        <Setter Property="FontSize" Value="15" />
     </Style>
     <Style TargetType="Entry">
         <Setter Property="TextColor" Value="{StaticResource Text}" />
         <Setter Property="PlaceholderColor" Value="{StaticResource SubText}" />
         <Setter Property="BackgroundColor" Value="{StaticResource Surface}" />
-        <Setter Property="FontFamily" Value="OpenSansRegular" />
+        <Setter Property="FontFamily" Value="Body" />
     </Style>
     <Style TargetType="Button">
         <Setter Property="TextColor" Value="{StaticResource OnAccent}" />
         <Setter Property="BackgroundColor" Value="{StaticResource Accent}" />
-        <Setter Property="FontFamily" Value="OpenSansSemibold" />
-        <Setter Property="FontSize" Value="15" />
-        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="FontFamily" Value="HudBold" />
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="CharacterSpacing" Value="1" />
+        <Setter Property="CornerRadius" Value="4" />
         <Setter Property="MinimumHeightRequest" Value="44" />
         <Setter Property="Padding" Value="14,8" />
     </Style>

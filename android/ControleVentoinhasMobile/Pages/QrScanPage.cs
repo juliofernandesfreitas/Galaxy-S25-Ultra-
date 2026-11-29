@@ -102,7 +102,7 @@ public sealed class QrScanPage : ContentPage
         _camera.IsDetecting = false;
         if (!QrPairing.TryParse(text, out var qr))
         {
-            _status.Text = "Esse QR code não é do Controle de Ventoinhas. Use o que aparece no PC em Configurações → Celular.";
+            _status.Text = "Esse QR code não é da Central do PC. Use o que aparece no PC em Configurações → Celular.";
             await ResumeAsync();
             return;
         }

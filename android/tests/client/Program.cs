@@ -35,6 +35,25 @@ Check(s.Fans[0].Mode == "Manual" && s.Fans[0].ManualPercent == 61, "modo Manual 
 s = await api.SetFanModeAsync("/gpu-nvidia/0/control/1", "Curva", null);
 Check(s.Fans[1].Mode == "Curva", "modo Curva sem porcentagem");
 
+// Dados novos do servidor v3.5 (perf, discos) e próximo perfil
+s = await api.GetStatusAsync();
+Check(s.Perf?.Fps == 143.2f && s.Perf.GpuClockMhz == null && s.Perf.FpsApp == "cs2" && s.IntervalMs == 1000, "status v3.5: perf");
+Check(s.Disks.Count == 1 && s.Disks[0].LifePercent == 92f && s.Disks[0].Health == "Boa", "status v3.5: discos");
+await api.SetProfileAsync("Silencioso");
+s = await api.NextProfileAsync();
+Check(s.ActiveProfile == "Equilibrado", "próximo perfil (servidor novo)");
+s = await api.NextProfileAsync(); s = await api.NextProfileAsync();
+Check(s.ActiveProfile == "Silencioso", "próximo perfil dá a volta e pula a BIOS");
+
+// Servidor antigo (sem perf e sem /api/profile/next)
+var old = new ApiClient("127.0.0.1", 5580);
+old.Token = (await old.PairAsync("123456", "teste")).Token;
+var so = await old.GetStatusAsync();
+Check(so.Perf == null && so.Disks.Count == 0, "servidor antigo: sem perf/discos, sem erro");
+await old.SetProfileAsync("Desempenho");
+so = await old.NextProfileAsync();
+Check(so.ActiveProfile == "Silencioso", "servidor antigo: próximo perfil calculado no celular");
+
 // WebSocket igual ao LiveService
 using (var ws = new ClientWebSocket())
 {
@@ -44,6 +63,7 @@ using (var ws = new ClientWebSocket())
     var buf = new byte[65536];
     var r = await ws.ReceiveAsync(buf, default);
     var text = Encoding.UTF8.GetString(buf, 0, r.Count);
+    await ws.SendAsync(Encoding.UTF8.GetBytes("{\"type\":\"setRate\",\"ms\":250}"), WebSocketMessageType.Text, true, default);
     Check(text.Contains("\"type\":\"status\"") && text.Contains("MEU-PC"), "WebSocket recebe status");
 }
 using (var ws = new ClientWebSocket())

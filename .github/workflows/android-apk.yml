@@ -25,7 +25,8 @@ jobs:
         working-directory: android/tests
         run: |
           dotnet build mock -v q
-          (dotnet run --no-build --project mock &) ; sleep 5
+          (dotnet run --no-build --project mock &)
+          (dotnet run --no-build --project mock -- --antigo &) ; sleep 6
           dotnet run --project client
       - name: Gerar APK
         working-directory: android/ControleVentoinhasMobile

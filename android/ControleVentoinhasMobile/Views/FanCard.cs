@@ -8,7 +8,8 @@ public sealed class FanCard : ContentView
 {
     public string FanId { get; }
     readonly bool _controls;
-    readonly Border _border;
+    readonly View _card;
+    readonly Border _alertFrame;
     readonly BoxView _stripe;
     readonly Label _name, _rpm, _status, _percent;
     readonly ProgressBar _bar;
@@ -27,13 +28,14 @@ public sealed class FanCard : ContentView
         _controls = withControls;
 
         _stripe = new BoxView { WidthRequest = 3, CornerRadius = 2, Color = Ui.Accent, Margin = new Thickness(0, 2, 12, 2) };
-        _name = Ui.Bold(size: 16);
+        _name = Ui.Bold(size: 18);
         _name.LineBreakMode = LineBreakMode.TailTruncation;
-        _rpm = new Label { FontFamily = "OpenSansSemibold", FontSize = 20, HorizontalTextAlignment = TextAlignment.End };
+        _rpm = new Label { FontFamily = Ui.FontMonoBold, FontSize = 20, HorizontalTextAlignment = TextAlignment.End };
         _status = Ui.Sub();
         _percent = Ui.Sub(size: 14);
         _percent.HorizontalTextAlignment = TextAlignment.End;
-        _bar = new ProgressBar { ProgressColor = Ui.Accent, BackgroundColor = Ui.Surface2, HeightRequest = 6, Margin = new Thickness(0, 8, 0, 0) };
+        _bar = Ui.Meter(Ui.Accent);
+        _bar.Margin = new Thickness(0, 8, 0, 0);
 
         var top = new Grid
         {
@@ -63,7 +65,7 @@ public sealed class FanCard : ContentView
             };
             var segBorder = new Border
             {
-                StrokeThickness = 0, StrokeShape = new RoundRectangle { CornerRadius = 10 },
+                StrokeThickness = 0, StrokeShape = new RoundRectangle { CornerRadius = 4 },
                 BackgroundColor = Ui.Surface2, Content = seg, Margin = new Thickness(0, 12, 0, 0)
             };
             seg.Margin = 0;
@@ -72,8 +74,8 @@ public sealed class FanCard : ContentView
             {
                 var b = new Button
                 {
-                    Text = m == FanModes.Auto ? "Auto (BIOS)" : m,
-                    FontSize = 13, CornerRadius = 8, Padding = new Thickness(4, 0), MinimumHeightRequest = 36, HeightRequest = 36,
+                    Text = (m == FanModes.Auto ? "Auto (BIOS)" : m).ToUpperInvariant(),
+                    FontSize = 14, CornerRadius = 3, FontFamily = Ui.FontHud, CharacterSpacing = 0.8, Padding = new Thickness(4, 0), MinimumHeightRequest = 36, HeightRequest = 36,
                     BackgroundColor = Colors.Transparent, TextColor = Ui.SubText
                 };
                 string mode = m;
@@ -110,9 +112,13 @@ public sealed class FanCard : ContentView
         row.Add(_stripe, 0, 0);
         row.Add(body, 1, 0);
 
-        _border = Ui.Card(row, padding: 14);
-        _border.Margin = new Thickness(0, 0, 0, 10);
-        Content = _border;
+        _card = Ui.Card(row, padding: 14);
+        _alertFrame = new Border
+        {
+            StrokeThickness = 0, BackgroundColor = Colors.Transparent, Padding = 0, Content = _card,
+            StrokeShape = new RoundRectangle { CornerRadius = 4 }, Margin = new Thickness(0, 0, 0, 10)
+        };
+        Content = _alertFrame;
         Update(fan);
     }
 
@@ -124,8 +130,8 @@ public sealed class FanCard : ContentView
         {
             Spans =
             {
-                new Span { Text = fan.Rpm is { } r ? $"{r:0}" : "--", FontFamily = "OpenSansSemibold", FontSize = 20, TextColor = Ui.Text },
-                new Span { Text = " RPM", FontSize = 12, TextColor = Ui.SubText }
+                new Span { Text = fan.Rpm is { } r ? $"{r:0}" : "--", FontFamily = Ui.FontMonoBold, FontSize = 20, TextColor = Ui.Text },
+                new Span { Text = " RPM", FontSize = 13, FontFamily = Ui.FontHud, TextColor = Ui.SubText }
             }
         };
         _status.Text = fan.Status;
@@ -133,9 +139,10 @@ public sealed class FanCard : ContentView
         _bar.Progress = Math.Clamp((fan.Applied ?? 0) / 100.0, 0, 1);
 
         bool bios = fan.Mode == FanModes.Auto;
-        _stripe.Color = fan.Alert ? Ui.Danger : bios ? Ui.Border : Ui.Accent;
-        _border.Stroke = fan.Alert ? Ui.Danger : Ui.Border;
-        _border.StrokeThickness = fan.Alert ? 2 : 1;
+        _stripe.Color = fan.Alert ? Ui.Danger : bios ? Ui.HudBorder : fan.IsGpu ? Ui.Gpu : Ui.Cpu;
+        _bar.ProgressColor = fan.IsGpu ? Ui.Gpu : Ui.Cpu;
+        _alertFrame.Stroke = fan.Alert ? Ui.Danger : Colors.Transparent;
+        _alertFrame.StrokeThickness = fan.Alert ? 2 : 0;
 
         if (!_controls) return;
         if (_busy || DateTime.UtcNow < _ignoreUntil) return; // não pisca enquanto o comando vai ao PC
@@ -151,7 +158,7 @@ public sealed class FanCard : ContentView
             bool on = m == mode;
             b.BackgroundColor = on ? Ui.Accent : Colors.Transparent;
             b.TextColor = on ? Ui.OnAccent : Ui.SubText;
-            b.FontFamily = on ? "OpenSansSemibold" : "OpenSansRegular";
+            b.FontFamily = on ? Ui.FontHudBold : Ui.FontHud;
         }
         if (_manualRow != null) _manualRow.IsVisible = mode == FanModes.Manual;
     }

@@ -39,6 +39,33 @@ public class FanDto
     public bool Alert { get; set; }
 }
 
+/// <summary>Desempenho (servidor v3.5+). Tudo pode vir null.</summary>
+public class PerfDto
+{
+    public float? CpuLoad { get; set; }
+    public float? GpuLoad { get; set; }
+    public float? RamLoad { get; set; }
+    public float? CpuClockMhz { get; set; }
+    public float? GpuClockMhz { get; set; }
+    public float? CpuPowerW { get; set; }
+    public float? GpuPowerW { get; set; }
+    public float? PcPowerW { get; set; }
+    public float? Fps { get; set; }
+    public float? FrameTimeMs { get; set; }
+    public string? FpsApp { get; set; }
+}
+
+public class DiskDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public float? LifePercent { get; set; }
+    public float? WrittenTb { get; set; }
+    public float? Temp { get; set; }
+    public string Health { get; set; } = "";
+    public bool Alert { get; set; }
+}
+
 public class StatusDto
 {
     public string App { get; set; } = "";
@@ -50,6 +77,9 @@ public class StatusDto
     public List<string> Profiles { get; set; } = new();
     public List<TempDto> Temps { get; set; } = new();
     public List<FanDto> Fans { get; set; } = new();
+    public PerfDto? Perf { get; set; }
+    public List<DiskDto> Disks { get; set; } = new();
+    public int? IntervalMs { get; set; }
 
     public TempDto? Temp(string id) => Temps.FirstOrDefault(t => t.Id == id);
 }
