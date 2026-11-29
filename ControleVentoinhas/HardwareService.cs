@@ -160,6 +160,8 @@ public sealed class HardwareService : IDisposable
     public List<TempSource> DefaultChartTemps { get; } = new();
     /// <summary>Nome da placa-mãe como o Windows informa.</summary>
     public string BoardName { get; private set; } = "";
+    /// <summary>A placa-mãe foi achada mas o chip que lê as ventoinhas e sensores dela não respondeu.</summary>
+    public bool BoardChipMissing { get; private set; }
     public ISensor? CpuTemp { get; private set; }
     public ISensor? GpuTemp { get; private set; }
 
@@ -216,7 +218,15 @@ public sealed class HardwareService : IDisposable
         _pc.Open();
         _opened = true;
         IEnumerable<IHardware> Walk(IHardware h) => new[] { h }.Concat(h.SubHardware.SelectMany(Walk));
+        // O chip da placa-mãe (SuperIO) só é achado se nenhum outro programa estiver usando o barramento
+        // naquele instante (programa antigo aberto, HWiNFO, Armoury Crate...). Tenta de novo algumas vezes.
+        for (int i = 0; i < 4 && !_pc.Hardware.SelectMany(Walk).Any(h => h.HardwareType == HardwareType.SuperIO); i++)
+        {
+            Thread.Sleep(800);
+            try { _pc.IsMotherboardEnabled = false; _pc.IsMotherboardEnabled = true; } catch { }
+        }
         _all = _pc.Hardware.SelectMany(Walk).ToList();
+        BoardChipMissing = _all.Any(h => h.HardwareType == HardwareType.Motherboard) && !_all.Any(h => h.HardwareType == HardwareType.SuperIO);
         foreach (var hw in _all)
         {
             try { hw.Update(); } catch { }

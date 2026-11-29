@@ -664,11 +664,11 @@ public class SessionsPage : Panel
 
         // ---- Opções ----
         var opt = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 14) };
-        var of = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface, Dock = DockStyle.Top };
+        var of = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface };
         of.Controls.Add(new Label { Text = "Datalog dos jogos", AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 4) });
         of.Controls.Add(new Label
         {
-            AutoSize = true, MaximumSize = new Size(860, 0), ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 10),
+            AutoSize = true, MaximumSize = new Size(740, 0), ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 10),
             Text = "Quando um jogo abre, o programa grava todas as temperaturas e ventoinhas (um arquivo .csv que abre no Excel). " +
                    "Quando o jogo fecha, ele analisa a sessão e diz se algo estava errado e o que fazer."
         });
@@ -783,7 +783,7 @@ public class SessionsPage : Panel
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(22, 14, 20, 14),
             Stripe = worst == 2 ? Theme.Danger : worst == 1 ? Theme.Warn : Theme.Good
         };
-        var f = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface, Dock = DockStyle.Top };
+        var f = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface };
 
         var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Surface, Margin = new Padding(0) };
         head.Controls.Add(new Label { Text = r.Name, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 2, 10, 0) });
@@ -798,18 +798,18 @@ public class SessionsPage : Panel
         f.Controls.Add(new Label { Text = $"{r.Start:dd/MM/yyyy HH:mm} · {r.Duration} · perfil {r.Profile}", AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 2, 0, 8) });
 
         var stats = string.Join("     ", r.Stats.Select(s => $"{s.Label}: {s.Max:0} {s.Unit} máx (média {s.Avg:0})"));
-        f.Controls.Add(new Label { Text = stats, AutoSize = true, MaximumSize = new Size(880, 0), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 8) });
+        f.Controls.Add(new Label { Text = stats, AutoSize = true, MaximumSize = new Size(760, 0), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 8) });
 
         foreach (var fd in r.Findings)
         {
             var c = fd.Level == 2 ? Theme.Danger : fd.Level == 1 ? Theme.Warn : Theme.Good;
             var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface, Margin = new Padding(0, 0, 0, 6) };
             row.Controls.Add(new Label { Text = "●  " + fd.Title, AutoSize = true, Font = Ui.Semi(9.5f), ForeColor = c, Margin = new Padding(0) });
-            row.Controls.Add(new Label { Text = fd.Detail, AutoSize = true, MaximumSize = new Size(860, 0), ForeColor = Theme.SubText, Margin = new Padding(18, 2, 0, 0) });
+            row.Controls.Add(new Label { Text = fd.Detail, AutoSize = true, MaximumSize = new Size(740, 0), ForeColor = Theme.SubText, Margin = new Padding(18, 2, 0, 0) });
             f.Controls.Add(row);
         }
 
-        var ai = new Label { AutoSize = true, MaximumSize = new Size(860, 0), ForeColor = Theme.Text, Margin = new Padding(0, 4, 0, 6), Visible = r.AiText != null, Text = r.AiText != null ? "IA: " + r.AiText : "" };
+        var ai = new Label { AutoSize = true, MaximumSize = new Size(740, 0), ForeColor = Theme.Text, Margin = new Padding(0, 4, 0, 6), Visible = r.AiText != null, Text = r.AiText != null ? "IA: " + r.AiText : "" };
         f.Controls.Add(ai);
 
         var btns = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Surface, Margin = new Padding(0, 4, 0, 0) };
@@ -854,7 +854,7 @@ public class SessionsPage : Panel
     void FitWidths()
     {
         int w = Math.Max(700, ClientSize.Width - Padding.Horizontal - 4);
-        foreach (Control c in _stack.Controls) if (c is Card) c.Width = w;
-        foreach (Control c in _list.Controls) c.Width = w;
+        foreach (Control c in _stack.Controls) if (c is Card) c.MinimumSize = new Size(w, 0);
+        foreach (Control c in _list.Controls) c.MinimumSize = new Size(w, 0);
     }
 }

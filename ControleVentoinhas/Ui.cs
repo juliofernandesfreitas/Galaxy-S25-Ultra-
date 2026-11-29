@@ -260,6 +260,27 @@ public class Card : Panel
         Padding = new Padding(16, 14, 16, 14);
     }
 
+    /// <summary>Com AutoSize e um único filho sem Dock, o cartão envolve o filho respeitando o Padding
+    /// (o Panel padrão ignora o Padding e não cresce com filhos ancorados). A largura mínima vem de MinimumSize.</summary>
+    Control? Content => AutoSize && Controls.Count == 1 && Controls[0].Dock == DockStyle.None ? Controls[0] : null;
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        if (Content is not { } c) return base.GetPreferredSize(proposedSize);
+        var s = c.AutoSize ? c.PreferredSize : c.Size;
+        return new Size(Math.Max(MinimumSize.Width, s.Width + Padding.Horizontal), Math.Max(MinimumSize.Height, s.Height + Padding.Vertical));
+    }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        if (Content is { } c)
+        {
+            var p = new Point(Padding.Left, Padding.Top);
+            if (c.Location != p) c.Location = p;
+        }
+    }
+
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         var g = e.Graphics;

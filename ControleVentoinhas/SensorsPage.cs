@@ -22,12 +22,12 @@ public class SensorsPage : Panel
 
         var stack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Back };
         Controls.Add(stack);
-        Resize += (_, _) => { foreach (Control c in stack.Controls) c.Width = Math.Max(700, ClientSize.Width - Padding.Horizontal - 4); };
+        Resize += (_, _) => { foreach (Control c in stack.Controls) c.MinimumSize = new Size(Math.Max(700, ClientSize.Width - Padding.Horizontal - 4), 0); };
 
         var intro = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 14) };
         intro.Controls.Add(new Label
         {
-            AutoSize = true, MaximumSize = new Size(900, 0), ForeColor = Theme.SubText, BackColor = Theme.Surface,
+            AutoSize = true, MaximumSize = new Size(760, 0), ForeColor = Theme.SubText, BackColor = Theme.Surface,
             Text = "Dê nomes aos sensores, escolha quais aparecem no gráfico e crie avisos (por exemplo, VRM acima de 90 °C).\n" +
                    "Os sensores \"Auxiliar\" (AUXTIN) dependem de como a placa foi montada: se um deles fica parado num valor que não muda, " +
                    "não tem nada ligado nele e pode ser ignorado. Para descobrir qual é qual, compare com o HWiNFO e renomeie aqui."
@@ -38,7 +38,7 @@ public class SensorsPage : Panel
         foreach (var grp in groups)
         {
             var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 12) };
-            var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 6, BackColor = Theme.Surface, Dock = DockStyle.Top };
+            var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 6, BackColor = Theme.Surface };
             foreach (var w in new[] { 230, 70, 220, 90, 170, 120 }) t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, w));
             var title = new Label { Text = grp.Key, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 8) };
             t.Controls.Add(title); t.SetColumnSpan(title, 6);

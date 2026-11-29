@@ -68,7 +68,16 @@ public class MainForm : Form, IRemoteHost
         AddPage("Sessões", _sessionsPage);
         BuildSettingsPage();
         ShowPage(startPage != null && _pages.ContainsKey(startPage) ? startPage : "Ventoinhas");
-        Shown += (_, _) => ActiveControl = null;
+        Shown += (_, _) =>
+        {
+            ActiveControl = null;
+            if (_hw.BoardChipMissing)
+                BeginInvoke(() => MessageBox.Show(this,
+                    "Não consegui ler o chip da placa-mãe, então as ventoinhas do gabinete e os sensores da placa não aparecem.\n\n" +
+                    "Quase sempre é outro programa usando o chip ao mesmo tempo. Feche a versão antiga deste programa (ícone perto do relógio → Sair), " +
+                    "o HWiNFO, o Armoury Crate/AI Suite ou o FanControl, e abra este de novo.",
+                    "Placa-mãe não encontrada", MessageBoxButtons.OK, MessageBoxIcon.Warning));
+        };
 
         BuildTray();
         // Estes eventos chegam pela thread de hardware: passam para a thread da interface com BeginInvoke.
@@ -434,12 +443,12 @@ public class MainForm : Form, IRemoteHost
         var page = new Panel { BackColor = Theme.Back, AutoScroll = true, Padding = new Padding(24, 0, 24, 18) };
         var stack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Back };
         page.Controls.Add(stack);
-        page.Resize += (_, _) => { foreach (Control c in stack.Controls) c.Width = Math.Max(560, page.ClientSize.Width - page.Padding.Horizontal - 4); };
+        page.Resize += (_, _) => { foreach (Control c in stack.Controls) c.MinimumSize = new Size(Math.Max(560, page.ClientSize.Width - page.Padding.Horizontal - 4), 0); };
 
         TableLayoutPanel Section(string title, string hint)
         {
-            var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(20, 16, 20, 14), Margin = new Padding(0, 0, 0, 14), Width = 760 };
-            var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Top, BackColor = Theme.Surface };
+            var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(20, 16, 20, 14), Margin = new Padding(0, 0, 0, 14) };
+            var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, BackColor = Theme.Surface };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 250));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             var head = new Label { Text = title, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 2) };
@@ -720,6 +729,7 @@ public class MainForm : Form, IRemoteHost
         if (snap.SafetyActive) { _status.Text = "Temperatura alta · tudo em 100%"; _status.Color = Theme.Danger; }
         else if (snap.Paused) { _status.Text = "Pausado · BIOS no controle"; _status.Color = Theme.Warn; }
         else if (snap.Fans.Any(f => f.Calibrating)) { _status.Text = "Calibrando ventoinha…"; _status.Color = Theme.Accent; }
+        else if (_hw.BoardChipMissing) { _status.Text = "Placa-mãe não lida · feche outros programas"; _status.Color = Theme.Warn; }
         else { _status.Text = "Tudo funcionando"; _status.Color = Theme.Good; }
 
         if (_pages["Ventoinhas"].page.Visible)
