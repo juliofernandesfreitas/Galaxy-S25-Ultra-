@@ -196,7 +196,7 @@ public class MainForm : Form, IRemoteHost
             TextRenderer.DrawText(g, vt, vf, Rectangle.Round(vr), Theme.Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         };
 
-        var nav = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Sidebar, Padding = new Padding(0, 10, 0, 0) };
+        var nav = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Theme.Sidebar, Padding = new Padding(0, 10, 0, 0) };
         foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Overclock", Icon2.Bolt), ("Configurações", Icon2.Gear) })
         {
             var b = new NavItem(name, icon) { Width = 226, Tint = NavTint(name) };
@@ -338,6 +338,40 @@ public class MainForm : Form, IRemoteHost
         "Ventoinhas" => Theme.Sky, "Gráficos" => Theme.Blue, "Sensores" => Theme.Orange,
         "Sessões" => Theme.Lime, "Overclock" => Theme.Yellow, _ => Theme.Slate
     };
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.F12) { SaveScreenshots(); return true; }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    /// <summary>Tira uma imagem de cada aba (para mandar quando algo estiver estranho).</summary>
+    void SaveScreenshots()
+    {
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "CentralDoPC-prints", DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"));
+            Directory.CreateDirectory(dir);
+            string current = _title.Text;
+            int n = 1;
+            foreach (var name in _pages.Keys.ToList())
+            {
+                ShowPage(name);
+                Application.DoEvents();
+                Refresh();
+                using var bmp = new Bitmap(Width, Height);
+                DrawToBitmap(bmp, new Rectangle(Point.Empty, Size));
+                var file = string.Concat((n++ + "-" + name).Split(Path.GetInvalidFileNameChars()));
+                bmp.Save(Path.Combine(dir, file + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+            ShowPage(_pages.ContainsKey(current) ? current : "Configurações");
+            System.Diagnostics.Process.Start("explorer.exe", dir);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Não consegui salvar as imagens: " + ex.Message, "Central do PC", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
 
     void ShowPage(string name)
     {
@@ -742,6 +776,11 @@ public class MainForm : Form, IRemoteHost
                    "Usa LibreHardwareMonitor + driver PawnIO."
         };
         t8.Controls.Add(about); t8.SetColumnSpan(about, 2);
+        var shots = new NiceButton("Salvar imagens de todas as abas", NiceButton.Kind.Secondary, Icon2.Copy) { Margin = new Padding(0, 6, 0, 0) };
+        shots.Click += (_, _) => SaveScreenshots();
+        t8.Controls.Add(shots); t8.SetColumnSpan(shots, 2);
+        var shotsHint = new Label { AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 4, 0, 0), Text = "Também funciona com a tecla F12. As imagens vão para a Área de Trabalho, na pasta CentralDoPC-prints." };
+        t8.Controls.Add(shotsHint); t8.SetColumnSpan(shotsHint, 2);
 
         AddPage("Configurações", page);
     }
