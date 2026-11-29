@@ -19,7 +19,7 @@ public class SensorsPage : Panel
     readonly Card _intro;
     readonly HudTitle _introTitle = new("Sensores de temperatura", "Nomes, gráfico e avisos de cada sensor do PC") { Dot = Theme.Orange };
     readonly FlowLayoutPanel _pills = new() { WrapContents = false, BackColor = Theme.Surface, Margin = new Padding(0) };
-    readonly Pill _pCount = new() { Color = Theme.Accent }, _pChart = new() { Color = Theme.Blue }, _pAlert = new() { Color = Theme.Warn }, _pHot = new() { Color = Theme.Good };
+    readonly Pill _pCount = new() { Color = Theme.Accent }, _pChart = new() { Color = SensorRow.BrasilAmarelo }, _pAlert = new() { Color = SensorRow.BrasilVerde }, _pHot = new() { Color = Theme.Good };
     readonly Label _introText = new() { AutoSize = false, ForeColor = Theme.SubText, BackColor = Theme.Surface };
     readonly ToolTip _tip = new();
 
@@ -322,8 +322,10 @@ sealed class SensorRow : Panel
 
     public readonly TempMeter Meter = new();
     public readonly HudTextBox NameBox = new();
-    public readonly Toggle Chart = new() { Tint = Theme.Blue };
-    public readonly Toggle AlertOn = new() { Tint = Theme.Warn };
+    // Amarelo e verde da bandeira do Brasil (pedido do usuário)
+    public static readonly Color BrasilAmarelo = Color.FromArgb(0xFE, 0xDD, 0x00), BrasilVerde = Color.FromArgb(0x00, 0x97, 0x39);
+    public readonly Toggle Chart = new() { Tint = BrasilAmarelo };
+    public readonly Toggle AlertOn = new() { Tint = BrasilVerde };
     public readonly HudStepper AlertTemp = new() { Minimum = 40, Maximum = 120, Tint = Theme.Warn };
     public readonly Toggle Full = new() { Tint = Theme.Danger };
     public readonly IconToggle Eye = new(Icon2.Eye, Icon2.EyeOff) { Tint = Theme.Accent };
