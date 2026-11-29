@@ -152,7 +152,7 @@ public class FanPanel : Card
         _body.Controls.AddRange(new Control[] { _head, _bar, _manualTitle, _manualRow, _quickRow, _curveTitle, _sourcesRow, _curveRow, _curve, _advBox, _modeRow });
         Controls.Add(_body);
 
-        foreach (var t in hw.Temps) if (!_cfg.SensorHidden(t.Id) || t.Id == S.TempSource) _source.Items.Add(t);
+        foreach (var t in hw.Temps) if ((!t.IsLimit && !_cfg.SensorHidden(t.Id)) || t.Id == S.TempSource) _source.Items.Add(t);
         BuildPresetMenu();
         Reload();
         Wire();
@@ -304,7 +304,7 @@ public class FanPanel : Card
             {
                 var used = S.AllCurves().Select(x => x.TempSource).ToHashSet();
                 string next = new[] { TempIds.Gpu, TempIds.Cpu }.FirstOrDefault(x => !used.Contains(x))
-                              ?? _hw.Temps.First(t => t.Sensor != null && !used.Contains(t.Id)).Id;
+                              ?? _hw.Temps.First(t => t.Sensor != null && !t.IsLimit && !used.Contains(t.Id)).Id;
                 S.ExtraCurves.Add(new SourceCurve { TempSource = next, Curve = FanSettings.CopyCurve(S.Curve) });
                 _selCurve = S.ExtraCurves.Count;
                 _save(); LoadSelectedCurve(); BuildSourceChips(); FitHeight();
@@ -338,7 +338,7 @@ public class FanPanel : Card
         var sel = _source.SelectedItem;
         _source.BeginUpdate();
         _source.Items.Clear();
-        foreach (var t in _hw.Temps) if (!_cfg.SensorHidden(t.Id) || t == sel) _source.Items.Add(t);
+        foreach (var t in _hw.Temps) if ((!t.IsLimit && !_cfg.SensorHidden(t.Id)) || t == sel) _source.Items.Add(t);
         _source.SelectedItem = sel;
         _source.EndUpdate();
         _loading = false;

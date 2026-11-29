@@ -12,7 +12,7 @@ public class ChassisView : Control
 {
     float? _cpuT, _gpuT, _cpuRpm, _gpuRpm, _exRpm, _driveT;
     string _cpuName = "CPU", _gpuName = "GPU", _driveName = "";
-    readonly List<(string name, float? rpm, Color color)> _fans = new();
+    readonly List<(string name, float? rpm, Color color, bool gpu)> _fans = new();
     float _phase;
     Func<float, bool>? _anim;
     float _frameAcc;
@@ -45,16 +45,16 @@ public class ChassisView : Control
             var r = snap.Fans[f.Index];
             if (!f.Info.Visible && f.RpmSensor == null) continue;
             var color = f.IsGpu ? Theme.Gpu : Theme.FanColor(f.Index);
-            _fans.Add((f.Info.Name, r.Rpm, color));
+            _fans.Add((f.Info.Name, r.Rpm, color, f.IsGpu));
             if (f.IsGpu) { _gpuRpm ??= r.Rpm; continue; }
             bool isCpu = f.Info.Name.Contains("CPU", StringComparison.OrdinalIgnoreCase) || f.ControlSensor.Name.Contains("CPU", StringComparison.OrdinalIgnoreCase);
             if (isCpu) _cpuRpm ??= r.Rpm;
-            else if (_exRpm == null && f.RpmSensor != null) _exRpm = r.Rpm;
+            else if (f.RpmSensor != null && (_exRpm == null || (_exRpm < 1 && r.Rpm >= 1))) _exRpm = r.Rpm;   // prefere uma que esteja girando
         }
         _driveT = null; _driveName = "";
         foreach (var t in hw.Temps)
         {
-            if (t.Sensor?.Hardware.HardwareType != HardwareType.Storage || cfg.SensorHidden(t.Id)) continue;
+            if (t.Sensor?.Hardware.HardwareType != HardwareType.Storage || t.IsLimit || cfg.SensorHidden(t.Id)) continue;
             if (_driveName == "") _driveName = Short(t.Sensor.Hardware.Name, "SSD");
             if (snap.Temps.TryGetValue(t.Id, out var v) && v is float dv && dv > 0 && (_driveT == null || dv > _driveT)) { _driveT = dv; _driveName = Short(t.Sensor.Hardware.Name, "SSD"); }
         }
@@ -76,7 +76,12 @@ public class ChassisView : Control
         Ui.ClearBg(g, this, Theme.Surface);
         Ui.Smooth(g);
         if (Width < 140 || Height < 170) return;
-        int legendRows = (_fans.Count + 1) / 2;
+        // Ventoinhas paradas ou sem nada ligado (0 RPM) viram uma linha só na legenda
+        var spinning = new List<(string name, float? rpm, Color color, bool gpu)>();
+        var idle = new List<string>();
+        foreach (var f in _fans)
+            if (f.gpu || f.rpm is float rv && rv >= 1) spinning.Add(f); else idle.Add(f.name);
+        int legendRows = (spinning.Count + 1) / 2 + (idle.Count > 0 ? 1 : 0);
         float legendH = legendRows * 18 + 10;
         var box = new RectangleF(0.5f, 0.5f, Width - 1.5f, Math.Max(120, Height - legendH - 4));
 
@@ -88,6 +93,8 @@ public class ChassisView : Control
         }
         var cas = RectangleF.Inflate(box, -26, -16);
         cas.Height -= 30;
+        // Cartão maior: as peças crescem junto (até 1,7×), não só o espaço em volta
+        float k = Math.Clamp(Math.Min(cas.Width / 440f, cas.Height / 380f), 1f, 1.7f);
         using (var cp = Ui.Round(cas, 14))
         {
             using (var cb = new LinearGradientBrush(cas, Theme.Mix(Theme.Surface2, Theme.Teal, .10f), Theme.Mix(Theme.Surface2, Theme.Teal, .03f), 90f)) g.FillPath(cb, cp);
@@ -95,8 +102,9 @@ public class ChassisView : Control
         }
 
         // Colunas de entrada (esquerda) e saída (direita) de ar
-        var inBar = new RectangleF(cas.X + 10, cas.Y + 14, 18, cas.Height - 28);
-        var outBar = new RectangleF(cas.Right - 28, cas.Y + 14, 18, cas.Height - 28);
+        float bw = 18 * Math.Min(k, 1.4f);
+        var inBar = new RectangleF(cas.X + 10, cas.Y + 14, bw, cas.Height - 28);
+        var outBar = new RectangleF(cas.Right - 10 - bw, cas.Y + 14, bw, cas.Height - 28);
         DrawBar(g, inBar, Theme.Sky, 2);
         DrawBar(g, outBar, Theme.Lime, 1);
         using (var vf = Ui.Mono(7f))
@@ -107,9 +115,9 @@ public class ChassisView : Control
 
         // Caixas da CPU e da GPU
         float innerL = inBar.Right + 14, innerR = outBar.X - 14, innerW = innerR - innerL;
-        float cpuW = Math.Clamp(innerW * .46f, Math.Min(120, innerW - 10), 200), gpuW = Math.Clamp(innerW * .66f, Math.Min(150, innerW), 270);
-        var cpuBox = new RectangleF(innerL + innerW * .5f - cpuW / 2, cas.Y + cas.Height * .14f, cpuW, 68);
-        var gpuBox = new RectangleF(innerL + innerW * .5f - gpuW / 2 - 4, cpuBox.Bottom + Math.Max(18, cas.Height * .14f), gpuW, 52);
+        float cpuW = Math.Clamp(innerW * .46f, Math.Min(120, innerW - 10), 200 * k), gpuW = Math.Clamp(innerW * .66f, Math.Min(150, innerW), 270 * k);
+        var cpuBox = new RectangleF(innerL + innerW * .5f - cpuW / 2, cas.Y + cas.Height * .14f, cpuW, 68 * k);
+        var gpuBox = new RectangleF(innerL + innerW * .5f - gpuW / 2 - 4, cpuBox.Bottom + Math.Max(18, cas.Height * .14f), gpuW, 52 * k);
         if (gpuBox.Bottom > cas.Bottom - 8) gpuBox.Y = cas.Bottom - 8 - gpuBox.Height;
 
         Flow(g, new PointF(inBar.Right + 2, cpuBox.Y + cpuBox.Height / 2), new PointF(cpuBox.X - 2, cpuBox.Y + cpuBox.Height / 2), Theme.Sky);
@@ -119,8 +127,8 @@ public class ChassisView : Control
 
         string T(float? v) => v is float f && !float.IsNaN(f) ? $"{f:0}°C" : "—";
         string R(float? v) => v is float f && !float.IsNaN(f) ? $"{f:0} RPM" : "— RPM";
-        DrawChip(g, cpuBox, Theme.Sky, _cpuName, R(_cpuRpm), T(_cpuT) + " · PWM");
-        DrawChip(g, gpuBox, Theme.Orange, _gpuName, $"{R(_gpuRpm)} · {T(_gpuT)}", null);
+        DrawChip(g, cpuBox, Theme.Sky, _cpuName, R(_cpuRpm), T(_cpuT) + " · PWM", k);
+        DrawChip(g, gpuBox, Theme.Orange, _gpuName, $"{R(_gpuRpm)} · {T(_gpuT)}", null, k);
 
         // Rodapé do gabinete: SSD
         using (var lp = new Pen(Theme.Alpha(Theme.Teal, 70))) g.DrawLine(lp, cas.X + 8, cas.Bottom - 0, cas.Right - 8, cas.Bottom - 0);
@@ -133,14 +141,35 @@ public class ChassisView : Control
         // Legenda com a rotação de cada ventoinha
         using var lf = Ui.Mono(7.5f);
         float colW = (Width - 8) / 2f;
-        for (int i = 0; i < _fans.Count; i++)
+        for (int i = 0; i < spinning.Count; i++)
         {
-            var (name, rpm, color) = _fans[i];
+            var (name, rpm, color, _) = spinning[i];
             float x = 4 + (i % 2) * colW, y = box.Bottom + 8 + (i / 2) * 18;
             using (var db = new SolidBrush(color)) g.FillEllipse(db, x, y + 4, 6, 6);
             TextRenderer.DrawText(g, $"{name.ToUpperInvariant()}: {(rpm is float rv ? $"{rv:0}" : "—")} RPM", lf,
                 new Rectangle((int)x + 10, (int)y, (int)colW - 14, 16), color, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         }
+        if (idle.Count > 0)
+        {
+            float y = box.Bottom + 8 + (spinning.Count + 1) / 2 * 18;
+            using (var dp = new Pen(Theme.SubText, 1.2f)) g.DrawEllipse(dp, 4, y + 4, 6, 6);
+            TextRenderer.DrawText(g, $"SEM ROTAÇÃO (paradas ou nada ligado): {JoinNames(idle)}", lf,
+                new Rectangle(14, (int)y, Width - 18, 16), Theme.SubText, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        }
+    }
+
+    /// <summary>"Ventoinha 3, Ventoinha 4, Ventoinha 5" → "VENTOINHA 3, 4, 5".</summary>
+    static string JoinNames(List<string> names)
+    {
+        static (string pre, string num) Split(string n)
+        {
+            int sp = n.LastIndexOf(' ');
+            return sp > 0 && n[(sp + 1)..].All(char.IsDigit) ? (n[..sp], n[(sp + 1)..]) : (n, "");
+        }
+        var parts = names.Select(Split).ToList();
+        if (parts.Count > 1 && parts.All(p => p.num != "" && p.pre.Equals(parts[0].pre, StringComparison.OrdinalIgnoreCase)))
+            return parts[0].pre.ToUpperInvariant() + " " + string.Join(", ", parts.Select(p => p.num));
+        return string.Join(", ", names.Select(n => n.ToUpperInvariant()));
     }
 
     static void DrawBar(Graphics g, RectangleF r, Color c, int fans)
@@ -175,18 +204,21 @@ public class ChassisView : Control
         g.DrawBezier(pen, a, new PointF(mid, a.Y), new PointF(mid, b.Y), b);
     }
 
-    static void DrawChip(Graphics g, RectangleF r, Color c, string title, string line1, string? line2)
+    static void DrawChip(Graphics g, RectangleF r, Color c, string title, string line1, string? line2, float k = 1)
     {
-        using var p = Ui.Round(r, 8);
+        using var p = Ui.Round(r, 8 * k);
         using (var b = new SolidBrush(Theme.Mix(Theme.Surface2, c, .14f))) g.FillPath(b, p);
         using (var pen = new Pen(Theme.Alpha(c, 220), 1.6f)) g.DrawPath(pen, p);
-        using var tf = Ui.Hud(9.5f);
-        using var mf = Ui.Mono(8f, false);
-        int y = (int)r.Y + (line2 == null ? 7 : 6);
-        TextRenderer.DrawText(g, title, tf, new Rectangle((int)r.X + 4, y, (int)r.Width - 8, 18), Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, line1, mf, new Rectangle((int)r.X + 4, y + 20, (int)r.Width - 8, 16), c, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        using var tf = Ui.Hud(9.5f * k);
+        using var mf = Ui.Mono(8f * k, false);
+        int th = TextRenderer.MeasureText("Ag", tf).Height, mh = TextRenderer.MeasureText("Ag", mf).Height;
+        int total = th + 2 + mh + (line2 != null ? 2 + mh : 0);
+        int y = (int)(r.Y + Math.Max(4, (r.Height - total) / 2f));
+        TextRenderer.DrawText(g, title, tf, new Rectangle((int)r.X + 4, y, (int)r.Width - 8, th), Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        y += th + 2;
+        TextRenderer.DrawText(g, line1, mf, new Rectangle((int)r.X + 4, y, (int)r.Width - 8, mh), c, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         if (line2 != null)
-            TextRenderer.DrawText(g, line2, mf, new Rectangle((int)r.X + 4, y + 38, (int)r.Width - 8, 16), Theme.SubText, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, line2, mf, new Rectangle((int)r.X + 4, y + mh + 2, (int)r.Width - 8, mh), Theme.SubText, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
     }
 }
 

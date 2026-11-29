@@ -118,7 +118,7 @@ public static class AiProfileBuilder
             var v = history.Last(key, n).Where(x => !float.IsNaN(x)).ToArray();
             return v.Length == 0 ? "sem histórico" : $"média {v.Average():0} °C, máx. {v.Max():0} °C";
         }
-        foreach (var t in hw.Temps.Where(t => !cfg.SensorHidden(t.Id)))
+        foreach (var t in hw.Temps.Where(t => !t.IsLimit && !cfg.SensorHidden(t.Id)))
         {
             string now = snap.ReadTemp(t.Id) is float f && !float.IsNaN(f) ? $"{f:0} °C" : "?";
             string hist = t.Id == TempIds.Cpu ? Stats("cpu") : t.Id == TempIds.Gpu ? Stats("gpu") : t.Sensor != null ? Stats("t:" + t.Id) : "";

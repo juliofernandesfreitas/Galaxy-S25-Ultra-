@@ -12,7 +12,7 @@
     <Product>Central do PC</Product>
     <AssemblyName>CentralDoPC</AssemblyName>
     <RootNamespace>ControleVentoinhas</RootNamespace>
-    <Version>3.3.0</Version>
+    <Version>3.4.0</Version>
     <NoWarn>$(NoWarn);WFO5001;WFO1000</NoWarn>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
@@ -31,6 +31,8 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Anthropic" Version="13.14.0" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <!-- Relatório das sessões em PDF (licença Community: uso gratuito para pessoas e empresas pequenas) -->
+    <PackageReference Include="QuestPDF" Version="2026.9.1" />
   </ItemGroup>
 
 </Project>

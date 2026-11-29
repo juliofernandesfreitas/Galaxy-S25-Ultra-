@@ -155,6 +155,7 @@ public class MainForm : Form, IRemoteHost
                 r.Findings.Any(f => f.Level == 2) ? ToolTipIcon.Warning : ToolTipIcon.Info, "Sessões");
         };
         _energy.Warn += (title, text) => ShowBalloon(7000, title, text, ToolTipIcon.Warning, "Energia");
+        _energy.PrefsChanged += () => _saver.Request();
         _tray.BalloonTipClicked += (_, _) => { if (_balloonPage is string bp && _pages.ContainsKey(bp)) { ShowWindow(); ShowPage(bp); } };
         _tray.BalloonTipClosed += (_, _) => _balloonPage = null;
 
@@ -429,7 +430,8 @@ public class MainForm : Form, IRemoteHost
         var s = label.Replace("Placa-mãe: ", "");
         int p = s.IndexOf(" (");
         if (p > 0) s = s[..p];
-        return s.Length > 12 ? s[..12] : s;
+        // O medidor corta com "…" se não couber; aqui só evita nomes enormes
+        return s.Length > 24 ? s[..24].TrimEnd() : s;
     }
 
     static Color NavTint(string page) => page switch
@@ -600,6 +602,8 @@ public class MainForm : Form, IRemoteHost
 
     void FitPanels() => LayoutFansPage();
 
+    const int FansMaxContent = 2400;
+
     /// <summary>Posiciona os cartões da aba Ventoinhas: esquerda ~40% (telemetria e gabinete), direita (perfis e ventoinhas), e a faixa de baixo.</summary>
     void LayoutFansPage()
     {
@@ -610,16 +614,13 @@ public class MainForm : Form, IRemoteHost
             const int pad = 16, gap = 14, top = 14;
             // Reserva sempre a barra de rolagem: assim a largura não fica mudando quando ela aparece
             int avail = pg.Width - SystemInformation.VerticalScrollBarWidth;
-            int w = Math.Max(880, Math.Min(Ui.MaxContent, avail - pad * 2));
+            // Esta aba usa a tela toda (até 2400 px): em monitor largo não sobra faixa vazia dos lados
+            int w = Math.Max(880, Math.Min(FansMaxContent, avail - pad * 2));
             int side = Math.Max(pad, (avail - w) / 2);
-            int leftW = Math.Clamp((int)(w * 0.41), 380, 680);
+            int leftW = Math.Clamp((int)(w * 0.44), 380, 940);
             int rightW = w - leftW - gap;
             var o = pg.AutoScrollPosition;
             int x0 = side + o.X, y0 = top + o.Y;
-
-            _telCard.Bounds = new Rectangle(x0, y0, leftW, 232);
-            _flowCard.Bounds = new Rectangle(x0, y0 + 232 + gap, leftW, 500);
-            int leftBottom = 232 + gap + 500;
 
             int rx = x0 + leftW + gap;
             _presetsCard.Bounds = new Rectangle(rx, y0, rightW, 58);
@@ -628,6 +629,15 @@ public class MainForm : Form, IRemoteHost
             _fanList.ResumeLayout(true);
             _fanList.Location = new Point(rx, y0 + 58 + gap);
             int rightBottom = 58 + gap + _fanList.PreferredSize.Height;
+
+            // Esquerda cresce junto com a largura e acompanha a altura da coluna das ventoinhas
+            int telH = Math.Clamp((int)(leftW * 0.36), 232, 330);
+            int flowMin = Math.Clamp((int)(leftW * 0.78), 500, 720);
+            int flowMax = Math.Max(flowMin, (int)(leftW * 1.2));
+            int flowH = Math.Clamp(rightBottom - 14 - telH - gap, flowMin, flowMax);
+            _telCard.Bounds = new Rectangle(x0, y0, leftW, telH);
+            _flowCard.Bounds = new Rectangle(x0, y0 + telH + gap, leftW, flowH);
+            int leftBottom = telH + gap + flowH;
 
             int row2 = Math.Max(leftBottom, rightBottom - 14) + gap;
             int h2 = Math.Max(270, _loadBars.PreferredHeight + 80);
@@ -696,7 +706,7 @@ public class MainForm : Form, IRemoteHost
     }
 
     List<TempSource> ChartTemps() => _hw.Temps.Where(t =>
-        t.Sensor != null && !_cfg.SensorHidden(t.Id) && (_cfg.Sensors.TryGetValue(t.Id, out var p) && p.InChart is bool b ? b : _hw.DefaultChartTemps.Contains(t))).ToList();
+        t.Sensor != null && !t.IsLimit && !_cfg.SensorHidden(t.Id) && (_cfg.Sensors.TryGetValue(t.Id, out var p) && p.InChart is bool b ? b : _hw.DefaultChartTemps.Contains(t))).ToList();
 
     void RebuildChartSeries()
     {

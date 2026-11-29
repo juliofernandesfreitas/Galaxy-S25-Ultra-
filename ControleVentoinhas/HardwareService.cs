@@ -48,6 +48,8 @@ public class TempSource
     /// <summary>Nome automático, antes de o usuário renomear.</summary>
     public string DefaultLabel { get; init; } = "";
     public ISensor? Sensor { get; init; }
+    /// <summary>Limite fixo informado pelo SSD (aviso/crítico), não uma leitura. Fica fora das listas e do gabinete.</summary>
+    public bool IsLimit { get; init; }
     public override string ToString() => Label;
 }
 
@@ -285,14 +287,14 @@ public sealed class HardwareService : IDisposable
             foreach (var s in hw.Sensors.Where(s => s.SensorType == SensorType.Temperature))
             {
                 string label = SensorNames.Friendly(hw, s);
-                Temps.Add(new TempSource { Id = s.Identifier.ToString(), Label = label, DefaultLabel = label, Sensor = s });
+                Temps.Add(new TempSource { Id = s.Identifier.ToString(), Label = label, DefaultLabel = label, Sensor = s, IsLimit = SensorNames.IsLimit(hw, s) });
             }
         }
         foreach (var t in Temps) _tempById.TryAdd(t.Id, t);
         // Entradas "Auxiliar" (AUXTIN) muitas vezes não têm nada ligado e mostram valores sem sentido: ficam fora do padrão.
         DefaultChartTemps.AddRange(Temps.Where(t => t.Sensor != null && SensorNames.IsBoard(t.Sensor.Hardware) && !t.DefaultLabel.Contains("AUXTIN")).Take(3));
         // Uma temperatura por SSD/HD (a principal) também entra no gráfico padrão.
-        DefaultChartTemps.AddRange(Temps.Where(t => t.Sensor?.Hardware.HardwareType == HardwareType.Storage)
+        DefaultChartTemps.AddRange(Temps.Where(t => t.Sensor?.Hardware.HardwareType == HardwareType.Storage && !t.IsLimit)
             .GroupBy(t => t.Sensor!.Hardware).Select(g => g.FirstOrDefault(t => t.DefaultLabel.EndsWith(": Temperatura")) ?? g.First()));
         ApplySensorNames(cfg);
 

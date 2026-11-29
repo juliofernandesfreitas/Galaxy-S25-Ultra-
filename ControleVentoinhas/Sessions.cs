@@ -631,7 +631,7 @@ public sealed class SessionController : IDisposable
 
     void Begin(string name, string exe, int? pid)
     {
-        try { Current = new SessionRecorder(name, exe, pid, _hw, _cfg.SensorHidden); }
+        try { Current = new SessionRecorder(name, exe, pid, _hw, id => _cfg.SensorHidden(id) || _hw.FindTemp(id)?.IsLimit == true); }
         catch { Current = null; return; }
         _hw.ReadAllSensors = true;
         StateChanged?.Invoke();
@@ -639,8 +639,10 @@ public sealed class SessionController : IDisposable
 
     public void OnSnapshot(HardwareSnapshot s, PowerReading? power = null) => Current?.Add(s, _cfg.ActiveProfile, power);
 
-    /// <summary>Para a gravação, analisa e salva o relatório. Sessões com menos de 1 minuto são descartadas.</summary>
-    public SessionReport? Stop()
+    /// <summary>Para a gravação, analisa e salva o relatório (e o PDF, em segundo plano). Sessões com menos de 1 minuto são descartadas.</summary>
+    public SessionReport? Stop() => Stop(true);
+
+    SessionReport? Stop(bool pdf)
     {
         var r = Current;
         if (r == null) return null;
@@ -653,6 +655,7 @@ public sealed class SessionController : IDisposable
             rep = SessionAnalyzer.Analyze(r, _cfg, _hw);
             SessionStore.Save(rep);
             SessionStore.Prune(_cfg.Datalog.Keep);
+            if (pdf) SessionPdf.GenerateQuietly(rep, PdfInfo.From(_cfg, _hw));
         }
         StateChanged?.Invoke();
         if (rep != null) Finished?.Invoke(rep);
@@ -662,7 +665,7 @@ public sealed class SessionController : IDisposable
     public void Dispose()
     {
         _watcher.Dispose();
-        try { Stop(); } catch { }
+        try { Stop(false); } catch { }   // saindo do programa: o PDF é gerado quando o usuário pedir
     }
 }
 
@@ -699,8 +702,8 @@ public class SessionsPage : Panel
         of.Controls.Add(new Label
         {
             AutoSize = true, MaximumSize = new Size(740, 0), ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 10),
-            Text = "Quando um jogo abre, o programa grava todas as temperaturas e ventoinhas (um arquivo .csv que abre no Excel). " +
-                   "Quando o jogo fecha, ele analisa a sessão e diz se algo estava errado e o que fazer."
+            Text = "Quando um jogo abre, o programa grava todas as temperaturas, ventoinhas e o consumo (um arquivo .csv que abre no Excel). " +
+                   "Quando o jogo fecha, ele analisa a sessão, diz se algo estava errado e o que fazer, e salva um relatório em PDF com os gráficos."
         });
         var auto = new CheckBox { Text = "Gravar sozinho quando um jogo abrir", Checked = cfg.Datalog.AutoRecord, AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 2, 0, 2) };
         var detect = new CheckBox { Text = "Reconhecer jogos da Steam, Epic, GOG, Xbox, EA, Ubisoft, Riot e Battle.net", Checked = cfg.Datalog.DetectGames, AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 2, 0, 8) };
@@ -849,7 +852,28 @@ public class SessionsPage : Panel
         f.Controls.Add(ai);
 
         var btns = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Surface, Margin = new Padding(0, 4, 0, 0) };
-        var csv = new NiceButton("Abrir datalog (Excel)", NiceButton.Kind.Secondary, Icon2.Chart) { Margin = new Padding(0, 0, 8, 0) };
+        var pdf = new NiceButton("Relatório em PDF", NiceButton.Kind.Primary, Icon2.Chart) { Margin = new Padding(0, 0, 8, 0) };
+        pdf.Click += async (_, _) =>
+        {
+            string path = SessionPdf.PathFor(r);
+            pdf.Enabled = false; pdf.Text = "Gerando PDF…";
+            try
+            {
+                if (!SessionPdf.IsFresh(r)) path = await SessionPdf.GenerateAsync(r, PdfInfo.From(_cfg, _hw));
+                OpenPath(path);
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                MessageBox.Show(this, "O PDF desta sessão está aberto em outro programa, então abri a versão anterior. Feche o PDF e clique de novo para atualizar.", "Relatório em PDF", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                OpenPath(path);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Não deu para gerar o PDF: " + ex.Message, "Relatório em PDF", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally { if (!pdf.IsDisposed) { pdf.Enabled = true; pdf.Text = "Relatório em PDF"; } }
+        };
+        var csv = new NiceButton("Abrir datalog (Excel)", NiceButton.Kind.Secondary, Icon2.Copy) { Margin = new Padding(0, 0, 8, 0) };
         csv.Click += (_, _) => OpenPath(r.CsvPath);
         var ask = new NiceButton(r.AiText == null ? "Analisar com a IA" : "Analisar de novo com a IA", NiceButton.Kind.Ghost, Icon2.Spark) { Margin = new Padding(0, 0, 8, 0) };
         ask.Click += async (_, _) =>
@@ -868,6 +892,7 @@ public class SessionsPage : Panel
                 var text = await Task.Run(() => AiClient.AskTextAsync(aiSet, SessionAnalyzer.AiSystem, ctx, cts.Token));
                 r.AiText = text;
                 SessionStore.Save(r);
+                SessionPdf.GenerateQuietly(r, PdfInfo.From(_cfg, _hw));   // o PDF ganha a análise da IA
                 ai.ForeColor = Theme.Text; ai.Text = "IA: " + text;
             }
             catch (Exception ex) { AiClient.LogError(ex, aiSet); ai.ForeColor = Theme.Danger; ai.Text = AiClient.FriendlyError(ex, aiSet); }
@@ -880,7 +905,7 @@ public class SessionsPage : Panel
             SessionStore.Delete(r);
             Reload();
         };
-        btns.Controls.AddRange(new Control[] { csv, ask, del });
+        btns.Controls.AddRange(new Control[] { pdf, csv, ask, del });
         f.Controls.Add(btns);
 
         card.Controls.Add(f);

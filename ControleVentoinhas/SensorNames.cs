@@ -13,6 +13,10 @@ public static class SensorNames
     public static bool IsBoard(IHardware hw) =>
         hw.HardwareType is HardwareType.SuperIO or HardwareType.Motherboard or HardwareType.EmbeddedController;
 
+    /// <summary>SSD NVMe: "Warning/Critical Temperature" são os limites do fabricante, não leituras.</summary>
+    public static bool IsLimit(IHardware hw, ISensor s) =>
+        hw.HardwareType == HardwareType.Storage && (s.Name.StartsWith("Warning Temp", StringComparison.OrdinalIgnoreCase) || s.Name.StartsWith("Critical Temp", StringComparison.OrdinalIgnoreCase));
+
     public static string Friendly(IHardware hw, ISensor s)
     {
         string prefix = hw.HardwareType switch
@@ -41,6 +45,8 @@ public static class SensorNames
             if (name.StartsWith("Composite")) return "Temperatura";
             if (name == "Temperature") return "Temperatura";
             if (name.StartsWith("Temperature #")) return "Sensor interno " + name["Temperature #".Length..];
+            if (name.StartsWith("Warning Temp", StringComparison.OrdinalIgnoreCase)) return "Limite de aviso (fixo)";
+            if (name.StartsWith("Critical Temp", StringComparison.OrdinalIgnoreCase)) return "Limite crítico (fixo)";
             return name;
         }
 

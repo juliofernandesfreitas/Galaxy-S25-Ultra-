@@ -49,7 +49,7 @@ public class EnergyPage : Panel
 
         _setCard = new Card { Padding = new Padding(18, 12, 18, 12) };
         _setCard.Controls.Add(_set);
-        _setCard.Controls.Add(new HudTitle("Ajustes da estimativa", "A tarifa está na conta de luz: valor total ÷ kWh do mês") { Dock = DockStyle.Top, Dot = Theme.Slate });
+        _setCard.Controls.Add(new HudTitle("Ajustes da estimativa", "Escolha o estado: a tarifa com impostos e a bandeira do mês são calculadas sozinhas") { Dock = DockStyle.Top, Dot = Theme.Slate });
         BuildSettings();
 
         _tipsCard = new Card { Padding = new Padding(18, 12, 18, 12) };
@@ -97,51 +97,182 @@ public class EnergyPage : Panel
 
     // ---------------- Ajustes ----------------
 
+    readonly NiceCombo _stateBox = new() { Width = 268 };
+    readonly NiceCombo _flagBox = new() { Width = 268 };
+    readonly NiceButton _flagCheck = new("Consultar agora", NiceButton.Kind.Secondary, Icon2.Search);
+    readonly Label _flagState = new() { AutoSize = true, ForeColor = Theme.SubText, BackColor = Theme.Surface, Margin = new Padding(0, 2, 0, 8), MaximumSize = new Size(440, 0) };
+    readonly Label _tariffHint = new() { AutoSize = true, ForeColor = Theme.SubText, BackColor = Theme.Surface, Margin = new Padding(0, 9, 0, 0) };
+    HudStepper _tariff = null!;
+    bool _loadingSet;
+
     void BuildSettings()
     {
         var p = _cfg.Energy;
         _set.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 196));
         _set.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        void Row(string label, NumericUpDown n, string hint)
+        Label Caption(string text) => new() { Text = text, AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Surface, Margin = new Padding(0, 10, 8, 3) };
+        FlowLayoutPanel Line(params Control[] items)
         {
-            _set.Controls.Add(new Label { Text = label, AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Surface, Margin = new Padding(0, 8, 8, 3) });
             var f = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Surface, Margin = new Padding(0) };
-            n.Margin = new Padding(0, 4, 8, 3);
-            f.Controls.Add(n);
-            f.Controls.Add(new Label { Text = hint, AutoSize = true, ForeColor = Theme.SubText, BackColor = Theme.Surface, Margin = new Padding(0, 8, 0, 0) });
-            _set.Controls.Add(f);
+            f.Controls.AddRange(items);
+            return f;
         }
-        NumericUpDown Num(decimal min, decimal max, float val, int dec = 0, decimal inc = 1) => new()
+        Label Hint(string text) => new() { Text = text, AutoSize = true, ForeColor = Theme.SubText, BackColor = Theme.Surface, Margin = new Padding(0, 9, 0, 0) };
+        void Row(string label, HudStepper n, string hint)
         {
-            Minimum = min, Maximum = max, DecimalPlaces = dec, Increment = inc, Width = 76,
-            Value = Math.Clamp((decimal)Math.Round(val, dec), min, max),
-            BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle
-        };
+            _set.Controls.Add(Caption(label));
+            _set.Controls.Add(Line(n, Hint(hint)));
+        }
+        HudStepper Num(decimal min, decimal max, float val, string suffix, int dec = 0, decimal inc = 1, Color? tint = null)
+        {
+            var n = new HudStepper
+            {
+                Minimum = min, Maximum = max, Decimals = dec, Increment = inc, Suffix = suffix, Width = 120, Height = 28,
+                Tint = tint ?? Theme.Yellow, Margin = new Padding(0, 4, 10, 3),
+            };
+            n.SetSilently(Math.Clamp((decimal)Math.Round(val, dec), min, max));
+            return n;
+        }
 
-        var tariff = Num(0.05m, 5m, p.TariffKwh, 2, 0.01m);
-        tariff.ValueChanged += (_, _) => { p.TariffKwh = (float)tariff.Value; Changed(); };
-        Row("Tarifa (R$ por kWh)", tariff, "com impostos e bandeira");
-        var day = Num(1, 28, p.BillingDay);
+        // Estado → distribuidora, impostos e bandeira (a tarifa sai sozinha).
+        _stateBox.Items.Add("Outro: digitar a tarifa da conta");
+        foreach (var st in TariffTable.States) _stateBox.Items.Add($"{st.Uf} · {st.Name} ({st.Company})");
+        _stateBox.Margin = new Padding(0, 4, 10, 3);
+        _set.Controls.Add(Caption("Estado"));
+        _set.Controls.Add(Line(_stateBox, Hint("a tarifa sai daqui, com impostos")));
+
+        _flagBox.Items.Add("Automática (consulta a ANEEL)");
+        foreach (var f in TariffTable.Flags) _flagBox.Items.Add(f.Name);
+        _flagBox.Margin = new Padding(0, 4, 10, 3);
+        _flagCheck.Margin = new Padding(0, 3, 0, 3);
+        _set.Controls.Add(Caption("Bandeira tarifária"));
+        _set.Controls.Add(Line(_flagBox, _flagCheck));
+        _set.Controls.Add(new Label { AutoSize = true, BackColor = Theme.Surface, Margin = new Padding(0) });
+        _set.Controls.Add(_flagState);
+
+        _tariff = Num(0.05m, 5m, p.TariffKwh, "", 3, 0.01m, Theme.Yellow);
+        _tariff.ValueChanged += (_, _) => { if (_loadingSet || p.State != null) return; p.TariffKwh = (float)_tariff.Value; Changed(); };
+        _set.Controls.Add(Caption("Tarifa (R$ por kWh)"));
+        _set.Controls.Add(Line(_tariff, _tariffHint));
+
+        var day = Num(1, 28, p.BillingDay, "", tint: Theme.Teal);
         day.ValueChanged += (_, _) => { p.BillingDay = (int)day.Value; _tracker.ResetWarnings(); Changed(); };
         Row("Dia da leitura da conta", day, "o mês começa nesse dia");
-        var goal = Num(0, 10000, p.MonthlyGoal, 0, 5);
+        var goal = Num(0, 10000, p.MonthlyGoal, "", 0, 5, Theme.Teal);
         goal.ValueChanged += (_, _) => { p.MonthlyGoal = (float)goal.Value; _tracker.ResetWarnings(); Changed(); };
         Row("Meta do mês (R$)", goal, "0 = sem meta e sem aviso");
-        var rest = Num(0, 300, p.RestWatts);
+        var rest = Num(0, 300, p.RestWatts, " W", tint: Theme.Sky);
         rest.ValueChanged += (_, _) => { p.RestWatts = (float)rest.Value; Changed(); };
-        Row("Resto do PC (W)", rest, "placa-mãe, memória, SSD, ventoinhas");
-        var eff = Num(50, 98, p.PsuEfficiency);
+        Row("Resto do PC", rest, "placa-mãe, memória, SSD, ventoinhas");
+        var eff = Num(50, 98, p.PsuEfficiency, " %", tint: Theme.Sky);
         eff.ValueChanged += (_, _) => { p.PsuEfficiency = (float)eff.Value; Changed(); };
-        Row("Eficiência da fonte (%)", eff, "80 Plus Bronze ≈ 85, Gold ≈ 90");
-        var mon = Num(0, 500, p.MonitorWatts);
+        Row("Eficiência da fonte", eff, "sem selo ≈ 70, Bronze ≈ 85, Gold ≈ 90");
+        var mon = Num(0, 500, p.MonitorWatts, " W", tint: Theme.Sky);
         mon.ValueChanged += (_, _) => { p.MonitorWatts = (float)mon.Value; Changed(); };
-        Row("Monitor e caixas de som (W)", mon, "0 = fora da conta");
-        var cpuMax = Num(10, 400, p.CpuMaxWatts);
+        Row("Monitor e caixas de som", mon, "0 = fora da conta");
+        var cpuMax = Num(10, 400, p.CpuMaxWatts, " W", tint: Theme.Cpu);
         cpuMax.ValueChanged += (_, _) => { p.CpuMaxWatts = (float)cpuMax.Value; Changed(); };
-        Row("Processador no máximo (W)", cpuMax, "só se o sensor não informar");
-        var gpuMax = Num(10, 700, p.GpuMaxWatts);
+        Row("Processador no máximo", cpuMax, "só se o sensor não informar");
+        var gpuMax = Num(10, 700, p.GpuMaxWatts, " W", tint: Theme.Gpu);
         gpuMax.ValueChanged += (_, _) => { p.GpuMaxWatts = (float)gpuMax.Value; Changed(); };
-        Row("Placa de vídeo no máximo (W)", gpuMax, "só se o sensor não informar");
+        Row("Placa de vídeo no máximo", gpuMax, "só se o sensor não informar");
+
+        _loadingSet = true;
+        int si = Array.FindIndex(TariffTable.States, x => x.Uf == p.State);
+        _stateBox.SelectedIndex = si + 1;
+        int fi = Array.FindIndex(TariffTable.Flags, x => x.Id == p.Flag);
+        _flagBox.SelectedIndex = p.FlagAuto ? 0 : Math.Max(0, fi) + 1;
+        _loadingSet = false;
+
+        _stateBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loadingSet) return;
+            int i = _stateBox.SelectedIndex;
+            p.State = i <= 0 ? null : TariffTable.States[i - 1].Uf;
+            _tracker.ApplyTariff();
+            Changed();
+            UpdateTariffUi();
+            if (p.State != null && p.FlagAuto && p.FlagMonth != DateTime.Now.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture))
+                _ = _tracker.CheckFlagAsync();
+        };
+        _flagBox.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loadingSet) return;
+            int i = _flagBox.SelectedIndex;
+            p.FlagAuto = i <= 0;
+            if (i > 0) p.Flag = TariffTable.Flags[i - 1].Id;
+            _tracker.ApplyTariff();
+            Changed();
+            UpdateTariffUi();
+            if (p.FlagAuto && p.FlagMonth != DateTime.Now.ToString("yyyy-MM", System.Globalization.CultureInfo.InvariantCulture))
+                _ = _tracker.CheckFlagAsync();
+        };
+        _flagCheck.Click += async (_, _) => await _tracker.CheckFlagAsync();
+        _tracker.FlagUpdated += () => { if (!IsDisposed) { UpdateTariffUi(); RefreshSummary(); } };
+        UpdateTariffUi();
+    }
+
+    static readonly System.Globalization.CultureInfo Br = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
+
+    static string MonthName(string? yyyyMM, int add = 0) =>
+        DateTime.TryParseExact(yyyyMM, "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d)
+            ? d.AddMonths(add).ToString("MMMM", Br) : "este mês";
+
+    /// <summary>Mostra a tarifa calculada, de onde ela vem e como está a consulta da bandeira.</summary>
+    void UpdateTariffUi()
+    {
+        var p = _cfg.Energy;
+        var st = TariffTable.Find(p.State);
+        bool byState = st != null;
+        _tariff.ReadOnly = byState;
+        _tariff.TabStop = !byState;
+        _tariff.SetSilently((decimal)Math.Round(p.TariffKwh, 3));
+        _tariff.Invalidate();
+        _flagBox.Enabled = byState;
+        _flagCheck.Enabled = byState && !_tracker.FlagBusy;
+        _flagCheck.Text = _tracker.FlagBusy ? "Consultando…" : "Consultar agora";
+
+        string flag = p.EffectiveFlag;
+        string flagName = (TariffTable.FlagName(flag) ?? "Verde").ToLowerInvariant();
+        if (byState)
+            _tariffHint.Text = $"calculada: {st!.Company} R$ {st.Base.ToString("0.000", Br)} + bandeira R$ {p.EffectiveFlagKwh.ToString("0.000", Br)} + impostos {TariffTable.Taxes(st).ToString("0.#", Br)}%";
+        else
+            _tariffHint.Text = "valor total da conta ÷ kWh do mês (com impostos e bandeira)";
+
+        string text; Color color;
+        if (!byState)
+        {
+            text = "Escolha o estado para a bandeira entrar na conta sozinha.";
+            color = Theme.SubText;
+        }
+        else if (_tracker.FlagBusy)
+        {
+            text = "Consultando a bandeira no site da ANEEL…";
+            color = Theme.Accent;
+        }
+        else if (p.FlagAuto && p.FlagOnline != null && p.FlagChecked is DateTime at)
+        {
+            string when = at.Date == DateTime.Today ? $"hoje às {at:HH:mm}" : $"em {at:dd/MM} às {at:HH:mm}";
+            text = $"Bandeira {flagName} em {MonthName(p.FlagMonth)} (ANEEL, consultada {when}). Vale para todo o país.";
+            if (p.FlagNext is string nx && TariffTable.FlagName(nx) is string nn)
+                text += $" Já anunciada para {MonthName(p.FlagMonth, 1)}: {nn.ToLowerInvariant()}.";
+            if (_tracker.FlagError != null) text += $" A última consulta falhou: {_tracker.FlagError}.";
+            color = TariffTable.FlagColor(flag);
+        }
+        else if (p.FlagAuto)
+        {
+            text = _tracker.FlagError != null
+                ? $"Não deu para consultar ({_tracker.FlagError}). Usando a bandeira {flagName} até conseguir; tenta de novo sozinho."
+                : $"A bandeira vai ser consultada em instantes. Por enquanto: {flagName}.";
+            color = _tracker.FlagError != null ? Theme.Warn : Theme.SubText;
+        }
+        else
+        {
+            text = $"Bandeira {flagName} escolhida por você: soma R$ {TariffTable.FlagValue(flag).ToString("0.000", Br)} por kWh antes dos impostos.";
+            color = TariffTable.FlagColor(flag);
+        }
+        _flagState.Text = text;
+        _flagState.ForeColor = color;
     }
 
     void Changed()
@@ -172,7 +303,8 @@ public class EnergyPage : Panel
         var s = _tracker.Summary();
         var p = _cfg.Energy;
         float t = p.TariffKwh;
-        _monthTitle.Set($"Período da conta: {s.PeriodStart:dd/MM} a {s.PeriodEnd.AddDays(-1):dd/MM}");
+        string flag = p.State != null ? $" · bandeira {(TariffTable.FlagName(p.EffectiveFlag) ?? "verde").ToLowerInvariant()}" : "";
+        _monthTitle.Set($"Período da conta: {s.PeriodStart:dd/MM} a {s.PeriodEnd.AddDays(-1):dd/MM}{flag}");
         _month.Set(s, p);
 
         double d30 = Math.Max(1, s.TrackedDays30);

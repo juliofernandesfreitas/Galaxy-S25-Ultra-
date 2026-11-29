@@ -30,6 +30,27 @@ public class EnergyPrefs
     public float CpuMaxWatts { get; set; } = 76;
     public float GpuMaxWatts { get; set; } = 75;
 
+    /// <summary>Estado (sigla) para calcular a tarifa com a distribuidora e os impostos de lá. null = o usuário digita a tarifa.</summary>
+    public string? State { get; set; }
+    /// <summary>true = usa a bandeira consultada na ANEEL; false = a bandeira escolhida à mão (Flag).</summary>
+    public bool FlagAuto { get; set; } = true;
+    /// <summary>Bandeira escolhida à mão (e a usada enquanto a ANEEL ainda não respondeu): verde, amarela, vermelha1 ou vermelha2.</summary>
+    public string Flag { get; set; } = "verde";
+    /// <summary>Bandeira do mês segundo a última consulta à ANEEL.</summary>
+    public string? FlagOnline { get; set; }
+    /// <summary>Quanto a bandeira consultada soma no kWh, antes dos impostos (R$).</summary>
+    public float FlagOnlineKwh { get; set; }
+    /// <summary>Quando a bandeira foi consultada na ANEEL pela última vez (com sucesso).</summary>
+    public DateTime? FlagChecked { get; set; }
+    /// <summary>Mês (yyyy-MM) da bandeira consultada.</summary>
+    public string? FlagMonth { get; set; }
+    /// <summary>Bandeira já anunciada para o mês seguinte (se a ANEEL já divulgou).</summary>
+    public string? FlagNext { get; set; }
+
+    /// <summary>A bandeira que entra na conta agora.</summary>
+    [JsonIgnore] public string EffectiveFlag => FlagAuto && FlagOnline != null ? FlagOnline : Flag;
+    [JsonIgnore] public float EffectiveFlagKwh => FlagAuto && FlagOnline != null ? FlagOnlineKwh : TariffTable.FlagValue(Flag);
+
     static float Fix(float v, float def, float min, float max) => float.IsNaN(v) || float.IsInfinity(v) ? def : Math.Clamp(v, min, max);
 
     public void EnsureDefaults()
@@ -42,6 +63,221 @@ public class EnergyPrefs
         MonthlyGoal = Fix(MonthlyGoal, 0, 0, 10000);
         CpuMaxWatts = Fix(CpuMaxWatts, 76, 10, 400);
         GpuMaxWatts = Fix(GpuMaxWatts, 75, 10, 700);
+        if (TariffTable.Find(State) == null) State = null;
+        if (TariffTable.FlagName(Flag) == null) Flag = "verde";
+        if (TariffTable.FlagName(FlagOnline) == null) FlagOnline = null;
+        FlagOnlineKwh = Fix(FlagOnlineKwh, TariffTable.FlagValue(FlagOnline), 0, 0.5f);
+        if (State != null) TariffKwh = TariffTable.Final(State, EffectiveFlagKwh);
+    }
+}
+
+/// <summary>
+/// Tarifa residencial (B1) de cada estado: a maior distribuidora de lá, a tarifa sem impostos (TE + TUSD)
+/// e o ICMS. Valores de novembro de 2026; os reajustes anuais mudam um pouco, por isso a tarifa
+/// continua aparecendo para o usuário conferir com a conta.
+/// </summary>
+public static class TariffTable
+{
+    public sealed record StateTariff(string Uf, string Name, string Company, float Base, float Icms);
+
+    /// <summary>PIS e COFINS juntos (variam um pouco todo mês; ficam perto disso).</summary>
+    public const float PisCofins = 5.5f;
+
+    public static readonly StateTariff[] States =
+    {
+        new("AC", "Acre", "Energisa Acre", 0.830f, 19),
+        new("AL", "Alagoas", "Equatorial Alagoas", 0.851f, 20.5f),
+        new("AP", "Amapá", "CEA Equatorial", 0.825f, 18),
+        new("AM", "Amazonas", "Amazonas Energia", 0.876f, 20),
+        new("BA", "Bahia", "Neoenergia Coelba", 0.878f, 20.5f),
+        new("CE", "Ceará", "Enel Ceará", 0.702f, 20),
+        new("DF", "Distrito Federal", "Neoenergia Brasília", 0.834f, 20),
+        new("ES", "Espírito Santo", "EDP Espírito Santo", 0.844f, 17),
+        new("GO", "Goiás", "Equatorial Goiás", 0.954f, 19),
+        new("MA", "Maranhão", "Equatorial Maranhão", 0.889f, 20),
+        new("MT", "Mato Grosso", "Energisa Mato Grosso", 0.899f, 17),
+        new("MS", "Mato Grosso do Sul", "Energisa Mato Grosso do Sul", 0.987f, 17),
+        new("MG", "Minas Gerais", "Cemig", 0.903f, 18),
+        new("PA", "Pará", "Equatorial Pará", 1.043f, 19),
+        new("PB", "Paraíba", "Energisa Paraíba", 0.710f, 20),
+        new("PR", "Paraná", "Copel", 0.768f, 19),
+        new("PE", "Pernambuco", "Neoenergia Pernambuco", 0.844f, 20.5f),
+        new("PI", "Piauí", "Equatorial Piauí", 0.947f, 22.5f),
+        new("RJ", "Rio de Janeiro", "Light / Enel Rio", 1.061f, 18),
+        new("RN", "Rio Grande do Norte", "Neoenergia Cosern", 0.776f, 20),
+        new("RS", "Rio Grande do Sul", "CPFL RGE", 0.945f, 17),
+        new("RO", "Rondônia", "Energisa Rondônia", 0.762f, 19.5f),
+        new("RR", "Roraima", "Roraima Energia", 0.673f, 20),
+        new("SC", "Santa Catarina", "Celesc", 0.760f, 17),
+        new("SP", "São Paulo", "CPFL Paulista / Enel SP", 0.739f, 12),
+        new("SE", "Sergipe", "Energisa Sergipe", 0.755f, 20),
+        new("TO", "Tocantins", "Energisa Tocantins", 0.993f, 20),
+    };
+
+    public static StateTariff? Find(string? uf) =>
+        string.IsNullOrEmpty(uf) ? null : States.FirstOrDefault(s => s.Uf.Equals(uf, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Impostos que entram "por dentro" da tarifa (%).</summary>
+    public static float Taxes(StateTariff s) => s.Icms + PisCofins;
+
+    /// <summary>Tarifa final: (tarifa sem impostos + bandeira) ÷ (1 − impostos).</summary>
+    public static float Final(string uf, float flagKwh)
+    {
+        var s = Find(uf);
+        if (s == null) return 0.95f;
+        float v = (s.Base + Math.Max(0, flagKwh)) / (1 - Taxes(s) / 100f);
+        return (float)Math.Round(v, 3);
+    }
+
+    /// <summary>As bandeiras e quanto cada uma soma no kWh antes dos impostos (valores da ANEEL de 2025/2026).</summary>
+    public static readonly (string Id, string Name, float Kwh)[] Flags =
+    {
+        ("verde", "Verde", 0f),
+        ("amarela", "Amarela", 0.01885f),
+        ("vermelha1", "Vermelha patamar 1", 0.04463f),
+        ("vermelha2", "Vermelha patamar 2", 0.07877f),
+    };
+
+    public static string? FlagName(string? id) => Flags.FirstOrDefault(f => f.Id == id).Name;
+    public static float FlagValue(string? id) => Flags.FirstOrDefault(f => f.Id == id).Kwh;
+
+    public static Color FlagColor(string? id) => id switch
+    {
+        "amarela" => Theme.Yellow,
+        "vermelha1" => Theme.Orange,
+        "vermelha2" => Theme.Red,
+        _ => Theme.Lime,
+    };
+
+    /// <summary>Reconhece o nome da bandeira escrito de vários jeitos ("Vermelha Patamar 2", "Vermelha P2"...).</summary>
+    public static string? ParseFlag(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var t = text.Trim().ToLowerInvariant();
+        if (t.Contains("verde")) return "verde";
+        if (t.Contains("amarela")) return "amarela";
+        if (t.Contains("vermelha"))
+            return t.Contains('2') || t.Contains(" ii") ? "vermelha2" : "vermelha1";
+        if (t.Contains("escassez")) return "vermelha2";   // bandeira extra de 2021: no mínimo tão cara quanto a vermelha 2
+        return null;
+    }
+}
+
+/// <summary>Consulta a bandeira tarifária do mês nos dados abertos da ANEEL (vale para o país todo).</summary>
+public static class TariffFlags
+{
+    public sealed record Result(string Flag, float Kwh, string Month, string? Next);
+
+    const string Resource = "0591b8f6-fe54-437b-b72b-1aa2efd46e42";
+    const string Base = "https://dadosabertos.aneel.gov.br/api/3/action/datastore_search?resource_id=" + Resource;
+
+    static readonly HttpClient Http = CreateClient();
+
+    static HttpClient CreateClient()
+    {
+        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("CentralDoPC/" + (typeof(TariffFlags).Assembly.GetName().Version?.ToString(3) ?? "1"));
+        c.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        return c;
+    }
+
+    public static async Task<Result> FetchAsync(CancellationToken ct)
+    {
+        List<(DateTime Month, string Flag, float? Value)> rows;
+        try { rows = await Rows(Base + "&sort=DatCompetencia%20desc&limit=36", ct).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { rows = new(); }
+        if (rows.Count == 0) rows = await Rows(Base + "&limit=1000", ct).ConfigureAwait(false);
+        if (rows.Count == 0) throw new InvalidOperationException("A ANEEL respondeu sem a bandeira do mês.");
+
+        var now = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+        var cur = rows.Where(r => r.Month <= now).OrderByDescending(r => r.Month).FirstOrDefault();
+        if (cur.Flag == null) throw new InvalidOperationException("A ANEEL ainda não tem a bandeira deste mês.");
+        var next = rows.Where(r => r.Month == now.AddMonths(1)).Select(r => r.Flag).FirstOrDefault();
+        return new Result(cur.Flag, Value(cur.Flag, cur.Value), cur.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture), next);
+    }
+
+    /// <summary>
+    /// O valor publicado pode estar em R$/kWh, R$ por 100 kWh ou R$/MWh: usa a escala que chega mais perto
+    /// do valor conhecido da bandeira. Se nada bater, fica com o valor conhecido.
+    /// </summary>
+    static float Value(string flag, float? online)
+    {
+        float known = TariffTable.FlagValue(flag);
+        if (flag == "verde") return 0;
+        if (online is not float v || v <= 0) return known;
+        float best = known, err = float.MaxValue;
+        foreach (float scale in new[] { 1f, 0.01f, 0.001f })
+        {
+            float x = v * scale, e = Math.Abs(x - known);
+            if (e < err) { err = e; best = x; }
+        }
+        return err <= known * 0.4f ? (float)Math.Round(best, 5) : known;
+    }
+
+    static async Task<List<(DateTime, string, float?)>> Rows(string url, CancellationToken ct)
+    {
+        using var resp = await Http.GetAsync(url, ct).ConfigureAwait(false);
+        resp.EnsureSuccessStatusCode();
+        await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+        return Parse(doc.RootElement);
+    }
+
+    /// <summary>Lê os registros sem depender do nome exato das colunas (a ANEEL já mudou nomes antes).</summary>
+    public static List<(DateTime, string, float?)> Parse(JsonElement root)
+    {
+        var list = new List<(DateTime, string, float?)>();
+        if (!root.TryGetProperty("result", out var result) || !result.TryGetProperty("records", out var records) || records.ValueKind != JsonValueKind.Array)
+            return list;
+        foreach (var rec in records.EnumerateArray())
+        {
+            if (rec.ValueKind != JsonValueKind.Object) continue;
+            DateTime? month = null, otherDate = null; string? flag = null; float? value = null;
+            foreach (var prop in rec.EnumerateObject())
+            {
+                string name = prop.Name.ToLowerInvariant();
+                var v = prop.Value;
+                DateTime d = default;
+                bool isDate = v.ValueKind == JsonValueKind.String && TryDate(v.GetString(), out d);
+                if (isDate) d = new DateTime(d.Year, d.Month, 1);
+                // O mês da bandeira é a "competência"; outras datas (como a de geração do arquivo) só se não houver essa.
+                if (isDate && name.Contains("competencia")) month = d;
+                else if (isDate && otherDate == null && name.StartsWith("dat") && !name.Contains("geracao")) otherDate = d;
+                else if (flag == null && name.Contains("bandeira") && !name.Contains("vlr") && v.ValueKind == JsonValueKind.String)
+                    flag = TariffTable.ParseFlag(v.GetString());
+                else if (value == null && (name.Contains("vlr") || name.Contains("valor") || name.Contains("adicional")) && TryNumber(v, out var n))
+                    value = n;
+            }
+            month ??= otherDate;
+            if (month != null && flag != null) list.Add((month.Value, flag, value));
+        }
+        return list;
+    }
+
+    static bool TryDate(string? s, out DateTime d)
+    {
+        d = default;
+        if (string.IsNullOrWhiteSpace(s)) return false;
+        s = s.Trim();
+        var inv = CultureInfo.InvariantCulture;
+        bool ok =
+            (s.Length >= 10 && s[4] == '-' && DateTime.TryParseExact(s[..10], "yyyy-MM-dd", inv, DateTimeStyles.None, out d)) ||
+            (s.Length == 7 && s[4] == '-' && DateTime.TryParseExact(s, "yyyy-MM", inv, DateTimeStyles.None, out d)) ||
+            (s.Length >= 10 && s[2] == '/' && DateTime.TryParseExact(s[..10], "dd/MM/yyyy", inv, DateTimeStyles.None, out d)) ||
+            (s.Length == 7 && s[2] == '/' && DateTime.TryParseExact(s, "MM/yyyy", inv, DateTimeStyles.None, out d));
+        return ok && d.Year >= 2015 && d.Year <= 2100;
+    }
+
+    static bool TryNumber(JsonElement v, out float n)
+    {
+        n = 0;
+        if (v.ValueKind == JsonValueKind.Number) return v.TryGetSingle(out n);
+        if (v.ValueKind != JsonValueKind.String) return false;
+        var s = v.GetString()?.Trim();
+        if (string.IsNullOrEmpty(s)) return false;
+        // "18,85" ou "18.85"
+        return float.TryParse(s.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out n);
     }
 }
 
@@ -194,8 +430,9 @@ public sealed class EnergyTracker
     readonly EnergyData _data;
     readonly object _fileLock = new();
     DateTime? _last;
-    DateTime _lastSave = DateTime.UtcNow, _lastGoal = DateTime.MinValue;
-    bool _dirty;
+    DateTime _lastSave = DateTime.UtcNow, _lastGoal = DateTime.MinValue, _lastFlagTry = DateTime.UtcNow;
+    bool _dirty, _flagBusy;
+    int _flagFails;
 
     public static string FilePath => Path.Combine(AppConfig.Folder, "energia.json");
     public PowerReading Now { get; private set; }
@@ -203,6 +440,13 @@ public sealed class EnergyTracker
     public EnergyData Data => _data;
     /// <summary>Aviso da meta do mês (título, texto).</summary>
     public event Action<string, string>? Warn;
+    /// <summary>A consulta da bandeira começou ou terminou (a tela atualiza o texto).</summary>
+    public event Action? FlagUpdated;
+    /// <summary>Os ajustes de energia mudaram sozinhos (bandeira nova): grava a configuração.</summary>
+    public event Action? PrefsChanged;
+    public bool FlagBusy => _flagBusy;
+    /// <summary>Por que a última consulta da bandeira falhou (null = deu certo ou ainda não tentou).</summary>
+    public string? FlagError { get; private set; }
 
     public EnergyTracker(AppConfig cfg, HardwareService hw)
     {
@@ -256,7 +500,7 @@ public sealed class EnergyTracker
             _last = s.Time;
             var now = DateTime.UtcNow;
             if (_dirty && (now - _lastSave).TotalSeconds >= 60) { _lastSave = now; SaveAsync(); }
-            if ((now - _lastGoal).TotalSeconds >= 30) { _lastGoal = now; CheckGoal(); }
+            if ((now - _lastGoal).TotalSeconds >= 30) { _lastGoal = now; CheckGoal(); AutoFlag(now); }
         }
         catch { /* a conta de energia nunca pode atrapalhar a leitura das ventoinhas */ }
         return p;
@@ -390,6 +634,67 @@ public sealed class EnergyTracker
         try { Warn?.Invoke(title, text!); } catch { }
     }
 
+    // ---------------- Bandeira tarifária ----------------
+
+    /// <summary>Recalcula a tarifa do estado com a bandeira atual (não faz nada se a tarifa é digitada).</summary>
+    public void ApplyTariff()
+    {
+        var p = _cfg.Energy;
+        if (TariffTable.Find(p.State) == null) { p.State = null; return; }
+        p.TariffKwh = TariffTable.Final(p.State!, p.EffectiveFlagKwh);
+    }
+
+    /// <summary>Consulta a bandeira quando o mês virou, nunca consultou ou faz uma semana. Tenta de novo com calma se falhar.</summary>
+    void AutoFlag(DateTime utcNow)
+    {
+        var p = _cfg.Energy;
+        if (p.State == null || !p.FlagAuto || _flagBusy) return;
+        var today = DateTime.Now;
+        bool due = p.FlagMonth != today.ToString("yyyy-MM", CultureInfo.InvariantCulture)
+                   || p.FlagChecked is not DateTime at || at > today || (today - at).TotalDays >= 7;
+        if (!due) return;
+        double wait = _flagFails == 0 ? 20 : _flagFails < 3 ? 1800 : 6 * 3600;
+        if ((utcNow - _lastFlagTry).TotalSeconds < wait) return;
+        _ = CheckFlagAsync();
+    }
+
+    /// <summary>Consulta a bandeira na ANEEL. Chamar na thread da interface (o resultado volta para ela).</summary>
+    public async Task CheckFlagAsync()
+    {
+        if (_flagBusy) return;
+        _flagBusy = true; _lastFlagTry = DateTime.UtcNow; FlagError = null;
+        try { FlagUpdated?.Invoke(); } catch { }
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            var r = await TariffFlags.FetchAsync(cts.Token);
+            _flagFails = 0;
+            var p = _cfg.Energy;
+            p.FlagChecked = DateTime.Now; p.FlagMonth = r.Month; p.FlagNext = r.Next;
+            p.FlagOnline = r.Flag; p.FlagOnlineKwh = r.Kwh;
+            ApplyTariff();
+            try { PrefsChanged?.Invoke(); } catch { }
+        }
+        catch (Exception ex)
+        {
+            _flagFails++;
+            FlagError = ex switch
+            {
+                HttpRequestException h when h.StatusCode != null => $"o site da ANEEL respondeu com erro {(int)h.StatusCode.Value}",
+                HttpRequestException => "sem conexão com o site da ANEEL",
+                OperationCanceledException => "o site da ANEEL demorou demais para responder",
+                JsonException => "o site da ANEEL respondeu num formato diferente",
+                InvalidOperationException => ex.Message.TrimEnd('.'),
+                _ => "não deu para consultar agora",
+            };
+        }
+        finally
+        {
+            _flagBusy = false;
+            try { FlagUpdated?.Invoke(); } catch { }
+        }
+    }
+
     /// <summary>A meta mudou: pode avisar de novo neste mês.</summary>
     public void ResetWarnings()
     {
@@ -489,7 +794,9 @@ public static class EnergyAdvisor
         sb.AppendLine($"PC: processador {hw.CpuTemp?.Hardware.Name ?? "?"}, placa de vídeo {hw.GpuTemp?.Hardware.Name ?? "?"}, placa-mãe {hw.BoardName}.");
         sb.AppendLine($"Origem dos números: processador {EnergyMath.SourceText(now.CpuSrc)}, placa de vídeo {EnergyMath.SourceText(now.GpuSrc)}. " +
                       $"Resto do PC estimado em {p.RestWatts:0} W, fonte com {p.PsuEfficiency:0}% de eficiência, monitor {(p.MonitorWatts > 0 ? $"{p.MonitorWatts:0} W" : "fora da conta")}.");
-        sb.AppendLine($"Tarifa: {EnergyMath.Money(tariff)} por kWh. Meta do mês: {(p.MonthlyGoal > 0 ? EnergyMath.Money(p.MonthlyGoal) : "sem meta")}.");
+        var st = TariffTable.Find(p.State);
+        string where = st != null ? $" ({st.Name}, {st.Company}, bandeira {TariffTable.FlagName(p.EffectiveFlag)?.ToLowerInvariant()}, com impostos)" : " (digitada pelo usuário)";
+        sb.AppendLine($"Tarifa: {EnergyMath.Money(tariff)} por kWh{where}. Meta do mês: {(p.MonthlyGoal > 0 ? EnergyMath.Money(p.MonthlyGoal) : "sem meta")}.");
         sb.AppendLine($"Agora: {now.Wall:0} W na tomada (processador {now.Cpu:0} W, placa de vídeo {now.Gpu:0} W).");
         double days = Math.Max(1, s.TrackedDays30);
         sb.AppendLine($"Últimos {days:0} dias medidos: total {R(s.Last30Wh)}; por dia {R(s.Last30Wh / days)}; ligado {EnergyMath.Num(s.Last30OnSec / 3600 / days)} h por dia, " +
