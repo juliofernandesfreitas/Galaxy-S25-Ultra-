@@ -352,7 +352,7 @@ public class FanPanel : Card
         var s = S;
         _name.Text = _fan.Info.Name;
         _mode.SelectedIndex = s.Mode switch { FanMode.Manual => 1, FanMode.Curva => 2, _ => 0 };
-        int hwMin = (int)Math.Ceiling(_fan.HwMin);
+        int hwMin = (int)Math.Ceiling(Math.Max(_fan.HwMin, AppConfig.MinManualPercent));
         _track.Minimum = hwMin; _manualNum.Minimum = hwMin;
         _track.Value = (int)Math.Clamp(s.ManualPercent, hwMin, 100);
         _manualNum.Value = _track.Value;

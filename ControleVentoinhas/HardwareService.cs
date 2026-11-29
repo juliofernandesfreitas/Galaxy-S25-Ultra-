@@ -37,6 +37,21 @@ public class FanChannel
     }
 
     public float HwMin => ControlSensor.Control?.MinSoftwareValue ?? 0;
+
+    float? _lastGoodRpm;
+    /// <summary>
+    /// RPM sem leituras impossíveis (o chip da placa às vezes solta um pico falso, ex.: 18.692 RPM):
+    /// acima do limite repete a última leitura boa. Limite: 1,6 × o máximo da calibração, ou 9.000 RPM.
+    /// </summary>
+    public float? SaneRpm()
+    {
+        float? v = RpmSensor?.Value;
+        if (v is not float r || float.IsNaN(r)) return v;
+        float limit = Info.Calibration is { MaxRpm: > 0 } c ? Math.Max(3000, c.MaxRpm * 1.6f) : 9000;
+        if (r > limit || r < 0) return _lastGoodRpm;
+        _lastGoodRpm = r;
+        return r;
+    }
     public float HwMax => ControlSensor.Control?.MaxSoftwareValue ?? 100;
 }
 
@@ -579,7 +594,7 @@ public sealed class HardwareService : IDisposable
         var fans = new FanReading[Fans.Count];
         foreach (var f in Fans)
             fans[f.Index] = new FanReading(f.Id, f.Info.Name, f.Info.Visible, f.IsGpu,
-                f.RpmSensor?.Value, f.Applied, f.ControlSensor.Value, f.Status, f.Alert,
+                f.SaneRpm(), f.Applied, f.ControlSensor.Value, f.Status, f.Alert,
                 f.Calibration != null, f.InZeroRpm);
         var temps = new Dictionary<string, float?>(_usedTemps.Length);
         foreach (var t in _usedTemps) temps[t.Id] = t.Sensor!.Value;
@@ -745,7 +760,7 @@ public sealed class HardwareService : IDisposable
         else switch (st.Mode)
         {
             case FanMode.Manual:
-                target = st.ManualPercent;
+                target = Math.Max(st.ManualPercent, AppConfig.MinManualPercent);
                 status = "Manual";
                 break;
             case FanMode.Curva:

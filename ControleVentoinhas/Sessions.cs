@@ -991,5 +991,6 @@ public class SessionsPage : Panel
         int w = Math.Max(700, ClientSize.Width - Padding.Horizontal - 4);
         foreach (Control c in _stack.Controls) if (c is Card) c.MinimumSize = new Size(w, 0);
         foreach (Control c in _list.Controls) c.MinimumSize = new Size(w, 0);
+        Ui.WidenParagraphs(this, w - 48);
     }
 }

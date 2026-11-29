@@ -18,6 +18,9 @@ public partial class MainForm : Form, IRemoteHost
     readonly Dictionary<string, float?> _sample = new();
     readonly NotifyIcon _tray = new();
     readonly History _history = new();
+    bool _historySaved;
+    /// <summary>Grava o histórico dos gráficos uma vez ao fechar (reabre com a última hora).</summary>
+    void SaveHistory() { if (_historySaved) return; _historySaved = true; _history.Save(_cfg.IntervalMs); }
     readonly RemoteServer _remote;
     readonly List<FanPanel> _panels = new();
 
@@ -79,6 +82,7 @@ public partial class MainForm : Form, IRemoteHost
     public MainForm(AppConfig cfg, HardwareService hw, bool startHidden, string? startPage = null)
     {
         _cfg = cfg; _hw = hw; _startHidden = startHidden;
+        _history.Load(cfg.IntervalMs);   // a última hora dos gráficos, de antes de reabrir
         _themeAtStart = cfg.Theme;
         _saver = new ConfigSaver(cfg);
         _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request());
@@ -207,7 +211,7 @@ public partial class MainForm : Form, IRemoteHost
 
         if (ocMsg != null && _startHidden) _tray.ShowBalloonTip(8000, "Overclock desligado", ocMsg, ToolTipIcon.Warning);
         if (_ocPage != null) _ocPage.Notify += (title, text) => _tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
-        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); _sessions.Dispose(); _energy.Save(); _saver.Flush(); _hw.Shutdown(); };
+        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); _sessions.Dispose(); _energy.Save(); SaveHistory(); _saver.Flush(); _hw.Shutdown(); };
         RefreshUi(_hw.Latest, pushHistory: false);
         if (_cfg.RemoteEnabled) _ = _remote.StartAsync();
     }
@@ -838,7 +842,9 @@ public partial class MainForm : Form, IRemoteHost
             {
                 // Só fica lado a lado se os dois cabem na metade; senão os dois ocupam a largura toda
                 bool fits = i + 1 < pairable.Count && pairable[i].PreferredSize.Width <= half && pairable[i + 1].PreferredSize.Width <= half;
-                for (int k = i; k < Math.Min(i + 2, pairable.Count); k++) pairable[k].MinimumSize = new Size(fits ? half : full, 0);
+                // Lado a lado, os dois ficam com a mesma altura (sem buraco embaixo do mais curto)
+                int pairH = fits ? Math.Max(pairable[i].GetPreferredSize(new Size(half, 0)).Height, pairable[i + 1].GetPreferredSize(new Size(half, 0)).Height) : 0;
+                for (int k = i; k < Math.Min(i + 2, pairable.Count); k++) pairable[k].MinimumSize = new Size(fits ? half : full, pairH);
             }
         };
 
@@ -851,7 +857,7 @@ public partial class MainForm : Form, IRemoteHost
             var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, BackColor = Theme.Surface };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, labelW));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var head = new Label { Text = title.ToUpperInvariant(), AutoSize = true, Font = Ui.Hud(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 2) };
+            var head = new Label { Text = title.ToUpperInvariant(), AutoSize = true, UseMnemonic = false, Font = Ui.Hud(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 2) };
             var sub = new Label { Text = hint, AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 8) };
             t.Controls.Add(head); t.SetColumnSpan(head, 2);
             t.Controls.Add(sub); t.SetColumnSpan(sub, 2);
@@ -1276,6 +1282,7 @@ public partial class MainForm : Form, IRemoteHost
         if (tip.Length > 127) tip = tip[..127];
         if (tip != _lastTip) { _tray.Text = tip; _lastTip = tip; }
         UpdateTrayIcon(snap);
+        CheckAuxSensors();
         if (pushHistory) _remote.Publish(snap, _energy.HasReading ? _energy.Now : null);
 
         int withRpm = _hw.Fans.Count(f => f.RpmSensor != null);
@@ -1390,7 +1397,7 @@ public partial class MainForm : Form, IRemoteHost
         if (fan == null) return false;
         var st = _cfg.Settings(fan.Id);
         st.Mode = mode;
-        if (manualPercent is float pct && !float.IsNaN(pct)) st.ManualPercent = Math.Clamp(pct, 0, 100);
+        if (manualPercent is float pct && !float.IsNaN(pct)) st.ManualPercent = Math.Clamp(pct, AppConfig.MinManualPercent, 100);
         ConfigChanged();
         _hw.RequestUpdate();
         _panels.FirstOrDefault(p => p.Fan == fan)?.Reload();
@@ -1602,6 +1609,7 @@ public partial class MainForm : Form, IRemoteHost
         // Grava antes de abrir a nova instância, senão ela pode ler o arquivo antigo.
         if (!skipSave) _saver.Flush(); else _saver.Cancel();
         _energy.Save();
+        SaveHistory();
         _noSave = true;
         Process.Start(new ProcessStartInfo(Application.ExecutablePath, hidden ? "--reiniciar --minimizado" : "--reiniciar") { UseShellExecute = false });
         ExitApp();
@@ -1648,6 +1656,7 @@ public partial class MainForm : Form, IRemoteHost
         if (_noSave) _saver.Cancel(); else _saver.Flush();
         _sessions.Dispose();
         _energy.Save();
+        SaveHistory();
         _remote.Dispose();
         _hw.Shutdown();
         _tray.Visible = false;

@@ -402,10 +402,10 @@ public class EnergyPage : Panel
             _todayCard.Bounds = new Rectangle(x0 + w1 + w2 + gap * 2, y, w3, h1);
             y += h1 + gap;
 
-            _daysCard.Bounds = new Rectangle(x0, y, w, 270);
-            y += 270 + gap;
+            _daysCard.Bounds = new Rectangle(x0, y, w, 210);
+            y += 210 + gap;
 
-            const int h3 = 300;
+            const int h3 = 270;
             int cw = (int)(w * 0.58);
             _chartCard.Bounds = new Rectangle(x0, y, cw, h3);
             _gamesCard.Bounds = new Rectangle(x0 + cw + gap, y, w - cw - gap, h3);
