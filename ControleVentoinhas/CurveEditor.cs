@@ -85,9 +85,10 @@ public class CurveEditor : Control
 
         // Área preenchida sob a curva
         var fill = new List<PointF>(line) { new(r.Right, r.Bottom), new(r.Left, r.Bottom) };
-        using (var fb = new SolidBrush(Color.FromArgb(Theme.Dark ? 40 : 30, Theme.Accent)))
+        using (var fb = new LinearGradientBrush(new RectangleF(r.Left, r.Top - 1, r.Width, r.Height + 2),
+                   Color.FromArgb(Theme.Dark ? 90 : 70, Theme.Accent2), Color.FromArgb(Theme.Dark ? 10 : 6, Theme.Accent), 90f))
             g.FillPolygon(fb, fill.ToArray());
-        using (var curvePen = new Pen(Theme.Accent, 2.4f))
+        using (var curvePen = new Pen(Theme.Accent, 2.6f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
             g.DrawLines(curvePen, line.ToArray());
 
         if (_currentTemp is float ct)
@@ -119,12 +120,12 @@ public class CurveEditor : Control
             if (hot)
             {
                 string label = $"{_points[i].Temp:0} °C → {_points[i].Percent:0}%";
-                using var f = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+                using var f = new Font(Theme.FontSemibold, 8.5f);
                 var size = g.MeasureString(label, f);
                 float lx = Math.Clamp(sp.X - size.Width / 2, r.Left, r.Right - size.Width);
                 float ly = sp.Y - 28 < r.Top ? sp.Y + 11 : sp.Y - 28;
                 using var tb = new SolidBrush(Theme.Accent);
-                g.FillRectangle(tb, lx - 3, ly - 1, size.Width + 6, size.Height + 2);
+                using (var rp = Ui.Round(new RectangleF(lx - 4, ly - 1, size.Width + 8, size.Height + 2), 5)) g.FillPath(tb, rp);
                 g.DrawString(label, f, Brushes.White, lx, ly);
             }
         }

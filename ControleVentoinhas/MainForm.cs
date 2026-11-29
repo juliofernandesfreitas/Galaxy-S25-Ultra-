@@ -11,7 +11,7 @@ public class MainForm : Form, IRemoteHost
     readonly AppConfig _cfg;
     readonly HardwareService _hw;
     readonly bool _startHidden;
-    bool _allowShow, _exiting, _closeTipShown, _noSave;
+    bool _allowShow, _exiting, _closeTipShown, _noSave, _paused;
 
     readonly ConfigSaver _saver;
     int _uiPending;
@@ -21,44 +21,51 @@ public class MainForm : Form, IRemoteHost
     readonly RemoteServer _remote;
     readonly List<FanPanel> _panels = new();
 
-    // Barra superior
-    readonly Label _cpu = BigLabel(), _gpu = BigLabel();
-    readonly Label _badge = new()
-    {
-        AutoSize = true, ForeColor = Color.White, Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-        Padding = new Padding(8, 4, 8, 4), Margin = new Padding(16, 14, 0, 0), Visible = false
-    };
-    readonly ComboBox _profile = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, Margin = new Padding(4, 15, 4, 0) };
-    readonly CheckBox _pause = new() { Text = "⏸ Pausar", Appearance = Appearance.Button, AutoSize = true, FlatStyle = FlatStyle.Flat, Margin = new Padding(10, 13, 0, 0) };
+    // Menu lateral
+    readonly ComboBox _profile = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
+    readonly NiceButton _pause = new("Pausar", NiceButton.Kind.Secondary, Icon2.Pause);
+    readonly NiceButton _ai = new("Assistente IA", NiceButton.Kind.Primary, Icon2.Spark);
+
+    // Cabeçalho
+    readonly Label _title = new() { AutoSize = true, Font = Ui.Semi(17f), Margin = new Padding(0) };
+    readonly Label _subtitle = new() { AutoSize = true, Font = Ui.F(9f), Margin = new Padding(2, 0, 0, 0) };
+    readonly Gauge _gCpu = new() { Caption = "CPU" }, _gGpu = new() { Caption = "GPU" }, _gBoard = new() { Caption = "PLACA" };
+    readonly Pill _status = new();
 
     // Páginas
     readonly Panel _content = new() { Dock = DockStyle.Fill };
-    readonly Dictionary<string, (Label btn, Control page)> _pages = new();
-    readonly FlowLayoutPanel _fanList = new() { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 10, 4, 10) };
-    readonly CheckBox _showHidden = new() { Text = "Mostrar ventoinhas ocultas", AutoSize = true, Margin = new Padding(14, 8, 0, 0) };
+    readonly Dictionary<string, (NavItem btn, Control page)> _pages = new();
+    readonly FlowLayoutPanel _fanList = new() { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(24, 4, 12, 16) };
+    readonly CheckBox _showHidden = new() { Text = "Mostrar ventoinhas ocultas", AutoSize = true, Margin = new Padding(24, 8, 0, 0) };
     readonly HistoryChart _tempChart = new() { Title = "Temperaturas", Unit = "°", MinRange = 10, Dock = DockStyle.Fill };
     readonly HistoryChart _rpmChart = new() { Title = "Rotação das ventoinhas", Unit = "", MinRange = 500, FixedMin = 0, Dock = DockStyle.Fill };
-
-    static Label BigLabel() => new() { AutoSize = true, Font = new Font("Segoe UI Semibold", 17f), Margin = new Padding(4, 8, 18, 0) };
+    SensorsPage? _sensors;
+    readonly SessionController _sessions;
+    SessionsPage? _sessionsPage;
+    bool _balloonToSessions;
 
     public MainForm(AppConfig cfg, HardwareService hw, bool startHidden, string? startPage = null)
     {
         _cfg = cfg; _hw = hw; _startHidden = startHidden;
         _saver = new ConfigSaver(cfg);
         _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request());
+        _sessions = new SessionController(_cfg, _hw);
         Text = "Controle de Ventoinhas";
-        Font = new Font("Segoe UI", 9f);
-        ClientSize = new Size(760, 820);
-        MinimumSize = new Size(640, 480);
+        Font = Ui.F(9f);
+        ClientSize = new Size(1060, 780);
+        MinimumSize = new Size(900, 600);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Theme.Back;
         ForeColor = Theme.Text;
         Icon = MakeFanIcon(32);
         DoubleBuffered = true;
 
-        BuildTopBar();
+        BuildLayout();
         BuildFansPage();
         BuildChartsPage();
+        BuildSensorsPage();
+        _sessionsPage = new SessionsPage(_cfg, _hw, _sessions, () => _saver.Request());
+        AddPage("Sessões", _sessionsPage);
         BuildSettingsPage();
         ShowPage(startPage != null && _pages.ContainsKey(startPage) ? startPage : "Ventoinhas");
         Shown += (_, _) => ActiveControl = null;
@@ -75,9 +82,39 @@ public class MainForm : Form, IRemoteHost
             if (_cfg.NotifyFanStop)
                 _tray.ShowBalloonTip(5000, "Ventoinha parada?", $"\"{f.Info.Name}\" deveria estar girando, mas está em 0 RPM.", ToolTipIcon.Warning);
         });
+        _hw.SensorAlert += (id, t) => OnUi(() =>
+        {
+            bool full = _cfg.Sensors.TryGetValue(id, out var p) && p.AlertFullSpeed;
+            _tray.ShowBalloonTip(5000, "Temperatura alta!", $"{_hw.TempLabel(id)} chegou a {t:0} °C." + (full ? " Ventoinhas em 100%." : ""), ToolTipIcon.Warning);
+        });
+        _hw.CalibrationFinished += (f, result, msg) => OnUi(() =>
+        {
+            if (result != null)
+            {
+                f.Info.Calibration = result;
+                ConfigChanged();
+            }
+            _panels.FirstOrDefault(p => p.Fan == f)?.CalibrationDone(msg);
+            _tray.ShowBalloonTip(4000, f.Info.Name, msg, result != null ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        });
         _hw.Updated += OnHardwareUpdated;
+        _sessions.StateChanged += () =>
+        {
+            _hw.ReadAllSensors = _sessions.Current != null || _pages["Sensores"].page.Visible;
+            if (_sessions.Current is { } rec && rec.Pid != null)
+                ShowBalloon(3000, "Gravando datalog", $"{rec.Name}: as temperaturas desta sessão estão sendo gravadas.", ToolTipIcon.Info, toSessions: true);
+        };
+        _sessions.Finished += r =>
+        {
+            int n = r.Problems;
+            ShowBalloon(6000, $"{r.Name}: sessão analisada",
+                n == 0 ? $"{r.Duration} gravados. Tudo certo, nada fora do normal." : $"{r.Duration} gravados. {n} ponto(s) de atenção: clique para ver as recomendações.",
+                r.Findings.Any(f => f.Level == 2) ? ToolTipIcon.Warning : ToolTipIcon.Info, toSessions: true);
+        };
+        _tray.BalloonTipClicked += (_, _) => { if (_balloonToSessions) { ShowWindow(); ShowPage("Sessões"); } };
+        _tray.BalloonTipClosed += (_, _) => _balloonToSessions = false;
 
-        SystemEvents.SessionEnding += (_, _) => { _saver.Flush(); _hw.Shutdown(); };
+        SystemEvents.SessionEnding += (_, _) => { _sessions.Dispose(); _saver.Flush(); _hw.Shutdown(); };
         RefreshUi(_hw.Latest, pushHistory: false);
         if (_cfg.RemoteEnabled) _ = _remote.StartAsync();
     }
@@ -86,7 +123,7 @@ public class MainForm : Form, IRemoteHost
     {
         base.OnHandleCreated(e);
         // Só começa a ler o hardware quando já dá para mandar as leituras para a janela.
-        _hw.Start(ControlPlan.From(_cfg, _hw.Fans));
+        _hw.Start(ControlPlan.From(_cfg, _hw));
     }
 
     /// <summary>
@@ -95,7 +132,7 @@ public class MainForm : Form, IRemoteHost
     /// </summary>
     public void ConfigChanged()
     {
-        _hw.Publish(ControlPlan.From(_cfg, _hw.Fans));
+        _hw.Publish(ControlPlan.From(_cfg, _hw));
         _saver.Request();
     }
 
@@ -104,60 +141,83 @@ public class MainForm : Form, IRemoteHost
         try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); } catch { }
     }
 
-    // ================= Barra superior =================
+    // ================= Estrutura: menu lateral + cabeçalho =================
 
-    void BuildTopBar()
+    void BuildLayout()
     {
-        var top = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = Theme.Bar };
-        var left = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 0, 0), WrapContents = false };
-        left.Controls.AddRange(new Control[] { _cpu, _gpu, _badge });
-        var pauseBox = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = new Padding(0, 0, 12, 0) };
-        pauseBox.Controls.Add(_pause);
-        top.Controls.Add(left);
-        top.Controls.Add(pauseBox);
+        var side = new Panel { Dock = DockStyle.Left, Width = 224, BackColor = Theme.Sidebar, Padding = new Padding(14, 16, 14, 16) };
+        side.Paint += (_, e) => { using var p = new Pen(Theme.Border); e.Graphics.DrawLine(p, side.Width - 1, 0, side.Width - 1, side.Height); };
 
-        var right = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, Padding = new Padding(0, 0, 12, 0) };
-        var lbl = new Label { Text = "Perfil:", AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 11, 0, 0) };
-        var add = Theme.FlatButton("＋"); var ren = Theme.FlatButton("✎"); var del = Theme.FlatButton("🗑");
-        foreach (var b in new[] { add, ren, del }) { b.Margin = new Padding(1, 5, 1, 0); b.MinimumSize = new Size(30, 0); }
-        _profile.Margin = new Padding(4, 7, 4, 0);
+        // Logo
+        var brand = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Theme.Sidebar };
+        brand.Paint += (_, e) =>
+        {
+            var g = e.Graphics; Ui.Smooth(g);
+            var r = new RectangleF(4, 6, 36, 36);
+            using (var path = Ui.Round(r, 10))
+            using (var lg = new LinearGradientBrush(r, Theme.Accent, Theme.Accent2, 45f)) g.FillPath(lg, path);
+            Ui.DrawIcon(g, Icon2.Fan, new RectangleF(12, 14, 20, 20), Color.White);
+            using var f1 = Ui.Semi(10.5f); using var f2 = Ui.F(8.25f);
+            TextRenderer.DrawText(g, "Controle de", f2, new Point(48, 7), Theme.SubText);
+            TextRenderer.DrawText(g, "Ventoinhas", f1, new Point(47, 21), Theme.Text);
+        };
+
+        var nav = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Sidebar, Padding = new Padding(0, 10, 0, 0) };
+        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Configurações", Icon2.Gear) })
+        {
+            var b = new NavItem(name, icon) { Width = 196 };
+            b.Click += (_, _) => ShowPage(name);
+            nav.Controls.Add(b);
+            _pages[name] = (b, null!);
+        }
+
+        // Parte de baixo: perfil, assistente, pausar
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Sidebar };
+        var cap = new Label { Text = "PERFIL ATIVO", AutoSize = true, Font = Ui.Semi(7.5f), ForeColor = Theme.SubText, Margin = new Padding(2, 0, 0, 6) };
+        _profile.Width = 196; _profile.Margin = new Padding(0, 0, 0, 6);
+        _profile.BackColor = Theme.Surface2; _profile.ForeColor = Theme.Text; _profile.Font = Ui.F(9.5f);
+        var tools = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 14), BackColor = Theme.Sidebar };
+        var add = new NiceButton("Novo", NiceButton.Kind.Ghost, Icon2.Plus) { Font = Ui.F(8.5f), Height = 28 };
+        var ren = new NiceButton("", NiceButton.Kind.Ghost, Icon2.Edit) { Height = 28 };
+        var del = new NiceButton("", NiceButton.Kind.Ghost, Icon2.Trash) { Height = 28 };
+        foreach (var b in new[] { add, ren, del }) b.Margin = new Padding(0, 0, 2, 0);
+        tools.Controls.AddRange(new Control[] { add, ren, del });
+        _ai.Width = 196; _ai.Height = 38; _ai.Radius = 10; _ai.Margin = new Padding(0, 0, 0, 8);
+        _pause.Width = 196; _pause.Height = 34; _pause.Margin = new Padding(0);
+        bottom.Controls.AddRange(new Control[] { cap, _profile, tools, _ai, _pause });
         var tip = new ToolTip();
         tip.SetToolTip(add, "Novo perfil (cópia do atual)");
         tip.SetToolTip(ren, "Renomear perfil");
         tip.SetToolTip(del, "Excluir perfil");
         tip.SetToolTip(_pause, "Devolve todas as ventoinhas para a BIOS temporariamente");
-        _pause.FlatAppearance.BorderColor = Theme.Border;
-        right.Controls.AddRange(new Control[] { lbl, _profile, add, ren, del });
+        tip.SetToolTip(_ai, "Diga o que vai fazer (jogar, renderizar, dormir…) e a IA monta um perfil para você");
 
-        // Navegação (abas desenhadas à mão para ficarem bonitas no tema escuro)
-        var navBar = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Bar };
-        var nav = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Bar, Padding = new Padding(10, 0, 0, 0), WrapContents = false };
-        foreach (var name in new[] { "Ventoinhas", "Gráficos", "Configurações" })
+        side.Controls.Add(nav);
+        side.Controls.Add(brand);
+        side.Controls.Add(bottom);
+
+        // Cabeçalho com medidores
+        var header = new Panel { Dock = DockStyle.Top, Height = 132, BackColor = Theme.Back, Padding = new Padding(24, 18, 24, 6) };
+        var titles = new FlowLayoutPanel { Dock = DockStyle.Left, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Back };
+        _subtitle.ForeColor = Theme.SubText;
+        _status.Margin = new Padding(2, 10, 0, 0);
+        titles.Controls.AddRange(new Control[] { _title, _subtitle, _status });
+        var gauges = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, BackColor = Theme.Back };
+        foreach (var g in new[] { _gCpu, _gGpu, _gBoard })
         {
-            var b = new Label
-            {
-                Text = name, AutoSize = false, Height = 40, Cursor = Cursors.Hand, TextAlign = ContentAlignment.MiddleCenter,
-                Margin = new Padding(0, 0, 2, 0), Font = new Font("Segoe UI Semibold", 9.5f), ForeColor = Theme.SubText, BackColor = Theme.Bar
-            };
-            b.Width = TextRenderer.MeasureText(name, b.Font).Width + 28;
-            b.Paint += (_, e) =>
-            {
-                if (b.ForeColor != Theme.Accent) return;
-                using var br = new SolidBrush(Theme.Accent);
-                e.Graphics.FillRectangle(br, 10, b.Height - 3, b.Width - 20, 3);
-            };
-            b.Click += (_, _) => ShowPage(name);
-            nav.Controls.Add(b);
-            _pages[name] = (b, null!);
+            var card = new Card { Size = new Size(112, 106), Padding = new Padding(6), Margin = new Padding(10, 0, 0, 0) };
+            g.Dock = DockStyle.Fill; g.BackColor = Theme.Surface;
+            card.Controls.Add(g);
+            gauges.Controls.Add(card);
         }
-        navBar.Controls.Add(nav);
-        navBar.Controls.Add(right);
-        var line = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.Border };
+        header.Controls.Add(titles);
+        header.Controls.Add(gauges);
 
-        Controls.Add(_content);
-        Controls.Add(line);
-        Controls.Add(navBar);
-        Controls.Add(top);
+        var main = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Back };
+        main.Controls.Add(_content);
+        main.Controls.Add(header);
+        Controls.Add(main);
+        Controls.Add(side);
 
         RefreshProfiles();
         _profile.SelectedIndexChanged += (_, _) =>
@@ -168,15 +228,15 @@ public class MainForm : Form, IRemoteHost
         {
             var name = Prompt.Ask(this, "Novo perfil", "Nome do novo perfil (começa como cópia do atual):", "");
             if (string.IsNullOrWhiteSpace(name)) return;
-            if (_cfg.Profiles.Any(p => p.Name == name)) { Warn("Já existe um perfil com esse nome."); return; }
+            if (_cfg.Profiles.Any(p => p.Name == name.Trim())) { Warn("Já existe um perfil com esse nome."); return; }
             _cfg.Profiles.Add(_cfg.Active.Clone(name.Trim()));
             SwitchProfile(name.Trim());
         };
         ren.Click += (_, _) =>
         {
             var name = Prompt.Ask(this, "Renomear perfil", "Novo nome:", _cfg.ActiveProfile);
-            if (string.IsNullOrWhiteSpace(name) || name == _cfg.ActiveProfile) return;
-            if (_cfg.Profiles.Any(p => p.Name == name)) { Warn("Já existe um perfil com esse nome."); return; }
+            if (string.IsNullOrWhiteSpace(name) || name.Trim() == _cfg.ActiveProfile) return;
+            if (_cfg.Profiles.Any(p => p.Name == name.Trim())) { Warn("Já existe um perfil com esse nome."); return; }
             _cfg.Active.Name = name.Trim();
             _cfg.ActiveProfile = name.Trim();
             ConfigChanged(); RefreshProfiles();
@@ -188,12 +248,19 @@ public class MainForm : Form, IRemoteHost
             _cfg.Profiles.Remove(_cfg.Active);
             SwitchProfile(_cfg.Profiles[0].Name);
         };
-        _pause.CheckedChanged += (_, _) =>
-        {
-            _hw.Paused = _pause.Checked;
-            _pause.Text = _pause.Checked ? "▶ Retomar" : "⏸ Pausar";
-            _pause.BackColor = _pause.Checked ? Theme.Warn : Theme.Bar;
-        };
+        _pause.Click += (_, _) => SetPaused(!_paused);
+        _ai.Click += (_, _) => OpenAssistant();
+    }
+
+    void SetPaused(bool paused)
+    {
+        _paused = paused;
+        _hw.Paused = paused;
+        _pause.Text = paused ? "Retomar controle" : "Pausar";
+        _pause.Glyph = paused ? Icon2.Play : Icon2.Pause;
+        _pause.Style = paused ? NiceButton.Kind.Danger : NiceButton.Kind.Secondary;
+        _pause.Width = 196;
+        _pause.Invalidate();
     }
 
     void RefreshProfiles()
@@ -220,10 +287,12 @@ public class MainForm : Form, IRemoteHost
         {
             bool on = key == name;
             page.Visible = on;
-            btn.ForeColor = on ? Theme.Accent : Theme.SubText;
-            btn.Invalidate();
+            btn.Selected = on;
         }
+        _title.Text = name;
+        _hw.ReadAllSensors = name == "Sensores" || _sessions.Current != null;
         if (name == "Ventoinhas") FitPanels();
+        if (name == "Sensores") _sensors?.RefreshValues(_hw.Latest);
     }
 
     void AddPage(string name, Control page)
@@ -234,17 +303,29 @@ public class MainForm : Form, IRemoteHost
         _pages[name] = (_pages[name].btn, page);
     }
 
+    void OpenAssistant()
+    {
+        using var dlg = new AiAssistantForm(_cfg, _hw, _history, () => _saver.Request());
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Result == null) return;
+        var prof = dlg.Result;
+        _cfg.Profiles.RemoveAll(p => p.Name == prof.Name);
+        _cfg.Profiles.Add(prof);
+        SwitchProfile(prof.Name);
+        ShowPage("Ventoinhas");
+    }
+
     // ================= Página: Ventoinhas =================
 
     void BuildFansPage()
     {
         var page = new Panel { BackColor = Theme.Back };
-        var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 34, BackColor = Theme.Back };
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 38, BackColor = Theme.Back };
         _showHidden.Checked = _cfg.ShowHidden;
+        _showHidden.ForeColor = Theme.Text;
         bottom.Controls.Add(_showHidden);
         bottom.Controls.Add(new Label
         {
-            Text = "Dica: use 🔍 Identificar para descobrir qual ventoinha é qual, e renomeie clicando no nome.",
+            Text = "Dica: use Identificar para descobrir qual ventoinha é qual, e renomeie clicando no nome.",
             AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(16, 10, 0, 0)
         });
         page.Controls.Add(_fanList);
@@ -253,7 +334,7 @@ public class MainForm : Form, IRemoteHost
 
         foreach (var fan in _hw.Fans)
         {
-            var p = new FanPanel(fan, _hw, _cfg, ConfigChanged) { Margin = new Padding(0, 0, 0, 12) };
+            var p = new FanPanel(fan, _hw, _cfg, ConfigChanged) { Margin = new Padding(0, 0, 0, 14) };
             p.HideRequested += (_, _) => { fan.Info.Visible = !fan.Info.Visible; ConfigChanged(); p.Reload(); RefreshVisibility(); };
             p.SettingsCopied += (_, _) => { foreach (var o in _panels) o.Reload(); };
             _panels.Add(p);
@@ -267,9 +348,9 @@ public class MainForm : Form, IRemoteHost
 
     void FitPanels()
     {
-        int w = _fanList.ClientSize.Width - _fanList.Padding.Horizontal - 6;
+        int w = _fanList.ClientSize.Width - _fanList.Padding.Horizontal - 4;
         _fanList.SuspendLayout();
-        foreach (var p in _panels) p.SetWidth(Math.Max(560, w));
+        foreach (var p in _panels) p.SetWidth(Math.Max(600, w));
         _fanList.ResumeLayout();
     }
 
@@ -284,25 +365,22 @@ public class MainForm : Form, IRemoteHost
 
     void BuildChartsPage()
     {
-        var page = new Panel { BackColor = Theme.Back, Padding = new Padding(14, 8, 14, 14) };
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34 };
-        var win = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110, Margin = new Padding(4, 4, 0, 0) };
-        int[] mins = { 1, 2, 5, 10, 30, 60 };
-        foreach (var m in mins) win.Items.Add($"{m} min");
+        var page = new Panel { BackColor = Theme.Back, Padding = new Padding(24, 0, 24, 18) };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, BackColor = Theme.Back };
+        var win = new Segmented("1 min", "5 min", "10 min", "30 min", "60 min") { Margin = new Padding(0, 2, 0, 0) };
+        int[] mins = { 1, 5, 10, 30, 60 };
         win.SelectedIndex = Math.Max(0, Array.IndexOf(mins, _cfg.ChartMinutes));
         win.SelectedIndexChanged += (_, _) => { _cfg.ChartMinutes = mins[win.SelectedIndex]; _saver.Request(); UpdateChartWindow(); };
-        bar.Controls.Add(new Label { Text = "Mostrar os últimos:", AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 8, 0, 0) });
         bar.Controls.Add(win);
-        bar.Controls.Add(new Label { Text = "Clique na legenda para esconder/mostrar uma linha. Passe o mouse para ver os valores.", AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(16, 8, 0, 0) });
+        bar.Controls.Add(new Label { Text = "Clique na legenda para esconder uma linha · passe o mouse para ver os valores", AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(16, 10, 0, 0) });
 
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, BackColor = Theme.Back };
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-        _tempChart.Margin = new Padding(0, 4, 0, 6);
-        _rpmChart.Margin = new Padding(0, 6, 0, 0);
+        Card Wrap(Control c) { var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(10), Margin = new Padding(0, 6, 0, 6) }; c.Dock = DockStyle.Fill; card.Controls.Add(c); return card; }
         _tempChart.Source = _rpmChart.Source = _history;
-        grid.Controls.Add(_tempChart, 0, 0);
-        grid.Controls.Add(_rpmChart, 0, 1);
+        grid.Controls.Add(Wrap(_tempChart), 0, 0);
+        grid.Controls.Add(Wrap(_rpmChart), 0, 1);
         page.Controls.Add(grid);
         page.Controls.Add(bar);
         AddPage("Gráficos", page);
@@ -315,6 +393,9 @@ public class MainForm : Form, IRemoteHost
         foreach (var c in new[] { _tempChart, _rpmChart }) { c.Samples = samples; c.IntervalMs = _cfg.IntervalMs; c.Invalidate(); }
     }
 
+    List<TempSource> ChartTemps() => _hw.Temps.Where(t =>
+        t.Sensor != null && (_cfg.Sensors.TryGetValue(t.Id, out var p) && p.InChart is bool b ? b : _hw.DefaultChartTemps.Contains(t))).ToList();
+
     void RebuildChartSeries()
     {
         _tempChart.Series = new()
@@ -323,45 +404,77 @@ public class MainForm : Form, IRemoteHost
             new("gpu", "GPU", Theme.Series[1]),
         };
         int i = 2;
-        foreach (var t in _hw.ChartTemps)
-            _tempChart.Series.Add(new("t:" + t.Id, t.Label.Replace("Placa-mãe: Temperature ", "Placa "), Theme.Series[i++ % Theme.Series.Length]));
+        foreach (var t in ChartTemps())
+            _tempChart.Series.Add(new("t:" + t.Id, t.Label.Replace("Placa-mãe: ", ""), Theme.Series[i++ % Theme.Series.Length]));
         _rpmChart.Series = _hw.Fans.Where(f => f.RpmSensor != null && (f.Info.Visible || _showHidden.Checked))
             .Select((f, k) => new ChartSeries("rpm:" + f.Id, f.Info.Name, Theme.Series[k % Theme.Series.Length])).ToList();
+        _tempChart.Invalidate(); _rpmChart.Invalidate();
+    }
+
+    // ================= Página: Sensores =================
+
+    void BuildSensorsPage()
+    {
+        _sensors = new SensorsPage(_cfg, _hw, OnSensorsChanged);
+        AddPage("Sensores", _sensors);
+    }
+
+    void OnSensorsChanged()
+    {
+        _hw.ApplySensorNames(_cfg);
+        ConfigChanged();
+        RebuildChartSeries();
+        foreach (var p in _panels) p.RefreshSources();
     }
 
     // ================= Página: Configurações =================
 
     void BuildSettingsPage()
     {
-        var page = new Panel { BackColor = Theme.Back, AutoScroll = true, Padding = new Padding(24, 16, 24, 16) };
-        var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Top };
-        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 260));
-        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var page = new Panel { BackColor = Theme.Back, AutoScroll = true, Padding = new Padding(24, 0, 24, 18) };
+        var stack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Back };
+        page.Controls.Add(stack);
+        page.Resize += (_, _) => { foreach (Control c in stack.Controls) c.Width = Math.Max(560, page.ClientSize.Width - page.Padding.Horizontal - 4); };
 
-        void Section(string title)
+        TableLayoutPanel Section(string title, string hint)
         {
-            var l = new Label { Text = title, AutoSize = true, Font = new Font("Segoe UI Semibold", 11f), ForeColor = Theme.Accent, Margin = new Padding(0, 16, 0, 6) };
-            t.Controls.Add(l); t.SetColumnSpan(l, 2);
+            var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(20, 16, 20, 14), Margin = new Padding(0, 0, 0, 14), Width = 760 };
+            var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Top, BackColor = Theme.Surface };
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 250));
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            var head = new Label { Text = title, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 2) };
+            var sub = new Label { Text = hint, AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 8) };
+            t.Controls.Add(head); t.SetColumnSpan(head, 2);
+            t.Controls.Add(sub); t.SetColumnSpan(sub, 2);
+            card.Controls.Add(t);
+            stack.Controls.Add(card);
+            return t;
         }
-        void RowOf(string label, Control c, string? hint = null)
+        void RowOf(TableLayoutPanel t, string label, Control c, string? hint = null)
         {
-            t.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(0, 8, 10, 4) });
+            t.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(0, 9, 10, 4), ForeColor = Theme.Text });
             if (hint == null) { c.Margin = new Padding(0, 4, 0, 4); t.Controls.Add(c); return; }
-            var f = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+            var f = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface };
             c.Margin = new Padding(0, 4, 8, 4);
             f.Controls.Add(c);
-            f.Controls.Add(new Label { Text = hint, AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 8, 0, 0) });
+            f.Controls.Add(new Label { Text = hint, AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 9, 0, 0) });
             t.Controls.Add(f);
         }
         ComboBox Combo(IEnumerable<string> items, int sel)
         {
-            var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
+            var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, FlatStyle = FlatStyle.Flat, BackColor = Theme.Surface2, ForeColor = Theme.Text };
             foreach (var i in items) c.Items.Add(i);
             c.SelectedIndex = Math.Max(0, sel);
             return c;
         }
+        NumericUpDown Num(int min, int max, float val) => new()
+        {
+            Minimum = min, Maximum = max, Width = 70, Value = (decimal)Math.Clamp(val, min, max),
+            BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle
+        };
+        CheckBox Check(string text, bool on) => new() { Text = text, AutoSize = true, Checked = on, ForeColor = Theme.Text };
 
-        Section("Aparência");
+        var t1 = Section("Aparência", "Tema e o que aparece perto do relógio.");
         var theme = Combo(new[] { "Igual ao Windows", "Claro", "Escuro" }, (int)_cfg.Theme);
         theme.SelectedIndexChanged += (_, _) =>
         {
@@ -369,12 +482,12 @@ public class MainForm : Form, IRemoteHost
             if (MessageBox.Show(this, "O tema muda depois de reiniciar o programa. Reiniciar agora?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 Restart();
         };
-        RowOf("Tema", theme);
+        RowOf(t1, "Tema", theme);
         var tray = Combo(new[] { "Ícone de ventoinha", "Temperatura da CPU", "Temperatura da GPU", "A maior temperatura" }, (int)_cfg.TrayIcon);
         tray.SelectedIndexChanged += (_, _) => { _cfg.TrayIcon = (TrayIconMode)tray.SelectedIndex; _saver.Request(); _lastTrayKey = ""; RefreshUi(_hw.Latest, pushHistory: false); };
-        RowOf("Ícone perto do relógio mostra", tray);
+        RowOf(t1, "Ícone perto do relógio mostra", tray);
 
-        Section("Funcionamento");
+        var t2 = Section("Funcionamento", "Com que frequência os sensores são lidos.");
         int[] intervals = { 500, 1000, 2000, 3000 };
         var interval = Combo(new[] { "0,5 segundo", "1 segundo", "2 segundos", "3 segundos" }, Array.IndexOf(intervals, _cfg.IntervalMs));
         interval.SelectedIndexChanged += (_, _) =>
@@ -382,40 +495,57 @@ public class MainForm : Form, IRemoteHost
             _cfg.IntervalMs = intervals[interval.SelectedIndex];
             ConfigChanged(); UpdateChartWindow();
         };
-        RowOf("Atualizar a cada", interval);
-        var auto = new CheckBox { Text = "Iniciar junto com o Windows (escondido perto do relógio)", AutoSize = true };
+        RowOf(t2, "Atualizar a cada", interval);
+        var auto = Check("Iniciar junto com o Windows (escondido perto do relógio)", false);
         try { auto.Checked = Autostart.IsEnabled(); } catch { }
         auto.CheckedChanged += (_, _) =>
         {
             bool ok = auto.Checked ? Autostart.Enable() : Autostart.Disable();
             if (!ok) Warn("Não foi possível alterar a inicialização automática.");
         };
-        RowOf("Inicialização", auto);
+        RowOf(t2, "Inicialização", auto);
 
-        Section("Segurança");
-        var safety = new NumericUpDown { Minimum = 60, Maximum = 100, Width = 70, Value = (decimal)Math.Clamp(_cfg.SafetyTemp, 60, 100) };
+        var t3 = Section("Segurança", "Vale sempre, em qualquer perfil. Avisos de outros sensores (VRM, chipset) ficam na aba Sensores.");
+        var safety = Num(60, 100, _cfg.SafetyTemp);
         safety.ValueChanged += (_, _) => { _cfg.SafetyTemp = (float)safety.Value; ConfigChanged(); };
-        RowOf("Tudo em 100% acima de", safety, "°C (CPU ou GPU)");
-        var hyst = new NumericUpDown { Minimum = 2, Maximum = 20, Width = 70, Value = (decimal)Math.Clamp(_cfg.SafetyHysteresis, 2, 20) };
+        RowOf(t3, "Tudo em 100% acima de", safety, "°C (CPU ou GPU)");
+        var hyst = Num(2, 20, _cfg.SafetyHysteresis);
         hyst.ValueChanged += (_, _) => { _cfg.SafetyHysteresis = (float)hyst.Value; ConfigChanged(); };
-        RowOf("Voltar ao normal quando cair", hyst, "°C abaixo do limite");
+        RowOf(t3, "Voltar ao normal quando cair", hyst, "°C abaixo do limite");
 
-        Section("Notificações");
-        var nHot = new CheckBox { Text = "Avisar quando a temperatura passar do limite", AutoSize = true, Checked = _cfg.NotifyHighTemp };
+        var t4 = Section("Notificações", "Avisos que aparecem perto do relógio.");
+        var nHot = Check("Avisar quando a CPU ou a GPU passar do limite", _cfg.NotifyHighTemp);
         nHot.CheckedChanged += (_, _) => { _cfg.NotifyHighTemp = nHot.Checked; _saver.Request(); };
-        RowOf("Temperatura alta", nHot);
-        var nStop = new CheckBox { Text = "Avisar se uma ventoinha parar de girar", AutoSize = true, Checked = _cfg.NotifyFanStop };
+        RowOf(t4, "Temperatura alta", nHot);
+        var nStop = Check("Avisar se uma ventoinha parar de girar", _cfg.NotifyFanStop);
         nStop.CheckedChanged += (_, _) => { _cfg.NotifyFanStop = nStop.Checked; _saver.Request(); };
-        RowOf("Ventoinha parada", nStop);
+        RowOf(t4, "Ventoinha parada", nStop);
 
-        Section("Celular");
+        var t5 = Section("Assistente de IA", "Usa o Claude, da Anthropic. Você precisa de uma chave da API (console.anthropic.com). Cada uso custa alguns centavos de dólar.");
+        var keyBox = new TextBox { Width = 300, UseSystemPasswordChar = true, BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle,
+            PlaceholderText = AiKeyStore.Has(_cfg) ? "•••••••• (chave salva)" : "sk-ant-…" };
+        var saveKey = new NiceButton("Salvar chave", NiceButton.Kind.Secondary);
+        var clearKey = new NiceButton("Apagar", NiceButton.Kind.Ghost);
+        var keyRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface };
+        keyBox.Margin = new Padding(0, 7, 8, 0);
+        keyRow.Controls.AddRange(new Control[] { keyBox, saveKey, clearKey });
+        saveKey.Click += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(keyBox.Text)) return;
+            AiKeyStore.Save(_cfg, keyBox.Text.Trim()); _saver.Request();
+            keyBox.Text = ""; keyBox.PlaceholderText = "•••••••• (chave salva)";
+        };
+        clearKey.Click += (_, _) => { AiKeyStore.Clear(_cfg); _saver.Request(); keyBox.PlaceholderText = "sk-ant-…"; };
+        RowOf(t5, "Chave da API (guardada protegida)", keyRow);
+
+        var t6 = Section("Celular", "Controle o PC pelo app Android na mesma rede Wi-Fi.");
         var remote = new RemotePanel(_cfg, _remote, () => _saver.Request());
-        t.Controls.Add(remote); t.SetColumnSpan(remote, 2);
+        t6.Controls.Add(remote); t6.SetColumnSpan(remote, 2);
 
-        Section("Backup");
-        var btns = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0) };
+        var t7 = Section("Backup", "Salve ou restaure todos os perfis e ajustes.");
+        var btns = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.Surface };
         var exp = Theme.FlatButton("Exportar…"); var imp = Theme.FlatButton("Importar…");
-        var folder = Theme.FlatButton("Abrir pasta"); var reset = Theme.FlatButton("Restaurar padrões");
+        var folder = Theme.FlatButton("Abrir pasta"); var reset = new NiceButton("Restaurar padrões", NiceButton.Kind.Danger);
         btns.Controls.AddRange(new Control[] { exp, imp, folder, reset });
         exp.Click += (_, _) =>
         {
@@ -441,19 +571,18 @@ public class MainForm : Form, IRemoteHost
             _exiting = true;
             Restart(skipSave: true);
         };
-        RowOf("Configurações", btns);
+        RowOf(t7, "Configurações", btns);
 
-        Section("Sobre");
+        var t8 = Section("Sobre", $"Controle de Ventoinhas {Application.ProductVersion.Split('+')[0]}");
         var about = new Label
         {
-            AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 4, 0, 4),
-            Text = $"Controle de Ventoinhas {Application.ProductVersion.Split('+')[0]}\n" +
+            AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 4),
+            Text = (string.IsNullOrEmpty(_hw.BoardName) ? "" : $"Placa-mãe: {_hw.BoardName}\n") +
                    $"{_hw.Fans.Count} canais de ventoinha · {_hw.Temps.Count(x => x.Sensor != null)} sensores de temperatura\n" +
                    "Usa LibreHardwareMonitor + driver PawnIO."
         };
-        t.Controls.Add(about); t.SetColumnSpan(about, 2);
+        t8.Controls.Add(about); t8.SetColumnSpan(about, 2);
 
-        page.Controls.Add(t);
         AddPage("Configurações", page);
     }
 
@@ -479,7 +608,7 @@ public class MainForm : Form, IRemoteHost
                 menu.Items.Add(it);
             }
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(new ToolStripMenuItem(_hw.Paused ? "Retomar controle" : "Pausar (devolver à BIOS)", null, (_, _) => _pause.Checked = !_pause.Checked));
+            menu.Items.Add(new ToolStripMenuItem(_paused ? "Retomar controle" : "Pausar (devolver à BIOS)", null, (_, _) => SetPaused(!_paused)));
             menu.Items.Add("Sair", null, (_, _) => ExitApp());
         };
         menu.Items.Add("…");
@@ -560,15 +689,17 @@ public class MainForm : Form, IRemoteHost
     void RefreshUi(HardwareSnapshot snap, bool pushHistory)
     {
         float? c = snap.Cpu, g = snap.Gpu;
+        var chartTemps = ChartTemps();
 
         if (pushHistory)
         {
             _sample.Clear();
             _sample["cpu"] = c;
             _sample["gpu"] = g;
-            foreach (var t in _hw.ChartTemps) _sample["t:" + t.Id] = snap.Temps.GetValueOrDefault(t.Id);
+            foreach (var t in chartTemps) _sample["t:" + t.Id] = snap.Temps.GetValueOrDefault(t.Id);
             foreach (var f in snap.Fans) _sample["rpm:" + f.Id] = f.Rpm;
             _history.Push(_sample);
+            _sessions.OnSnapshot(snap);
         }
 
         string cs = c is null ? "—" : $"{c:0} °C", gs = g is null ? "—" : $"{g:0} °C";
@@ -579,16 +710,29 @@ public class MainForm : Form, IRemoteHost
         if (pushHistory) _remote.Publish(snap);
 
         if (!Visible || WindowState == FormWindowState.Minimized) return;
-        _cpu.Text = $"CPU {cs}";
-        _gpu.Text = $"GPU {gs}";
-        _cpu.ForeColor = Theme.Heat(c); _gpu.ForeColor = Theme.Heat(g);
-        if (snap.SafetyActive) { _badge.Text = "⚠ TEMPERATURA ALTA · TUDO EM 100%"; _badge.BackColor = Theme.Danger; _badge.Visible = true; }
-        else if (snap.Paused) { _badge.Text = "⏸ PAUSADO · BIOS NO CONTROLE"; _badge.BackColor = Theme.Warn; _badge.Visible = true; }
-        else _badge.Visible = false;
+        _gCpu.Value = c; _gGpu.Value = g;
+        float? board = null; string boardName = "PLACA";
+        foreach (var t in chartTemps)
+            if (snap.Temps.GetValueOrDefault(t.Id) is float v && !float.IsNaN(v) && (board == null || v > board)) { board = v; }
+        _gBoard.Value = board; _gBoard.Caption = boardName;
+        string sub = $"Perfil {_cfg.ActiveProfile}" + (string.IsNullOrEmpty(_hw.BoardName) ? "" : $" · {_hw.BoardName}");
+        if (_subtitle.Text != sub) _subtitle.Text = sub;
+        if (snap.SafetyActive) { _status.Text = "Temperatura alta · tudo em 100%"; _status.Color = Theme.Danger; }
+        else if (snap.Paused) { _status.Text = "Pausado · BIOS no controle"; _status.Color = Theme.Warn; }
+        else if (snap.Fans.Any(f => f.Calibrating)) { _status.Text = "Calibrando ventoinha…"; _status.Color = Theme.Accent; }
+        else { _status.Text = "Tudo funcionando"; _status.Color = Theme.Good; }
 
         if (_pages["Ventoinhas"].page.Visible)
             foreach (var p in _panels) if (p.Visible) p.RefreshReadings(snap);
         if (_pages["Gráficos"].page.Visible) { _tempChart.Invalidate(); _rpmChart.Invalidate(); }
+        if (_pages["Sensores"].page.Visible) _sensors?.RefreshValues(snap);
+        if (_pages["Sessões"].page.Visible && _sessions.Current != null) _sessionsPage?.RefreshState();
+    }
+
+    void ShowBalloon(int ms, string title, string text, ToolTipIcon icon, bool toSessions)
+    {
+        _balloonToSessions = toSessions;
+        _tray.ShowBalloonTip(ms, title, text, icon);
     }
 
     // ================= Comandos do celular (thread da interface) =================
@@ -603,7 +747,7 @@ public class MainForm : Form, IRemoteHost
 
     void IRemoteHost.SetPaused(bool paused)
     {
-        if (_pause.Checked != paused) _pause.Checked = paused; // o evento CheckedChanged aplica e atualiza a tela
+        if (_paused != paused) SetPaused(paused);
     }
 
     bool IRemoteHost.SetFanMode(string fanId, FanMode mode, float? manualPercent)
@@ -645,6 +789,7 @@ public class MainForm : Form, IRemoteHost
     void ExitApp()
     {
         _exiting = true;
+        _sessions.Dispose();
         _remote.Dispose();
         _hw.Shutdown();
         _tray.Visible = false;
@@ -678,6 +823,7 @@ public class MainForm : Form, IRemoteHost
             return;
         }
         if (_noSave) _saver.Cancel(); else _saver.Flush();
+        _sessions.Dispose();
         _remote.Dispose();
         _hw.Shutdown();
         _tray.Visible = false;
@@ -700,13 +846,13 @@ public static class Prompt
         using var f = new Form
         {
             Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
-            StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(360, 120), Font = new Font("Segoe UI", 9f),
+            StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(380, 130), Font = Ui.F(9f),
             BackColor = Theme.Back, ForeColor = Theme.Text, ShowInTaskbar = false
         };
-        var l = new Label { Text = label, AutoSize = true, Location = new Point(14, 14) };
-        var t = new TextBox { Text = value, Location = new Point(14, 40), Width = 330 };
-        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Location = new Point(188, 80), Width = 75 };
-        var cancel = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Location = new Point(269, 80), Width = 75 };
+        var l = new Label { Text = label, AutoSize = true, Location = new Point(16, 16) };
+        var t = new TextBox { Text = value, Location = new Point(16, 42), Width = 348, BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
+        var ok = new NiceButton("OK", NiceButton.Kind.Primary) { DialogResult = DialogResult.OK, Location = new Point(204, 86), Width = 76 };
+        var cancel = new NiceButton("Cancelar") { DialogResult = DialogResult.Cancel, Location = new Point(288, 86), Width = 76 };
         f.Controls.AddRange(new Control[] { l, t, ok, cancel });
         f.AcceptButton = ok; f.CancelButton = cancel;
         return f.ShowDialog(owner) == DialogResult.OK ? t.Text.Trim() : null;

@@ -19,9 +19,14 @@ public class FanChannel
     internal float? Applied;
     internal string Status = "";
     internal bool Alert;
-    internal float? TempUsed;
     internal int ZeroRpmMs;
     internal bool StopNotified;
+    /// <summary>Temperatura suavizada e temperatura usada (histerese), por fonte.</summary>
+    internal readonly Dictionary<string, float> Smoothed = new();
+    internal readonly Dictionary<string, float> TempUsedBy = new();
+    internal bool InZeroRpm;
+    internal CalibrationRun? Calibration;
+    internal volatile bool CalibrationRequested, CalibrationCancel;
     long _identifyUntilTicks;
 
     internal DateTime IdentifyUntil
@@ -37,15 +42,30 @@ public class FanChannel
 public class TempSource
 {
     public required string Id { get; init; }
-    public required string Label { get; init; }
+    /// <summary>Nome mostrado (pode ser trocado pelo usuário na aba Sensores; só a thread da interface muda).</summary>
+    public required string Label { get; set; }
+    /// <summary>Nome automático, antes de o usuário renomear.</summary>
+    public string DefaultLabel { get; init; } = "";
     public ISensor? Sensor { get; init; }
     public override string ToString() => Label;
+}
+
+/// <summary>Estado de uma calibração em andamento (só a thread de hardware usa).</summary>
+internal sealed class CalibrationRun
+{
+    public int Phase;          // 0 = 100% (medir máximo), 1 = descendo, 2 = subindo a partir de parada
+    public float Percent = 100;
+    public int ElapsedMs;      // tempo no passo atual
+    public int TotalMs;
+    public readonly List<float> Samples = new();
+    public readonly FanCalibration Result = new();
 }
 
 /// <summary>Leitura de uma ventoinha num instante (imutável, pode ser lida de qualquer thread).</summary>
 public sealed record FanReading(
     string Id, string Name, bool Visible, bool IsGpu,
-    float? Rpm, float? Applied, float? ControlPercent, string Status, bool Alert);
+    float? Rpm, float? Applied, float? ControlPercent, string Status, bool Alert,
+    bool Calibrating = false, bool ZeroRpm = false);
 
 /// <summary>Tudo o que a interface (ou o servidor do celular) precisa mostrar, num instante. Imutável.</summary>
 public sealed class HardwareSnapshot
@@ -60,6 +80,8 @@ public sealed class HardwareSnapshot
     public required FanReading[] Fans { get; init; }
     /// <summary>Temperaturas dos sensores reais que estão sendo lidos (id do sensor → °C).</summary>
     public required IReadOnlyDictionary<string, float?> Temps { get; init; }
+    /// <summary>Sensores acima do limite de aviso agora (id do sensor).</summary>
+    public IReadOnlyCollection<string> AlertsActive { get; init; } = Array.Empty<string>();
 
     public float? ReadTemp(string id) =>
         HardwareService.Virtual(id, Cpu, Gpu, out var v) ? v : Temps.TryGetValue(id, out var t) ? t : null;
@@ -78,15 +100,35 @@ public sealed class ControlPlan
     public required string ActiveProfile { get; init; }
     /// <summary>Ajustes do perfil ativo por ventoinha, com a curva já ordenada por temperatura.</summary>
     public required IReadOnlyDictionary<string, FanSettings> Fans { get; init; }
+    /// <summary>Calibração de cada ventoinha (se houver).</summary>
+    public required IReadOnlyDictionary<string, FanCalibration?> Calibrations { get; init; }
+    /// <summary>Sensores com aviso de temperatura: id → (limite, ventoinhas em 100%).</summary>
+    public required IReadOnlyDictionary<string, (float Limit, bool Full)> Alerts { get; init; }
+    /// <summary>Sensores reais mostrados no gráfico de temperatura.</summary>
+    public required IReadOnlyList<string> ChartTemps { get; init; }
 
-    public static ControlPlan From(AppConfig cfg, IEnumerable<FanChannel> fans)
+    public static ControlPlan From(AppConfig cfg, HardwareService hw) => From(cfg, hw.Fans, hw);
+
+    static ControlPlan From(AppConfig cfg, IEnumerable<FanChannel> fans, HardwareService hw)
     {
         var dict = new Dictionary<string, FanSettings>();
+        var cals = new Dictionary<string, FanCalibration?>();
         foreach (var f in fans)
         {
             var s = cfg.Settings(f.Id).Clone();
-            s.Curve.Sort((a, b) => a.Temp.CompareTo(b.Temp));
+            foreach (var c in s.AllCurves()) c.Curve.Sort((a, b) => a.Temp.CompareTo(b.Temp));
             dict[f.Id] = s;
+            cals[f.Id] = f.Info.Calibration;
+        }
+        var alerts = new Dictionary<string, (float, bool)>();
+        foreach (var (id, p) in cfg.Sensors)
+            if (p.AlertTemp is float lim) alerts[id] = (lim, p.AlertFullSpeed);
+        var chart = new List<string>();
+        foreach (var t in hw.Temps)
+        {
+            if (t.Sensor == null) continue;
+            bool on = cfg.Sensors.TryGetValue(t.Id, out var sp) && sp.InChart is bool b ? b : hw.DefaultChartTemps.Contains(t);
+            if (on) chart.Add(t.Id);
         }
         return new ControlPlan
         {
@@ -95,6 +137,9 @@ public sealed class ControlPlan
             SafetyHysteresis = cfg.SafetyHysteresis,
             ActiveProfile = cfg.ActiveProfile,
             Fans = dict,
+            Calibrations = cals,
+            Alerts = alerts,
+            ChartTemps = chart,
         };
     }
 }
@@ -111,8 +156,10 @@ public sealed class HardwareService : IDisposable
 
     public List<FanChannel> Fans { get; } = new();
     public List<TempSource> Temps { get; } = new();
-    /// <summary>Sensores da placa-mãe mostrados no gráfico de temperaturas (até 3).</summary>
-    public List<TempSource> ChartTemps { get; } = new();
+    /// <summary>Sensores da placa-mãe que vão para o gráfico quando o usuário não escolheu (até 3).</summary>
+    public List<TempSource> DefaultChartTemps { get; } = new();
+    /// <summary>Nome da placa-mãe como o Windows informa.</summary>
+    public string BoardName { get; private set; } = "";
     public ISensor? CpuTemp { get; private set; }
     public ISensor? GpuTemp { get; private set; }
 
@@ -126,10 +173,21 @@ public sealed class HardwareService : IDisposable
         set { _paused = value; RequestUpdate(); }
     }
 
+    /// <summary>Quando true, lê todos os sensores (aba Sensores aberta), não só os usados.</summary>
+    public bool ReadAllSensors
+    {
+        get => _readAll;
+        set { if (_readAll == value) return; _readAll = value; _usedFor = null; RequestUpdate(); }
+    }
+
     // Todos os eventos abaixo disparam na thread de hardware. Quem mexe na interface deve usar BeginInvoke.
     public event Action? SafetyTriggered;
     public event Action<FanChannel>? FanStopped;
     public event Action<HardwareSnapshot>? Updated;
+    /// <summary>Um sensor passou do limite de aviso (id do sensor, temperatura).</summary>
+    public event Action<string, float>? SensorAlert;
+    /// <summary>Calibração terminou: resultado, ou null se foi cancelada.</summary>
+    public event Action<FanChannel, FanCalibration?, string>? CalibrationFinished;
 
     // Uma só thread conversa com o hardware de cada vez (leitura, SetSoftware, SetDefault).
     readonly object _hwLock = new();
@@ -138,15 +196,17 @@ public sealed class HardwareService : IDisposable
 
     volatile HardwareSnapshot _latest = null!;
     volatile ControlPlan? _plan;
-    volatile bool _paused, _running;
+    volatile bool _paused, _running, _readAll;
     Thread? _thread;
     bool _opened, _safetyActive;
     List<IHardware> _all = new();
 
     // Só a thread de hardware usa:
-    ControlPlan? _usedFor;
+    volatile ControlPlan? _usedFor;
     IHardware[] _used = Array.Empty<IHardware>();
     TempSource[] _usedTemps = Array.Empty<TempSource>();
+    readonly HashSet<string> _alertsActive = new();
+    bool _alertForcing;
 
     static bool IsGpuHw(IHardware h) =>
         h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel;
@@ -161,6 +221,7 @@ public sealed class HardwareService : IDisposable
         {
             try { hw.Update(); } catch { }
         }
+        BoardName = _all.FirstOrDefault(h => h.HardwareType == HardwareType.Motherboard)?.Name ?? "";
 
         var cpu = _all.FirstOrDefault(h => h.HardwareType == HardwareType.Cpu);
         CpuTemp = cpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Temperature && s.Name.Contains("Tctl"))
@@ -178,18 +239,13 @@ public sealed class HardwareService : IDisposable
         {
             foreach (var s in hw.Sensors.Where(s => s.SensorType == SensorType.Temperature))
             {
-                string prefix = hw.HardwareType switch
-                {
-                    HardwareType.Cpu => "CPU",
-                    HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel => "GPU",
-                    HardwareType.SuperIO or HardwareType.Motherboard => "Placa-mãe",
-                    _ => hw.Name
-                };
-                Temps.Add(new TempSource { Id = s.Identifier.ToString(), Label = $"{prefix}: {s.Name}", Sensor = s });
+                string label = SensorNames.Friendly(hw, s);
+                Temps.Add(new TempSource { Id = s.Identifier.ToString(), Label = label, DefaultLabel = label, Sensor = s });
             }
         }
         foreach (var t in Temps) _tempById.TryAdd(t.Id, t);
-        ChartTemps.AddRange(Temps.Where(t => t.Sensor != null && t.Label.StartsWith("Placa-mãe")).Take(3));
+        DefaultChartTemps.AddRange(Temps.Where(t => t.Sensor != null && SensorNames.IsBoard(t.Sensor.Hardware)).Take(3));
+        ApplySensorNames(cfg);
 
         foreach (var hw in _all)
         {
@@ -216,11 +272,21 @@ public sealed class HardwareService : IDisposable
             foreach (var f in Fans) AppConfig.SettingsIn(p, f.Id);
         cfg.Save();
 
-        _plan = ControlPlan.From(cfg, Fans);
+        _plan = ControlPlan.From(cfg, this);
         lock (_hwLock)
         {
             RefreshUsed(_plan);
             _latest = BuildSnapshot(_plan);
+        }
+    }
+
+    /// <summary>Aplica os nomes que o usuário deu aos sensores (thread da interface).</summary>
+    public void ApplySensorNames(AppConfig cfg)
+    {
+        foreach (var t in Temps)
+        {
+            if (t.Sensor == null) continue;
+            t.Label = cfg.Sensors.TryGetValue(t.Id, out var p) && !string.IsNullOrWhiteSpace(p.Name) ? p.Name!.Trim() : t.DefaultLabel;
         }
     }
 
@@ -253,6 +319,22 @@ public sealed class HardwareService : IDisposable
         RequestUpdate();
     }
 
+    /// <summary>Começa a calibração automática da ventoinha (leva cerca de 1 a 2 minutos).</summary>
+    public bool StartCalibration(FanChannel fan)
+    {
+        if (fan.RpmSensor == null) return false;
+        fan.CalibrationCancel = false;
+        fan.CalibrationRequested = true;
+        RequestUpdate();
+        return true;
+    }
+
+    public void CancelCalibration(FanChannel fan)
+    {
+        fan.CalibrationCancel = true;
+        RequestUpdate();
+    }
+
     void Loop()
     {
         var clock = Stopwatch.StartNew();
@@ -276,6 +358,8 @@ public sealed class HardwareService : IDisposable
     {
         bool safetyStarted = false;
         List<FanChannel>? stopped = null;
+        List<(string id, float t)>? alerts = null;
+        List<(FanChannel f, FanCalibration? r, string msg)>? calDone = null;
         HardwareSnapshot snap;
 
         lock (_hwLock)
@@ -295,13 +379,32 @@ public sealed class HardwareService : IDisposable
             else if (_safetyActive && hottest < plan.SafetyTemp - plan.SafetyHysteresis) _safetyActive = false;
             safetyStarted = _safetyActive && !was;
 
+            // Avisos por sensor (VRM, chipset...): liga no limite, desliga 3 °C abaixo.
+            _alertForcing = false;
+            foreach (var (id, (limit, full)) in plan.Alerts)
+            {
+                float? t = ReadTemp(id);
+                if (t is not float v || float.IsNaN(v)) continue;
+                bool on = _alertsActive.Contains(id);
+                if (!on && v >= limit) { _alertsActive.Add(id); (alerts ??= new()).Add((id, v)); on = true; }
+                else if (on && v < limit - 3) { _alertsActive.Remove(id); on = false; }
+                if (on && full) _alertForcing = true;
+            }
+            _alertsActive.RemoveWhere(id => !plan.Alerts.ContainsKey(id));
+
             float sec = dtMs / 1000f;
             foreach (var fan in Fans)
             {
                 var st = plan.Fans.TryGetValue(fan.Id, out var s) ? s : AppConfig.DefaultFor(plan.ActiveProfile, fan.IsGpu);
-                try { ApplyFan(fan, st, sec); }
+                var cal = plan.Calibrations.GetValueOrDefault(fan.Id);
+                try
+                {
+                    if (!StepCalibration(fan, plan, dtMs, out var done))
+                        ApplyFan(fan, st, cal, sec);
+                    if (done != null) (calDone ??= new()).Add(done.Value);
+                }
                 catch (Exception ex) { fan.Status = "Erro: " + ex.Message; fan.Alert = true; }
-                if (CheckStopped(fan, dtMs)) (stopped ??= new()).Add(fan);
+                if (CheckStopped(fan, cal, dtMs)) (stopped ??= new()).Add(fan);
             }
 
             snap = BuildSnapshot(plan);
@@ -311,6 +414,8 @@ public sealed class HardwareService : IDisposable
         // Eventos fora do lock, para quem ouvir não travar o hardware.
         if (safetyStarted) Raise(() => SafetyTriggered?.Invoke());
         if (stopped != null) foreach (var f in stopped) Raise(() => FanStopped?.Invoke(f));
+        if (alerts != null) foreach (var (id, t) in alerts) Raise(() => SensorAlert?.Invoke(id, t));
+        if (calDone != null) foreach (var (f, r, m) in calDone) Raise(() => CalibrationFinished?.Invoke(f, r, m));
         Raise(() => Updated?.Invoke(snap));
     }
 
@@ -321,7 +426,7 @@ public sealed class HardwareService : IDisposable
 
     /// <summary>
     /// Descobre quais hardwares precisam ser lidos: os que têm CPU/GPU principal, as ventoinhas,
-    /// as temperaturas usadas nas curvas do perfil ativo e as do gráfico. O resto não é atualizado.
+    /// as temperaturas usadas nas curvas do perfil ativo, nos avisos e no gráfico. O resto não é atualizado.
     /// </summary>
     void RefreshUsed(ControlPlan plan)
     {
@@ -333,10 +438,17 @@ public sealed class HardwareService : IDisposable
             sensors.Add(f.ControlSensor);
             if (f.RpmSensor != null) sensors.Add(f.RpmSensor);
         }
-        var temps = new List<TempSource>(ChartTemps);
+        var ids = new List<string>(plan.ChartTemps);
         foreach (var st in plan.Fans.Values)
-            if (_tempById.TryGetValue(st.TempSource, out var t) && t.Sensor != null && !temps.Contains(t))
-                temps.Add(t);
+            foreach (var c in st.AllCurves()) ids.Add(c.TempSource);
+        ids.AddRange(plan.Alerts.Keys);
+
+        var temps = new List<TempSource>();
+        if (_readAll) temps.AddRange(Temps.Where(t => t.Sensor != null));
+        else
+            foreach (var id in ids)
+                if (_tempById.TryGetValue(id, out var t) && t.Sensor != null && !temps.Contains(t))
+                    temps.Add(t);
         sensors.AddRange(temps.Select(t => t.Sensor!));
 
         var used = new HashSet<IHardware>();
@@ -352,7 +464,8 @@ public sealed class HardwareService : IDisposable
         var fans = new FanReading[Fans.Count];
         foreach (var f in Fans)
             fans[f.Index] = new FanReading(f.Id, f.Info.Name, f.Info.Visible, f.IsGpu,
-                f.RpmSensor?.Value, f.Applied, f.ControlSensor.Value, f.Status, f.Alert);
+                f.RpmSensor?.Value, f.Applied, f.ControlSensor.Value, f.Status, f.Alert,
+                f.Calibration != null, f.InZeroRpm);
         var temps = new Dictionary<string, float?>(_usedTemps.Length);
         foreach (var t in _usedTemps) temps[t.Id] = t.Sensor!.Value;
         return new HardwareSnapshot
@@ -360,11 +473,12 @@ public sealed class HardwareService : IDisposable
             Time = DateTime.Now,
             Cpu = CpuTemp?.Value,
             Gpu = GpuTemp?.Value,
-            SafetyActive = _safetyActive,
+            SafetyActive = _safetyActive || _alertForcing,
             Paused = _paused,
             ActiveProfile = plan.ActiveProfile,
             Fans = fans,
             Temps = temps,
+            AlertsActive = _alertsActive.ToArray(),
         };
     }
 
@@ -394,11 +508,12 @@ public sealed class HardwareService : IDisposable
     // ================= Controle =================
 
     /// <summary>Retorna true quando a ventoinha acabou de ser detectada parada.</summary>
-    static bool CheckStopped(FanChannel fan, int dtMs)
+    static bool CheckStopped(FanChannel fan, FanCalibration? cal, int dtMs)
     {
-        if (fan.RpmSensor == null) return false;
+        if (fan.RpmSensor == null || fan.Calibration != null) return false;
         float rpm = fan.RpmSensor.Value ?? 0;
-        bool shouldSpin = fan.Applied is >= 30;
+        float spinAt = cal != null ? Math.Max(cal.StopPercent + 10, 20) : 30;
+        bool shouldSpin = fan.Applied is float a && a >= spinAt && !fan.InZeroRpm;
         if (shouldSpin && rpm < 1)
         {
             fan.ZeroRpmMs += dtMs;
@@ -416,11 +531,31 @@ public sealed class HardwareService : IDisposable
         return false;
     }
 
-    void ApplyFan(FanChannel fan, FanSettings st, float sec)
+    /// <summary>Temperatura de uma fonte depois da suavização (média móvel exponencial) e da histerese.</summary>
+    float? CurveTemp(FanChannel fan, string source, FanSettings st, float sec)
+    {
+        var raw = ReadTemp(source);
+        if (raw is not float t || float.IsNaN(t)) return null;
+        if (st.SmoothingSec > 0.1f && fan.Smoothed.TryGetValue(source, out var prev))
+        {
+            float alpha = 1 - MathF.Exp(-sec / st.SmoothingSec);
+            // Subidas grandes (mais de 8 °C acima da média) entram mais rápido: suaviza picos, não esconde aquecimento real.
+            if (t - prev > 8) alpha = Math.Max(alpha, 0.5f);
+            t = prev + alpha * (t - prev);
+        }
+        fan.Smoothed[source] = t;
+
+        // Histerese: sobe na hora, só desce depois de cair X °C
+        if (!fan.TempUsedBy.TryGetValue(source, out var used) || t > used || t <= used - st.Hysteresis)
+            fan.TempUsedBy[source] = used = t;
+        return used;
+    }
+
+    void ApplyFan(FanChannel fan, FanSettings st, FanCalibration? cal, float sec)
     {
         var control = fan.ControlSensor.Control!;
         float? target = null;
-        bool forced = false;
+        bool forced = false, zero = false;
         string status;
         fan.Alert = false;
 
@@ -439,30 +574,55 @@ public sealed class HardwareService : IDisposable
                 status = "Manual";
                 break;
             case FanMode.Curva:
-                var t = ReadTemp(st.TempSource);
-                if (t is null || float.IsNaN(t.Value))
+                float best = -1; string? bestLabel = null; float bestTemp = 0;
+                bool missing = false;
+                float hottestVsZero = float.NegativeInfinity;
+                foreach (var c in st.AllCurves())
+                {
+                    var t = CurveTemp(fan, c.TempSource, st, sec);
+                    if (t is not float v) { missing = true; continue; }
+                    float p = AppConfig.EvalSortedCurve(c.Curve, v);
+                    if (p > best) { best = p; bestTemp = v; bestLabel = c.TempSource; }
+                    hottestVsZero = Math.Max(hottestVsZero, v);
+                }
+                if (missing && best < 0)
                 {
                     target = 100; forced = true; fan.Alert = true;
                     status = "Sensor indisponível → 100%";
+                    break;
+                }
+                if (missing) { fan.Alert = true; }
+
+                // Modo 0 RPM: para abaixo do limite, volta a girar 3 °C acima dele.
+                if (st.ZeroRpmBelow is float z && !missing)
+                {
+                    if (!fan.InZeroRpm && hottestVsZero < z) fan.InZeroRpm = true;
+                    else if (fan.InZeroRpm && hottestVsZero >= z + 3) fan.InZeroRpm = false;
+                }
+                else fan.InZeroRpm = false;
+
+                if (fan.InZeroRpm)
+                {
+                    target = 0; zero = true;
+                    status = $"Parada (0 RPM) · {hottestVsZero:0} °C";
                 }
                 else
                 {
-                    // Histerese: sobe na hora, só desce depois de cair X °C
-                    if (fan.TempUsed is null || t > fan.TempUsed || t <= fan.TempUsed - st.Hysteresis)
-                        fan.TempUsed = t;
-                    target = AppConfig.EvalSortedCurve(st.Curve, fan.TempUsed.Value);
-                    status = $"Curva · {t:0} °C";
+                    target = best;
+                    string who = st.ExtraCurves.Count > 0 ? ShortLabel(bestLabel!) + " " : "";
+                    status = $"Curva · {who}{bestTemp:0} °C" + (missing ? " · sensor faltando" : "");
                 }
                 break;
             default:
                 status = "Automático (BIOS)";
                 break;
         }
+        if (st.Mode != FanMode.Curva || _paused) fan.InZeroRpm = false;
 
-        if (_safetyActive)
+        if (_safetyActive || _alertForcing)
         {
-            target = 100; forced = true; fan.Alert = true;
-            status = "SEGURANÇA → 100%";
+            target = 100; forced = true; fan.Alert = true; zero = false; fan.InZeroRpm = false;
+            status = _safetyActive ? "SEGURANÇA → 100%" : "AVISO DE TEMPERATURA → 100%";
         }
 
         if (target is null)
@@ -472,17 +632,18 @@ public sealed class HardwareService : IDisposable
                 control.SetDefault();
                 fan.Applied = null;
             }
-            fan.TempUsed = null;
+            fan.TempUsedBy.Clear();
+            fan.Smoothed.Clear();
             fan.Status = status;
             return;
         }
 
         float goal = target.Value;
-        if (!forced) goal = Math.Clamp(goal, Math.Min(st.MinPercent, st.MaxPercent), st.MaxPercent);
+        if (!forced && !zero) goal = Math.Clamp(goal, Math.Min(st.MinPercent, st.MaxPercent), st.MaxPercent);
         goal = Math.Clamp(goal, fan.HwMin, fan.HwMax);
 
         float next;
-        if (fan.Applied is null || forced || st.Mode == FanMode.Manual)
+        if (fan.Applied is null || forced || zero || st.Mode == FanMode.Manual)
             next = goal;
         else
         {
@@ -490,12 +651,122 @@ public sealed class HardwareService : IDisposable
             next = fan.Applied.Value + Math.Clamp(diff, -st.RampDown * sec, st.RampUp * sec);
         }
 
+        // Saindo de parada: dá um "empurrão" para a ventoinha conseguir voltar a girar.
+        float kick = cal != null ? cal.StartPercent + 5 : 35;
+        if (!zero && next > 0 && fan.Applied is float a0 && a0 < kick && (fan.RpmSensor?.Value ?? 1) < 1)
+            next = Math.Max(next, Math.Min(kick, 100));
+
         if (fan.Applied is null || Math.Abs(next - fan.Applied.Value) >= 0.5f || (next != fan.Applied && next == goal))
         {
             control.SetSoftware(next);
             fan.Applied = next;
         }
         fan.Status = status;
+    }
+
+    string ShortLabel(string id) => id switch
+    {
+        TempIds.Cpu => "CPU",
+        TempIds.Gpu => "GPU",
+        TempIds.Max => "Maior",
+        TempIds.Media => "Média",
+        _ => TempLabel(id) is var l && l.Length > 14 ? l[..14] + "…" : TempLabel(id)
+    };
+
+    // ================= Calibração =================
+
+    const int CalMaxHoldMs = 8000, CalStepHoldMs = 4000;
+
+    /// <summary>
+    /// Avança a calibração da ventoinha, se houver uma. Retorna true quando a calibração controlou a ventoinha neste passo.
+    /// </summary>
+    bool StepCalibration(FanChannel fan, ControlPlan plan, int dtMs, out (FanChannel, FanCalibration?, string)? done)
+    {
+        done = null;
+        if (fan.CalibrationRequested)
+        {
+            fan.CalibrationRequested = false;
+            fan.Calibration = new CalibrationRun();
+        }
+        var run = fan.Calibration;
+        if (run == null) return false;
+
+        string? abort = null;
+        if (fan.CalibrationCancel) abort = "Calibração cancelada.";
+        else if (_safetyActive || _alertForcing) abort = "Calibração interrompida: temperatura alta.";
+        else if ((CpuTemp?.Value ?? 0) > plan.SafetyTemp - 10) abort = "Calibração interrompida: a CPU está quente demais. Tente com o PC em repouso.";
+        if (abort != null)
+        {
+            fan.Calibration = null;
+            fan.CalibrationCancel = false;
+            done = (fan, null, abort);
+            return false;
+        }
+
+        float rpm = fan.RpmSensor?.Value ?? 0;
+        run.ElapsedMs += dtMs;
+        run.TotalMs += dtMs;
+        int hold = run.Phase == 0 ? CalMaxHoldMs : CalStepHoldMs;
+        // Usa só a segunda metade do passo, quando a rotação já estabilizou.
+        if (run.ElapsedMs > hold / 2) run.Samples.Add(rpm);
+
+        if (run.ElapsedMs >= hold)
+        {
+            bool finished = false;
+            float measured = run.Samples.Count > 0 ? run.Samples.Average() : rpm;
+            run.Samples.Clear();
+            run.ElapsedMs = 0;
+            switch (run.Phase)
+            {
+                case 0:
+                    run.Result.MaxRpm = measured;
+                    run.Result.Points.Add(new CalPoint { Percent = 100, Rpm = measured });
+                    run.Phase = 1; run.Percent = 90;
+                    break;
+                case 1:
+                    run.Result.Points.Add(new CalPoint { Percent = run.Percent, Rpm = measured });
+                    if (measured < 1 || run.Percent <= 0)
+                    {
+                        run.Result.StopPercent = measured < 1 ? run.Percent : 0;
+                        if (measured >= 1) { finished = true; break; }   // gira até 0%: não para nunca
+                        run.Phase = 2; run.Percent = 0;               // parou: agora sobe de 0 até voltar a girar
+                    }
+                    else run.Percent = run.Percent > 20 ? run.Percent - 10 : run.Percent - 5;
+                    break;
+                case 2:
+                    if (measured >= 1 || run.Percent >= 100)
+                    {
+                        run.Result.StartPercent = run.Percent;
+                        finished = true;
+                    }
+                    else run.Percent += 5;
+                    break;
+            }
+
+            if (finished)
+            {
+                run.Result.When = DateTime.Now;
+                run.Result.Points.Sort((a, b) => a.Percent.CompareTo(b.Percent));
+                if (run.Result.StartPercent < run.Result.StopPercent) run.Result.StartPercent = run.Result.StopPercent;
+                fan.Calibration = null;
+                done = (fan, run.Result, $"Calibração concluída: máx. {run.Result.MaxRpm:0} RPM, para abaixo de {run.Result.StopPercent:0}%.");
+            }
+        }
+
+        if (fan.Calibration == null)
+        {
+            // Terminou neste passo: devolve à BIOS por um instante; o próximo passo aplica o modo normal.
+            if (fan.Applied != null) { fan.ControlSensor.Control!.SetDefault(); fan.Applied = null; }
+            fan.Status = "Calibração concluída";
+            return true;
+        }
+
+        float p = Math.Clamp(run.Percent, fan.HwMin, fan.HwMax);
+        if (fan.Applied != p) { fan.ControlSensor.Control!.SetSoftware(p); fan.Applied = p; }
+        string what = run.Phase == 0 ? "medindo rotação máxima" : run.Phase == 1 ? "descendo" : "procurando partida";
+        fan.Status = $"Calibrando · {p:0}% · {what} ({run.TotalMs / 1000} s)";
+        fan.Alert = false;
+        return true;
     }
 
     /// <summary>Devolve todas as ventoinhas ao controle da BIOS/driver (a thread continua rodando).</summary>

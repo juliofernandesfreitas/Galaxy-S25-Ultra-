@@ -75,7 +75,7 @@ public class HistoryChart : Control
     int _mouseX = -1;
 
     // Reaproveitados entre pinturas (o gráfico redesenha a cada leitura).
-    static readonly Font TitleFont = new("Segoe UI", 10.5f, FontStyle.Bold);
+    static readonly Font TitleFont = new(Theme.FontSemibold, 10.5f);
     static readonly Font SmallFont = new("Segoe UI", 8f);
     readonly List<(ChartSeries s, float[] vals)> _data = new();
     readonly Dictionary<string, float[]> _buffers = new();
@@ -115,7 +115,7 @@ public class HistoryChart : Control
             string text = s.Label + cur;
             var sz = g.MeasureString(text, small);
             using var cb = new SolidBrush(off ? Theme.Grid : s.Color);
-            g.FillRectangle(cb, lx, 30, 10, 10);
+            g.FillEllipse(cb, lx, 30, 10, 10);
             g.DrawString(text, small, off ? subB : textB, lx + 13, 27);
             _legendHits.Add((new Rectangle((int)lx, 26, (int)sz.Width + 16, 16), s.Key));
             lx += sz.Width + 24;
