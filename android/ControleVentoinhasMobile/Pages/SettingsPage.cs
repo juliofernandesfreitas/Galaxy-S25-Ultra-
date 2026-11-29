@@ -9,7 +9,7 @@ public sealed class SettingsPage : LivePage
     readonly Label _pcName = Ui.Bold(size: 17);
     readonly Label _pcInfo = Ui.Sub();
     readonly VerticalStackLayout _pc = new();
-    readonly ContentView _update = new();
+    readonly UpdateCard _update = new();
     readonly Label _updateInfo = Ui.Sub("", 13);
     PcSettingsDto? _settings;
     bool _sync;
@@ -59,22 +59,36 @@ public sealed class SettingsPage : LivePage
                                 "O widget atualiza a cada minuto (a cada 3 s com o app aberto) e tem botão para trocar de perfil.")));
 
         Body.Add(Ui.Section("Sobre", Ui.Slate));
-        var check = Ui.Outline("Procurar atualização no PC");
+        Body.Add(Ui.Section("Atualização do app", Ui.Teal));
+        var check = Ui.Outline("Procurar atualização agora");
         check.Margin = new Thickness(0, 10, 0, 0);
         check.Clicked += async (_, _) =>
         {
+            check.IsEnabled = false;
+            _updateInfo.Text = "Procurando na nuvem e no PC…";
             var u = await AppUpdater.CheckAsync(force: true);
-            _update.Content = u == null ? null : AppUpdater.Card(u, this);
-            _updateInfo.Text = u == null ? "Você já está com a versão mais nova que o PC tem." : $"Versão {u.VersionName} disponível (acima).";
+            check.IsEnabled = true;
+            _updateInfo.Text = u != null ? $"Versão {u.VersionName} disponível (no topo desta tela)."
+                : AppUpdater.CloudOk ? $"Você já está com a versão mais nova ({AppInfo.Current.VersionString}). Conferido na nuvem às {DateTime.Now:HH:mm}."
+                : "Sem internet para conferir na nuvem agora" + (LiveService.Instance.Api != null ? ", e o PC não tem versão mais nova." : ".");
         };
         Body.Add(Ui.Card(new VerticalStackLayout
         {
             Children =
             {
-                Ui.Sub($"Central do PC para Android, versão {AppInfo.Current.VersionString}.\n" +
-                       "Conexão pela rede local (HTTP). As leituras não saem da sua casa.\n" +
-                       "Quando o programa do PC traz uma versão nova do app, ela aparece aqui e em Mais, com o botão Atualizar."),
+                Toggle("Atualizar sozinho", "Procura versão nova na nuvem (GitHub) e no PC, baixa pelo Wi‑Fi e instala quando você sai do app. " +
+                       "Na primeira vez o Android pede para confirmar; depois atualiza sem perguntar (Android 12 ou mais novo).",
+                    AppUpdater.Auto, v => AppUpdater.Auto = v),
                 check, _updateInfo,
+            }
+        }, 14, Ui.Teal));
+        Body.Add(Ui.Card(new VerticalStackLayout
+        {
+            Children =
+            {
+                Ui.Sub($"Central do PC para Android, versão {AppInfo.Current.VersionString}.\n" +
+                       "O controle do PC é pela rede local (HTTP): as leituras não saem da sua casa. " +
+                       "A internet só é usada para procurar e baixar versões novas do app."),
             }
         }));
     }
@@ -110,8 +124,6 @@ public sealed class SettingsPage : LivePage
     {
         var s = await Call(a => a.GetAsync<PcSettingsDto>("/api/settings"), quiet: true);
         if (s != null) ShowPc(s);
-        var u = await AppUpdater.CheckAsync();
-        _update.Content = u == null ? null : AppUpdater.Card(u, this);
     }
 
     void ShowPc(PcSettingsDto s)

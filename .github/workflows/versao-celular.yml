@@ -1,0 +1,74 @@
+# Publica o app do celular nos Releases do GitHub (tag celular-vX.Y.Z) quando o APK em
+# ControleVentoinhas/app-celular/ muda na main. O app procura aqui as versões novas e se atualiza
+# sozinho, mesmo com o PC desligado. O APK já chega assinado no repositório (a chave não fica no GitHub).
+# O release do celular nunca vira "latest": o "latest" é sempre o do PC (o programa do PC procura por ele).
+name: Versão do celular
+
+on:
+  push:
+    branches: [main]
+    paths: ['ControleVentoinhas/app-celular/**', '.github/workflows/versao-celular.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: versao-celular
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ler a versão
+        id: versao
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          J=ControleVentoinhas/app-celular/CentralDoPC.apk.json
+          A=ControleVentoinhas/app-celular/CentralDoPC.apk
+          if [ ! -f "$A" ] || [ ! -f "$J" ]; then echo "Faltam CentralDoPC.apk e CentralDoPC.apk.json em app-celular/."; exit 1; fi
+          V=$(jq -r '.versionName' "$J"); C=$(jq -r '.versionCode' "$J")
+          if ! [[ "$V" =~ ^[0-9]+(\.[0-9]+)+$ && "$C" =~ ^[0-9]+$ ]]; then echo "versionName ($V) ou versionCode ($C) inválido."; exit 1; fi
+          echo "versao=$V" >> "$GITHUB_OUTPUT"
+          echo "codigo=$C" >> "$GITHUB_OUTPUT"
+          if gh release view "celular-v$V" > /dev/null 2>&1; then
+            echo "existe=true" >> "$GITHUB_OUTPUT"; echo "A versão $V do celular já foi publicada."
+          else
+            echo "existe=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Conferir o APK (versão e assinatura)
+        if: steps.versao.outputs.existe == 'false'
+        run: |
+          A=ControleVentoinhas/app-celular/CentralDoPC.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$BT" ]; then echo "Sem build-tools no runner; pulando a conferência."; exit 0; fi
+          "$BT/aapt2" dump badging "$A" | head -1
+          "$BT/aapt2" dump badging "$A" | head -1 | grep -q "versionCode='${{ steps.versao.outputs.codigo }}'" \
+            || { echo "O APK não é a versão ${{ steps.versao.outputs.codigo }} que está no .json."; exit 1; }
+          "$BT/apksigner" verify --print-certs "$A" | grep -m1 "SHA-256"
+
+      - name: Publicar
+        if: steps.versao.outputs.existe == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${{ steps.versao.outputs.versao }}"; C="${{ steps.versao.outputs.codigo }}"
+          mkdir -p out
+          cp ControleVentoinhas/app-celular/CentralDoPC.apk out/
+          SHA=$(sha256sum out/CentralDoPC.apk | cut -d' ' -f1 | tr 'a-f' 'A-F')
+          SIZE=$(stat -c%s out/CentralDoPC.apk)
+          jq -n --argjson c "$C" --arg v "$V" --argjson s "$SIZE" --arg h "$SHA" \
+            '{versionCode: $c, versionName: $v, size: $s, sha256: $h}' > out/CentralDoPC.apk.json
+          cat out/CentralDoPC.apk.json
+          N=ControleVentoinhas/app-celular/NOVIDADES.md
+          { [ -f "$N" ] && cat "$N" || echo "Versão $V do app do celular."
+            echo
+            echo "Quem já tem o app recebe sozinho (Configurações → Atualizar sozinho). Para instalar pela primeira vez: baixe o CentralDoPC.apk no celular e abra."
+          } > out/notas.md
+          gh release create "celular-v$V" out/CentralDoPC.apk out/CentralDoPC.apk.json \
+            --target "${{ github.sha }}" --latest=false --title "App do celular $V" --notes-file out/notas.md

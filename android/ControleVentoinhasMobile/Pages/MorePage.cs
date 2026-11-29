@@ -9,7 +9,7 @@ public sealed class MorePage : LivePage
     readonly Switch _pause = new() { OnColor = Ui.Accent, ThumbColor = Ui.Text };
     readonly Switch _record = new() { OnColor = Ui.Danger, ThumbColor = Ui.Text };
     readonly Label _recordHint = Ui.Sub("Começa um datalog no PC", 14);
-    readonly ContentView _update = new();
+    readonly UpdateCard _update = new();
     bool _syncing;
 
     public MorePage() : base("Mais")
@@ -88,10 +88,4 @@ public sealed class MorePage : LivePage
         _recordHint.TextColor = s.Recording != null ? Ui.Danger : Ui.SubText;
     }
 
-    protected override async Task PollAsync()
-    {
-        // Atualização do app oferecida pelo PC
-        var u = await AppUpdater.CheckAsync();
-        _update.Content = u == null ? null : AppUpdater.Card(u, this);
-    }
 }

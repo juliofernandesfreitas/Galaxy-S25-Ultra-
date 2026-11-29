@@ -413,4 +413,9 @@ public class AppUpdateDto
     public string? VersionName { get; set; }
     public long Size { get; set; }
     public string? Sha256 { get; set; }
+
+    // Preenchidos pelo app quando a versão vem dos Releases do GitHub
+    [JsonIgnore] public bool FromCloud { get; set; }
+    [JsonIgnore] public string? Url { get; set; }
+    [JsonIgnore] public string? Notes { get; set; }
 }
