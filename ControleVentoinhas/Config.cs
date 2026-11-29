@@ -1,0 +1,233 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ControleVentoinhas;
+
+public enum FanMode { Auto, Manual, Curva }
+public enum ThemeMode { Sistema, Claro, Escuro }
+public enum TrayIconMode { Ventoinha, TemperaturaCpu, TemperaturaGpu, MaiorTemperatura }
+
+public class CurvePoint
+{
+    public float Temp { get; set; }
+    public float Percent { get; set; }
+    public CurvePoint() { }
+    public CurvePoint(float temp, float percent) { Temp = temp; Percent = percent; }
+}
+
+/// <summary>Fontes de temperatura "virtuais" (além dos sensores reais).</summary>
+public static class TempIds
+{
+    public const string Cpu = "virtual:cpu";
+    public const string Gpu = "virtual:gpu";
+    public const string Max = "virtual:max";
+    public const string Media = "virtual:media";
+}
+
+public static class CurvePresets
+{
+    public static readonly (string Name, (float T, float P)[] Pts)[] All =
+    {
+        ("Silenciosa",  new[] { (40f, 25f), (55f, 30f), (65f, 45f), (75f, 70f), (85f, 100f) }),
+        ("Equilibrada", new[] { (35f, 30f), (50f, 40f), (65f, 60f), (75f, 80f), (85f, 100f) }),
+        ("Desempenho",  new[] { (30f, 45f), (45f, 55f), (60f, 75f), (70f, 90f), (80f, 100f) }),
+        ("Linear",      new[] { (30f, 30f), (85f, 100f) }),
+        ("Sempre 100%", new[] { (30f, 100f), (85f, 100f) }),
+    };
+
+    public static List<CurvePoint> Get(string name) =>
+        (All.FirstOrDefault(p => p.Name == name).Pts ?? All[1].Pts).Select(p => new CurvePoint(p.T, p.P)).ToList();
+}
+
+public class FanSettings
+{
+    public FanMode Mode { get; set; } = FanMode.Auto;
+    public float ManualPercent { get; set; } = 50;
+    public string TempSource { get; set; } = TempIds.Cpu;
+    public List<CurvePoint> Curve { get; set; } = CurvePresets.Get("Equilibrada");
+    /// <summary>Velocidade mínima/máxima permitida (%) nos modos Manual e Curva.</summary>
+    public float MinPercent { get; set; } = 0;
+    public float MaxPercent { get; set; } = 100;
+    /// <summary>Quanto a velocidade pode subir/descer por segundo (%).</summary>
+    public float RampUp { get; set; } = 8;
+    public float RampDown { get; set; } = 2;
+    /// <summary>A temperatura precisa cair isto (°C) antes de a ventoinha desacelerar.</summary>
+    public float Hysteresis { get; set; } = 2;
+
+    public FanSettings Clone()
+    {
+        var c = (FanSettings)MemberwiseClone();
+        c.Curve = Curve.Select(p => new CurvePoint(p.Temp, p.Percent)).ToList();
+        return c;
+    }
+}
+
+public class FanInfo
+{
+    public string Name { get; set; } = "";
+    public bool Visible { get; set; } = true;
+}
+
+public class Profile
+{
+    public string Name { get; set; } = "";
+    public Dictionary<string, FanSettings> Fans { get; set; } = new();
+
+    public Profile Clone(string name) => new()
+    {
+        Name = name,
+        Fans = Fans.ToDictionary(kv => kv.Key, kv => kv.Value.Clone())
+    };
+}
+
+/// <summary>Formato da versão 1.0 (usado só para migrar).</summary>
+public class LegacyFan
+{
+    public string ControlId { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool Visible { get; set; } = true;
+    public FanMode Mode { get; set; }
+    public float ManualPercent { get; set; } = 50;
+    public List<CurvePoint>? Curve { get; set; }
+}
+
+public class AppConfig
+{
+    public const string BiosProfile = "BIOS (automático)";
+
+    public ThemeMode Theme { get; set; } = ThemeMode.Sistema;
+    public int IntervalMs { get; set; } = 1000;
+    public float SafetyTemp { get; set; } = 85;
+    public float SafetyHysteresis { get; set; } = 5;
+    public TrayIconMode TrayIcon { get; set; } = TrayIconMode.TemperaturaCpu;
+    public bool NotifyHighTemp { get; set; } = true;
+    public bool NotifyFanStop { get; set; } = true;
+    public string ActiveProfile { get; set; } = BiosProfile;
+    public List<Profile> Profiles { get; set; } = new();
+    public Dictionary<string, FanInfo> FanInfo { get; set; } = new();
+    public bool ShowHidden { get; set; }
+    public int ChartMinutes { get; set; } = 5;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<LegacyFan>? Fans { get; set; }
+
+    [JsonIgnore] public Profile Active =>
+        Profiles.FirstOrDefault(p => p.Name == ActiveProfile) ?? Profiles.First();
+
+    public FanSettings Settings(string fanId) => SettingsIn(Active, fanId);
+
+    /// <summary>Configuração padrão de uma ventoinha num perfil.</summary>
+    public static FanSettings DefaultFor(string profileName, bool isGpu)
+    {
+        var s = new FanSettings { TempSource = isGpu ? TempIds.Gpu : TempIds.Cpu };
+        string? preset = profileName switch
+        {
+            "Silencioso" => "Silenciosa",
+            "Equilibrado" => "Equilibrada",
+            "Desempenho" => "Desempenho",
+            _ => null
+        };
+        if (preset != null) { s.Mode = FanMode.Curva; s.Curve = CurvePresets.Get(preset); }
+        if (profileName == "Desempenho") { s.RampUp = 15; s.RampDown = 4; }
+        if (profileName == "Silencioso") { s.RampUp = 5; s.RampDown = 1.5f; s.Hysteresis = 4; }
+        return s;
+    }
+
+    public static bool IsGpuId(string id) => id.StartsWith("/gpu");
+
+    public static FanSettings SettingsIn(Profile p, string fanId)
+    {
+        if (!p.Fans.TryGetValue(fanId, out var s))
+            p.Fans[fanId] = s = DefaultFor(p.Name, IsGpuId(fanId));
+        return s;
+    }
+
+    public void EnsureDefaults()
+    {
+        // Migração da versão 1.0
+        if (Fans != null)
+        {
+            if (Fans.Any(f => f.Mode != FanMode.Auto))
+            {
+                var mine = new Profile { Name = "Meu perfil" };
+                foreach (var f in Fans)
+                {
+                    var s = DefaultFor("", IsGpuId(f.ControlId));
+                    s.Mode = f.Mode; s.ManualPercent = f.ManualPercent;
+                    if (f.Curve is { Count: >= 2 }) s.Curve = f.Curve;
+                    mine.Fans[f.ControlId] = s;
+                }
+                Profiles.Add(mine);
+                ActiveProfile = mine.Name;
+            }
+            foreach (var f in Fans)
+                FanInfo.TryAdd(f.ControlId, new FanInfo { Name = f.Name, Visible = f.Visible });
+            Fans = null;
+        }
+
+        foreach (var name in new[] { BiosProfile, "Silencioso", "Equilibrado", "Desempenho" })
+            if (!Profiles.Any(p => p.Name == name))
+                Profiles.Add(new Profile { Name = name });
+
+        if (!Profiles.Any(p => p.Name == ActiveProfile)) ActiveProfile = Profiles[0].Name;
+        IntervalMs = Math.Clamp(IntervalMs, 250, 5000);
+    }
+
+    // ---------- Persistência ----------
+
+    static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    public static string Folder => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ControleVentoinhas");
+
+    public static string FilePath => Path.Combine(Folder, "config.json");
+
+    public static AppConfig Load() => LoadFrom(FilePath) ?? new AppConfig();
+
+    public static AppConfig? LoadFrom(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                return JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), JsonOpts);
+        }
+        catch { }
+        return null;
+    }
+
+    public void Save() => SaveTo(FilePath);
+
+    public void SaveTo(string path)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
+            File.Move(tmp, path, true);
+        }
+        catch { }
+    }
+
+    public static float EvalCurve(List<CurvePoint> curve, float temp)
+    {
+        var pts = curve.OrderBy(p => p.Temp).ToList();
+        if (pts.Count == 0) return 100;
+        if (temp <= pts[0].Temp) return pts[0].Percent;
+        if (temp >= pts[^1].Temp) return pts[^1].Percent;
+        for (int i = 1; i < pts.Count; i++)
+        {
+            if (temp <= pts[i].Temp)
+            {
+                var a = pts[i - 1]; var b = pts[i];
+                float t = (temp - a.Temp) / Math.Max(0.001f, b.Temp - a.Temp);
+                return a.Percent + t * (b.Percent - a.Percent);
+            }
+        }
+        return pts[^1].Percent;
+    }
+}

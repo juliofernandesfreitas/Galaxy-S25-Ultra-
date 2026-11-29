@@ -1,0 +1,208 @@
+using System.ComponentModel;
+using System.Drawing.Drawing2D;
+
+namespace ControleVentoinhas;
+
+/// <summary>
+/// Gráfico temperatura × velocidade. Arraste os pontos; duplo clique adiciona;
+/// botão direito num ponto remove.
+/// </summary>
+public class CurveEditor : Control
+{
+    const float TMin = 20, TMax = 100;
+    List<CurvePoint> _points = new();
+    int _drag = -1, _hover = -1;
+    float? _currentTemp, _appliedPercent;
+
+    public event EventHandler? CurveChanged;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public float MinPercent { get; set; }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public List<CurvePoint> Points
+    {
+        get => _points;
+        set { _points = value; _drag = _hover = -1; Invalidate(); }
+    }
+
+    public void SetLive(float? temp, float? applied)
+    {
+        if (_currentTemp == temp && _appliedPercent == applied) return;
+        _currentTemp = temp; _appliedPercent = applied; Invalidate();
+    }
+
+    public CurveEditor()
+    {
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+        Height = 190;
+    }
+
+    Rectangle Plot => new(40, 12, Math.Max(10, Width - 54), Math.Max(10, Height - 36));
+
+    PointF ToScreen(float temp, float pct)
+    {
+        var r = Plot;
+        return new PointF(r.Left + (temp - TMin) / (TMax - TMin) * r.Width, r.Bottom - pct / 100f * r.Height);
+    }
+
+    (float temp, float pct) FromScreen(Point p)
+    {
+        var r = Plot;
+        return (TMin + (p.X - r.Left) / (float)r.Width * (TMax - TMin), (r.Bottom - p.Y) / (float)r.Height * 100f);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Theme.Surface);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = Plot;
+        using var gridPen = new Pen(Theme.Grid);
+        using var axisFont = new Font("Segoe UI", 7.5f);
+        using var textBrush = new SolidBrush(Theme.SubText);
+
+        for (int t = 20; t <= 100; t += 10)
+        {
+            var x = ToScreen(t, 0).X;
+            g.DrawLine(gridPen, x, r.Top, x, r.Bottom);
+            g.DrawString($"{t}°", axisFont, textBrush, x - 9, r.Bottom + 4);
+        }
+        for (int p = 0; p <= 100; p += 20)
+        {
+            var y = ToScreen(TMin, p).Y;
+            g.DrawLine(gridPen, r.Left, y, r.Right, y);
+            g.DrawString($"{p}%", axisFont, textBrush, 4, y - 7);
+        }
+
+        var pts = _points.OrderBy(p => p.Temp).ToList();
+        if (pts.Count == 0) return;
+
+        var line = new List<PointF> { ToScreen(TMin, pts[0].Percent) };
+        line.AddRange(pts.Select(p => ToScreen(p.Temp, p.Percent)));
+        line.Add(ToScreen(TMax, pts[^1].Percent));
+
+        // Área preenchida sob a curva
+        var fill = new List<PointF>(line) { new(r.Right, r.Bottom), new(r.Left, r.Bottom) };
+        using (var fb = new SolidBrush(Color.FromArgb(Theme.Dark ? 40 : 30, Theme.Accent)))
+            g.FillPolygon(fb, fill.ToArray());
+        using (var curvePen = new Pen(Theme.Accent, 2.4f))
+            g.DrawLines(curvePen, line.ToArray());
+
+        if (_currentTemp is float ct)
+        {
+            float x = ToScreen(Math.Clamp(ct, TMin, TMax), 0).X;
+            using var curPen = new Pen(Theme.Warn, 1.3f) { DashStyle = DashStyle.Dash };
+            g.DrawLine(curPen, x, r.Top, x, r.Bottom);
+            if (_appliedPercent is float ap)
+            {
+                var cp = new PointF(x, ToScreen(TMin, ap).Y);
+                using var wb = new SolidBrush(Theme.Warn);
+                g.FillEllipse(wb, cp.X - 4.5f, cp.Y - 4.5f, 9, 9);
+            }
+            using var lf = new Font("Segoe UI", 8f, FontStyle.Bold);
+            using var lb = new SolidBrush(Theme.Warn);
+            string lbl = $"{ct:0} °C" + (_appliedPercent is float a2 ? $" · {a2:0}%" : "");
+            g.DrawString(lbl, lf, lb, Math.Min(x + 4, r.Right - 70), r.Top + 2);
+        }
+
+        for (int i = 0; i < _points.Count; i++)
+        {
+            var sp = ToScreen(_points[i].Temp, _points[i].Percent);
+            bool hot = i == _drag || i == _hover;
+            float rad = hot ? 7.5f : 5.5f;
+            using var fillB = new SolidBrush(Theme.Surface);
+            g.FillEllipse(fillB, sp.X - rad, sp.Y - rad, rad * 2, rad * 2);
+            using var ptPen = new Pen(Theme.Accent, 2.2f);
+            g.DrawEllipse(ptPen, sp.X - rad, sp.Y - rad, rad * 2, rad * 2);
+            if (hot)
+            {
+                string label = $"{_points[i].Temp:0} °C → {_points[i].Percent:0}%";
+                using var f = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+                var size = g.MeasureString(label, f);
+                float lx = Math.Clamp(sp.X - size.Width / 2, r.Left, r.Right - size.Width);
+                float ly = sp.Y - 28 < r.Top ? sp.Y + 11 : sp.Y - 28;
+                using var tb = new SolidBrush(Theme.Accent);
+                g.FillRectangle(tb, lx - 3, ly - 1, size.Width + 6, size.Height + 2);
+                g.DrawString(label, f, Brushes.White, lx, ly);
+            }
+        }
+
+        using var hint = new Font("Segoe UI", 7.5f);
+        g.DrawString("duplo clique: adicionar ponto · botão direito: remover", hint, textBrush, r.Left + 2, r.Bottom - 15);
+    }
+
+    int HitTest(Point p)
+    {
+        for (int i = 0; i < _points.Count; i++)
+        {
+            var sp = ToScreen(_points[i].Temp, _points[i].Percent);
+            if (Math.Abs(sp.X - p.X) <= 9 && Math.Abs(sp.Y - p.Y) <= 9) return i;
+        }
+        return -1;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        int hit = HitTest(e.Location);
+        if (e.Button == MouseButtons.Left) { _drag = hit; Invalidate(); }
+        else if (e.Button == MouseButtons.Right && hit >= 0 && _points.Count > 2)
+        {
+            _points.RemoveAt(hit);
+            _hover = -1;
+            Invalidate();
+            CurveChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        if (e.Button != MouseButtons.Left || HitTest(e.Location) >= 0 || _points.Count >= 12) return;
+        var (temp, _) = FromScreen(e.Location);
+        temp = (float)Math.Round(Math.Clamp(temp, TMin, TMax));
+        if (_points.Any(p => Math.Abs(p.Temp - temp) < 1)) return;
+        float pct = (float)Math.Round(AppConfig.EvalCurve(_points, temp));
+        _points.Add(new CurvePoint(temp, pct));
+        Invalidate();
+        CurveChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (_drag < 0)
+        {
+            int h = HitTest(e.Location);
+            if (h != _hover) { _hover = h; Cursor = h >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            return;
+        }
+        var sorted = _points.OrderBy(p => p.Temp).ToList();
+        int idx = sorted.IndexOf(_points[_drag]);
+        float lo = idx > 0 ? sorted[idx - 1].Temp + 1 : TMin;
+        float hi = idx < sorted.Count - 1 ? sorted[idx + 1].Temp - 1 : TMax;
+        var (temp, pct) = FromScreen(e.Location);
+        _points[_drag].Temp = (float)Math.Round(Math.Clamp(temp, lo, hi));
+        _points[_drag].Percent = (float)Math.Round(Math.Clamp(pct, MinPercent, 100));
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (_drag >= 0)
+        {
+            _drag = -1;
+            Invalidate();
+            CurveChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_drag < 0 && _hover >= 0) { _hover = -1; Invalidate(); }
+    }
+}

@@ -1,0 +1,197 @@
+using System.ComponentModel;
+using System.Drawing.Drawing2D;
+
+namespace ControleVentoinhas;
+
+/// <summary>Guarda os últimos valores de cada série (temperaturas, RPM).</summary>
+public class History
+{
+    public const int Capacity = 3600;
+    readonly Dictionary<string, float[]> _data = new();
+    public int Count { get; private set; }
+    int _head;
+
+    public void Push(Dictionary<string, float?> values)
+    {
+        foreach (var (k, v) in values)
+        {
+            if (!_data.TryGetValue(k, out var arr))
+            {
+                arr = new float[Capacity];
+                Array.Fill(arr, float.NaN);
+                _data[k] = arr;
+            }
+            arr[_head] = v ?? float.NaN;
+        }
+        _head = (_head + 1) % Capacity;
+        Count = Math.Min(Count + 1, Capacity);
+    }
+
+    /// <summary>Últimos n valores, do mais antigo ao mais recente.</summary>
+    public float[] Last(string key, int n)
+    {
+        n = Math.Min(n, Count);
+        var res = new float[n];
+        if (!_data.TryGetValue(key, out var arr)) { Array.Fill(res, float.NaN); return res; }
+        for (int i = 0; i < n; i++)
+            res[i] = arr[((_head - n + i) % Capacity + Capacity) % Capacity];
+        return res;
+    }
+}
+
+public record ChartSeries(string Key, string Label, Color Color);
+
+public class HistoryChart : Control
+{
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public History? Source { get; set; }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public List<ChartSeries> Series { get; set; } = new();
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Title { get; set; } = "";
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Unit { get; set; } = "";
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Samples { get; set; } = 300;
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public float MinRange { get; set; } = 10;
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public float? FixedMin { get; set; }
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int IntervalMs { get; set; } = 1000;
+
+    int _mouseX = -1;
+    readonly HashSet<string> _hidden = new();
+    readonly List<(Rectangle rect, string key)> _legendHits = new();
+
+    public HistoryChart()
+    {
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+    }
+
+    Rectangle Plot => new(52, 46, Math.Max(10, Width - 66), Math.Max(10, Height - 72));
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Theme.Surface);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = Plot;
+        using var titleFont = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        using var small = new Font("Segoe UI", 8f);
+        using var textB = new SolidBrush(Theme.Text);
+        using var subB = new SolidBrush(Theme.SubText);
+        using var gridPen = new Pen(Theme.Grid);
+        g.DrawString(Title, titleFont, textB, 10, 6);
+
+        // Legenda clicável
+        _legendHits.Clear();
+        float lx = 12;
+        foreach (var s in Series)
+        {
+            bool off = _hidden.Contains(s.Key);
+            var vals0 = Source?.Last(s.Key, 1);
+            string cur = vals0 is { Length: 1 } && !float.IsNaN(vals0[0]) ? $" {vals0[0]:0}{Unit}" : "";
+            string text = s.Label + cur;
+            var sz = g.MeasureString(text, small);
+            using var cb = new SolidBrush(off ? Theme.Grid : s.Color);
+            g.FillRectangle(cb, lx, 30, 10, 10);
+            g.DrawString(text, small, off ? subB : textB, lx + 13, 27);
+            _legendHits.Add((new Rectangle((int)lx, 26, (int)sz.Width + 16, 16), s.Key));
+            lx += sz.Width + 24;
+        }
+
+        if (Source == null || Source.Count < 2) { g.DrawString("Coletando dados…", small, subB, r.Left + 10, r.Top + 10); return; }
+
+        int n = Math.Min(Samples, Source.Count);
+        var visible = Series.Where(s => !_hidden.Contains(s.Key)).ToList();
+        var data = visible.Select(s => (s, vals: Source.Last(s.Key, n))).ToList();
+        var all = data.SelectMany(d => d.vals).Where(v => !float.IsNaN(v)).ToList();
+        float lo = FixedMin ?? (all.Count > 0 ? all.Min() : 0);
+        float hi = all.Count > 0 ? all.Max() : lo + MinRange;
+        if (hi - lo < MinRange) { float mid = (hi + lo) / 2; lo = FixedMin ?? mid - MinRange / 2; hi = lo + MinRange; }
+        float pad = (hi - lo) * 0.08f;
+        if (FixedMin == null) lo -= pad;
+        hi += pad;
+        if (FixedMin is float fm) lo = fm;
+
+        for (int i = 0; i <= 4; i++)
+        {
+            float v = lo + (hi - lo) * i / 4f;
+            float y = r.Bottom - r.Height * i / 4f;
+            g.DrawLine(gridPen, r.Left, y, r.Right, y);
+            g.DrawString($"{v:0}", small, subB, 4, y - 7);
+        }
+        int totalSec = n * IntervalMs / 1000;
+        for (int i = 0; i <= 4; i++)
+        {
+            float x = r.Left + r.Width * i / 4f;
+            g.DrawLine(gridPen, x, r.Top, x, r.Bottom);
+            int secAgo = totalSec - totalSec * i / 4;
+            string lbl = secAgo == 0 ? "agora" : secAgo >= 60 ? $"-{secAgo / 60}min{(secAgo % 60 > 0 ? $"{secAgo % 60}s" : "")}" : $"-{secAgo}s";
+            g.DrawString(lbl, small, subB, x - 14, r.Bottom + 4);
+        }
+
+        float X(int i) => r.Left + (n <= 1 ? 0 : r.Width * i / (float)(n - 1));
+        float Y(float v) => r.Bottom - (v - lo) / (hi - lo) * r.Height;
+
+        foreach (var (s, vals) in data)
+        {
+            using var pen = new Pen(s.Color, 2f) { LineJoin = LineJoin.Round };
+            var seg = new List<PointF>();
+            for (int i = 0; i < vals.Length; i++)
+            {
+                if (float.IsNaN(vals[i]))
+                {
+                    if (seg.Count > 1) g.DrawLines(pen, seg.ToArray());
+                    seg.Clear();
+                    continue;
+                }
+                seg.Add(new PointF(X(i), Y(vals[i])));
+            }
+            if (seg.Count > 1) g.DrawLines(pen, seg.ToArray());
+        }
+
+        // Cursor com valores
+        if (_mouseX >= r.Left && _mouseX <= r.Right && n > 1)
+        {
+            int idx = (int)Math.Round((_mouseX - r.Left) / (float)r.Width * (n - 1));
+            float x = X(idx);
+            using var cp = new Pen(Theme.SubText) { DashStyle = DashStyle.Dot };
+            g.DrawLine(cp, x, r.Top, x, r.Bottom);
+            var lines = new List<(string, Color)>();
+            int secAgo = (n - 1 - idx) * IntervalMs / 1000;
+            lines.Add((secAgo == 0 ? "agora" : $"há {secAgo}s", Theme.SubText));
+            foreach (var (s, vals) in data)
+                if (!float.IsNaN(vals[idx])) lines.Add(($"{s.Label}: {vals[idx]:0}{Unit}", s.Color));
+            float bw = lines.Max(l => g.MeasureString(l.Item1, small).Width) + 12, bh = lines.Count * 15 + 6;
+            float bx = x + 10 + bw > r.Right ? x - bw - 10 : x + 10;
+            using var bb = new SolidBrush(Color.FromArgb(235, Theme.Back));
+            using var bp = new Pen(Theme.Border);
+            g.FillRectangle(bb, bx, r.Top + 4, bw, bh);
+            g.DrawRectangle(bp, bx, r.Top + 4, bw, bh);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                using var lb = new SolidBrush(lines[i].Item2 == Theme.SubText ? Theme.SubText : Theme.Text);
+                if (i > 0) { using var sb = new SolidBrush(lines[i].Item2); g.FillRectangle(sb, bx + 5, r.Top + 12 + i * 15, 4, 8); }
+                g.DrawString(lines[i].Item1, small, lb, bx + 12, r.Top + 7 + i * 15);
+            }
+        }
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); _mouseX = e.X; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _mouseX = -1; Invalidate(); }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        foreach (var (rect, key) in _legendHits)
+            if (rect.Contains(e.Location))
+            {
+                if (!_hidden.Remove(key)) _hidden.Add(key);
+                Invalidate();
+                return;
+            }
+    }
+}
