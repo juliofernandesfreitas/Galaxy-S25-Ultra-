@@ -94,7 +94,7 @@ public class ChassisView : Control
         var cas = RectangleF.Inflate(box, -26, -16);
         cas.Height -= 30;
         // Cartão maior: as peças crescem junto (até 1,7×), não só o espaço em volta
-        float k = Math.Clamp(Math.Min(cas.Width / 440f, cas.Height / 380f), 1f, 1.7f);
+        float k = Math.Clamp(Math.Min(cas.Width / 440f, cas.Height / 380f), 1f, 1.35f);
         using (var cp = Ui.Round(cas, 14))
         {
             using (var cb = new LinearGradientBrush(cas, Theme.Mix(Theme.Surface2, Theme.Teal, .10f), Theme.Mix(Theme.Surface2, Theme.Teal, .03f), 90f)) g.FillPath(cb, cp);

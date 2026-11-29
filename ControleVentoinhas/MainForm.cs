@@ -638,9 +638,15 @@ public partial class MainForm : Form, IRemoteHost
 
     void FitPanels() => LayoutFansPage();
 
-    const int FansMaxContent = 2400;
+    /// <summary>Largura máxima do conteúdo da aba Ventoinhas (em monitor ultralargo ficam margens dos lados, como nas outras abas).</summary>
+    const int FansMaxContent = 1800;
+    /// <summary>A partir desta largura de conteúdo o gráfico e as barras de carga sobem para baixo das ventoinhas (tudo cabe sem rolar).</summary>
+    const int FansWideFrom = 1500;
 
-    /// <summary>Posiciona os cartões da aba Ventoinhas: esquerda ~40% (telemetria e gabinete), direita (perfis e ventoinhas), e a faixa de baixo.</summary>
+    /// <summary>
+    /// Posiciona os cartões da aba Ventoinhas. Tela larga: telemetria e gabinete à esquerda (limitados em tamanho e na altura da janela),
+    /// perfis, ventoinhas e a faixa gráfico + cargas à direita. Tela estreita: gabinete à esquerda, ventoinhas à direita e a faixa embaixo.
+    /// </summary>
     void LayoutFansPage()
     {
         if (_fansPage is not { } pg || _fansLayout || _telCard == null || _flowCard == null || _presetsCard == null || _miniCard == null || _loadCard == null || _fansHint == null) return;
@@ -650,10 +656,10 @@ public partial class MainForm : Form, IRemoteHost
             const int pad = 16, gap = 14, top = 14;
             // Reserva sempre a barra de rolagem: assim a largura não fica mudando quando ela aparece
             int avail = pg.Width - SystemInformation.VerticalScrollBarWidth;
-            // Esta aba usa a tela toda (até 2400 px): em monitor largo não sobra faixa vazia dos lados
             int w = Math.Max(880, Math.Min(FansMaxContent, avail - pad * 2));
             int side = Math.Max(pad, (avail - w) / 2);
-            int leftW = Math.Clamp((int)(w * 0.44), 380, 940);
+            bool wide = w >= FansWideFrom;
+            int leftW = wide ? Math.Clamp((int)(w * 0.40), 560, 700) : Math.Clamp((int)(w * 0.44), 380, 940);
             int rightW = w - leftW - gap;
             var o = pg.AutoScrollPosition;
             int x0 = side + o.X, y0 = top + o.Y;
@@ -664,24 +670,47 @@ public partial class MainForm : Form, IRemoteHost
             foreach (var p in _panels) if (p.Width != rightW) p.SetWidth(rightW);
             _fanList.ResumeLayout(true);
             _fanList.Location = new Point(rx, y0 + 58 + gap);
-            int rightBottom = 58 + gap + _fanList.PreferredSize.Height;
+            int rightBottom = 58 + gap + _fanList.PreferredSize.Height;   // inclui a margem de baixo da última ventoinha
 
-            // Esquerda cresce junto com a largura e acompanha a altura da coluna das ventoinhas
-            int telH = Math.Clamp((int)(leftW * 0.36), 232, 330);
-            int flowMin = Math.Clamp((int)(leftW * 0.78), 500, 720);
-            int flowMax = Math.Max(flowMin, (int)(leftW * 1.2));
-            int flowH = Math.Clamp(rightBottom - 14 - telH - gap, flowMin, flowMax);
-            _telCard.Bounds = new Rectangle(x0, y0, leftW, telH);
-            _flowCard.Bounds = new Rectangle(x0, y0 + telH + gap, leftW, flowH);
-            int leftBottom = telH + gap + flowH;
+            int h2 = Math.Max(wide ? 230 : 270, _loadBars.PreferredHeight + (wide ? 66 : 80));
+            int bottom;
+            if (wide)
+            {
+                // Direita: gráfico + cargas logo abaixo das ventoinhas
+                int rowY = rightBottom - 14 + gap;
+                int miniW = (int)((rightW - gap) * 0.52);
+                _miniCard.Bounds = new Rectangle(rx, y0 + rowY, miniW, h2);
+                _loadCard.Bounds = new Rectangle(rx + miniW + gap, y0 + rowY, rightW - miniW - gap, h2);
+                int rightEnd = rowY + h2;
 
-            int row2 = Math.Max(leftBottom, rightBottom - 14) + gap;
-            int h2 = Math.Max(270, _loadBars.PreferredHeight + 80);
-            int miniW = (int)(w * 0.58);
-            _miniCard.Bounds = new Rectangle(x0, y0 + row2, miniW, h2);
-            _loadCard.Bounds = new Rectangle(x0 + miniW + gap, y0 + row2, w - miniW - gap, h2);
-            _fansHint.Location = new Point(x0 + 2, y0 + row2 + h2 + 10);
-            var min = new Size(0, row2 + h2 + 40);
+                // Esquerda: medidores menores e gabinete que acompanha a coluna da direita, sem passar da altura da janela
+                int telH = Math.Clamp((int)(leftW * 0.36), 220, 250);
+                int flowMin = 300;
+                int flowMax = Math.Max(flowMin, pg.ClientSize.Height - top * 2 - telH - gap);
+                int flowH = Math.Clamp(rightEnd - telH - gap, flowMin, flowMax);
+                _telCard.Bounds = new Rectangle(x0, y0, leftW, telH);
+                _flowCard.Bounds = new Rectangle(x0, y0 + telH + gap, leftW, flowH);
+                bottom = Math.Max(rightEnd, telH + gap + flowH);
+            }
+            else
+            {
+                // Esquerda cresce junto com a largura e acompanha a altura da coluna das ventoinhas
+                int telH = Math.Clamp((int)(leftW * 0.36), 232, 330);
+                int flowMin = Math.Clamp((int)(leftW * 0.78), 500, 720);
+                int flowMax = Math.Max(flowMin, (int)(leftW * 1.2));
+                int flowH = Math.Clamp(rightBottom - 14 - telH - gap, flowMin, flowMax);
+                _telCard.Bounds = new Rectangle(x0, y0, leftW, telH);
+                _flowCard.Bounds = new Rectangle(x0, y0 + telH + gap, leftW, flowH);
+                int leftBottom = telH + gap + flowH;
+
+                int row2 = Math.Max(leftBottom, rightBottom - 14) + gap;
+                int miniW = (int)(w * 0.58);
+                _miniCard.Bounds = new Rectangle(x0, y0 + row2, miniW, h2);
+                _loadCard.Bounds = new Rectangle(x0 + miniW + gap, y0 + row2, w - miniW - gap, h2);
+                bottom = row2 + h2;
+            }
+            _fansHint.Location = new Point(x0 + 2, y0 + bottom + 10);
+            var min = new Size(0, bottom + 40);
             if (pg.AutoScrollMinSize != min) pg.AutoScrollMinSize = min;
         }
         finally { _fansLayout = false; }
