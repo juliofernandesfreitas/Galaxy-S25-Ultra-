@@ -1,0 +1,45 @@
+name: APK Android
+
+on:
+  push:
+    paths: ["android/**", ".github/workflows/android-apk.yml"]
+  pull_request:
+    paths: ["android/**", ".github/workflows/android-apk.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Workload MAUI Android
+        run: dotnet workload install maui-android
+      - name: Testes da comunicação (servidor simulado)
+        working-directory: android/tests
+        run: |
+          dotnet build mock -v q
+          (dotnet run --no-build --project mock &) ; sleep 5
+          dotnet run --project client
+      - name: Gerar APK
+        working-directory: android/ControleVentoinhasMobile
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          ARGS=""
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ventoinhas.keystore"
+            ARGS="-p:AndroidKeyStore=true -p:AndroidSigningKeyStore=$RUNNER_TEMP/ventoinhas.keystore -p:AndroidSigningKeyAlias=ventoinhas -p:AndroidSigningStorePass=$KEYSTORE_PASS -p:AndroidSigningKeyPass=$KEYSTORE_PASS"
+          fi
+          dotnet publish -c Release -f net10.0-android $ARGS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ControleVentoinhas-apk
+          path: android/ControleVentoinhasMobile/bin/Release/net10.0-android/publish/*-Signed.apk
