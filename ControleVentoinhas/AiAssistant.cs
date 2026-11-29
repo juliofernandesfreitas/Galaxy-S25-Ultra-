@@ -329,6 +329,7 @@ public class AiAssistantForm : Form
         catch (Exception ex)
         {
             _state.ForeColor = Theme.Danger;
+            AiClient.LogError(ex, ai);
             _state.Text = AiClient.FriendlyError(ex, ai);
         }
         finally { _go.Enabled = true; }

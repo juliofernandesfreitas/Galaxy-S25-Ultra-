@@ -839,7 +839,7 @@ public class SessionsPage : Panel
                 SessionStore.Save(r);
                 ai.ForeColor = Theme.Text; ai.Text = "IA: " + text;
             }
-            catch (Exception ex) { ai.ForeColor = Theme.Danger; ai.Text = AiClient.FriendlyError(ex, aiSet); }
+            catch (Exception ex) { AiClient.LogError(ex, aiSet); ai.ForeColor = Theme.Danger; ai.Text = AiClient.FriendlyError(ex, aiSet); }
             finally { if (!ask.IsDisposed) ask.Enabled = true; }
         };
         var del = new NiceButton("Apagar", NiceButton.Kind.Ghost, Icon2.Trash);

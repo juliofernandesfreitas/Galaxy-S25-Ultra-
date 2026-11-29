@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -60,7 +61,61 @@ public static class AiClient
     public const string DefaultLocalModel = "llama3.2:3b";
     public const string DefaultLocalUrl = "http://localhost:11434";
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5) };
+    static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        ConnectTimeout = TimeSpan.FromSeconds(25),
+        ConnectCallback = ConnectPreferIPv4Async,
+    })
+    { Timeout = TimeSpan.FromMinutes(5) };
+
+    /// <summary>Erro ao abrir a conexão (antes de enviar o pedido): internet, firewall, antivírus, DNS.</summary>
+    public sealed class ConnectException(string host, Exception? inner) : HttpRequestException($"Não consegui conectar a {host}", inner)
+    {
+        public string Host { get; } = host;
+    }
+
+    /// <summary>
+    /// Conecta tentando IPv4 primeiro e com 8 s por endereço. Em redes com IPv6 quebrado o padrão do .NET
+    /// pode ficar ~20 s parado em cada endereço IPv6 antes de tentar o IPv4.
+    /// </summary>
+    static async ValueTask<Stream> ConnectPreferIPv4Async(SocketsHttpConnectionContext ctx, CancellationToken ct)
+    {
+        var host = ctx.DnsEndPoint.Host;
+        IPAddress[] addrs;
+        try { addrs = await Dns.GetHostAddressesAsync(host, ct); }
+        catch (Exception e) when (e is not OperationCanceledException) { throw new ConnectException(host, e); }
+        Exception? last = null;
+        foreach (var a in addrs.OrderBy(a => a.AddressFamily == AddressFamily.InterNetwork ? 0 : 1))
+        {
+            var s = new Socket(a.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                await s.ConnectAsync(new IPEndPoint(a, ctx.DnsEndPoint.Port), cts.Token);
+                return new NetworkStream(s, ownsSocket: true);
+            }
+            catch (Exception e)
+            {
+                s.Dispose();
+                ct.ThrowIfCancellationRequested();
+                last = e;
+            }
+        }
+        throw new ConnectException(host, last);
+    }
+
+    /// <summary>Guarda os detalhes do último erro da IA (ajuda a descobrir o problema pelo print/arquivo).</summary>
+    public static void LogError(Exception ex, AiSettings? s)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(AppConfig.Folder, "ia-erros.txt"),
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {s?.Display}: {ex.GetType().Name}: {ex.Message}" +
+                (ex.InnerException != null ? $" | {ex.InnerException.GetType().Name}: {ex.InnerException.Message}" : "") + Environment.NewLine);
+        }
+        catch { }
+    }
 
     public static Task<string> AskJsonAsync(AiSettings s, string system, string user, Dictionary<string, JsonElement> schema, CancellationToken ct) => s.Provider switch
     {
@@ -255,8 +310,10 @@ public static class AiClient
             AiHttpException { Status: HttpStatusCode.NotFound } => $"Modelo \"{s?.Model}\" não encontrado. Apague o campo Modelo para usar o padrão.",
             AiHttpException h => $"O {(s?.Provider == AiProvider.Local ? "Ollama" : "Gemini")} recusou o pedido ({(int)h.Status}): {ApiMessage(h.Body)}",
             HttpRequestException when s?.Provider == AiProvider.Local => "Não achei o Ollama. Instale em ollama.com e deixe-o aberto.",
+            ConnectException c => $"Não consegui conectar a {c.Host}. Confira a internet e se o firewall ou o antivírus não está bloqueando o Central do PC.",
+            OperationCanceledException when s?.Provider == AiProvider.Gemini => "O Google conectou mas demorou demais para responder. Tente de novo em 1 minuto; se continuar, troque o Modelo para gemini-2.5-flash-lite.",
             OperationCanceledException => "Demorou demais. Tente de novo.",
-            HttpRequestException => "Sem conexão com a internet.",
+            HttpRequestException h => "Falha de conexão: " + (h.InnerException?.Message ?? h.Message),
             JsonException => "A IA respondeu num formato inválido. Tente de novo.",
             _ => "Erro: " + ex.Message
         };

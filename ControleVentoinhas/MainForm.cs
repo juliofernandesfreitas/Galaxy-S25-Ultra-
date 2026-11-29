@@ -610,7 +610,7 @@ public class MainForm : Form, IRemoteHost
             {
                 AiProvider.Claude => new object[] { AiClient.ClaudeModel },
                 AiProvider.Local => new object[] { "llama3.2:3b", "qwen2.5:3b", "gemma3:4b", "qwen2.5:7b" },
-                _ => new object[] { AiClient.DefaultGeminiModel, "gemini-2.5-flash", "gemini-2.5-pro" },
+                _ => new object[] { AiClient.DefaultGeminiModel, "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite" },
             });
             modelBox.Text = p switch { AiProvider.Claude => AiClient.ClaudeModel, AiProvider.Local => _cfg.OllamaModel, _ => _cfg.GeminiModel };
             loadingModel = false;
@@ -648,14 +648,14 @@ public class MainForm : Form, IRemoteHost
             if (!string.IsNullOrWhiteSpace(keyBox.Text)) saveKey.PerformClick();
             var ai = AiSettings.From(_cfg);
             if (ai.Missing is string miss) { testResult.ForeColor = Theme.Warn; testResult.Text = miss; return; }
-            test.Enabled = false; testResult.ForeColor = Theme.SubText; testResult.Text = "Testando…";
+            test.Enabled = false; testResult.ForeColor = Theme.SubText; testResult.Text = "Testando… (pode levar até 1 minuto)";
             try
             {
-                using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(ai.Provider == AiProvider.Local ? 5 : 1));
+                using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(ai.Provider == AiProvider.Local ? 5 : 2));
                 var answer = await Task.Run(() => AiClient.AskTextAsync(ai, "Responda em português do Brasil, em no máximo 8 palavras.", "Diga que a conexão funcionou.", cts.Token));
                 testResult.ForeColor = Theme.Good; testResult.Text = $"Funcionando ({ai.Display}): {answer}";
             }
-            catch (Exception ex) { testResult.ForeColor = Theme.Danger; testResult.Text = AiClient.FriendlyError(ex, ai); }
+            catch (Exception ex) { AiClient.LogError(ex, ai); testResult.ForeColor = Theme.Danger; testResult.Text = AiClient.FriendlyError(ex, ai); }
             finally { test.Enabled = true; }
         };
 
