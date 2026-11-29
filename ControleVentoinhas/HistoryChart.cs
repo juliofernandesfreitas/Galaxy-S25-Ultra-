@@ -30,13 +30,25 @@ public class History
     /// <summary>Últimos n valores, do mais antigo ao mais recente.</summary>
     public float[] Last(string key, int n)
     {
-        n = Math.Min(n, Count);
-        var res = new float[n];
-        if (!_data.TryGetValue(key, out var arr)) { Array.Fill(res, float.NaN); return res; }
-        for (int i = 0; i < n; i++)
-            res[i] = arr[((_head - n + i) % Capacity + Capacity) % Capacity];
+        var res = new float[Math.Min(n, Count)];
+        CopyLast(key, res);
         return res;
     }
+
+    /// <summary>Copia os últimos dest.Length valores para dest (sem alocar), do mais antigo ao mais recente.</summary>
+    public void CopyLast(string key, Span<float> dest)
+    {
+        int n = Math.Min(dest.Length, Count);
+        if (!_data.TryGetValue(key, out var arr)) { dest.Fill(float.NaN); return; }
+        int start = ((_head - n) % Capacity + Capacity) % Capacity;
+        int first = Math.Min(n, Capacity - start);
+        arr.AsSpan(start, first).CopyTo(dest);
+        arr.AsSpan(0, n - first).CopyTo(dest[first..]);
+    }
+
+    /// <summary>Valor mais recente (NaN se não houver).</summary>
+    public float Latest(string key) =>
+        Count > 0 && _data.TryGetValue(key, out var arr) ? arr[(_head - 1 + Capacity) % Capacity] : float.NaN;
 }
 
 public record ChartSeries(string Key, string Label, Color Color);
@@ -61,6 +73,13 @@ public class HistoryChart : Control
     public int IntervalMs { get; set; } = 1000;
 
     int _mouseX = -1;
+
+    // Reaproveitados entre pinturas (o gráfico redesenha a cada leitura).
+    static readonly Font TitleFont = new("Segoe UI", 10.5f, FontStyle.Bold);
+    static readonly Font SmallFont = new("Segoe UI", 8f);
+    readonly List<(ChartSeries s, float[] vals)> _data = new();
+    readonly Dictionary<string, float[]> _buffers = new();
+    PointF[] _points = Array.Empty<PointF>();
     readonly HashSet<string> _hidden = new();
     readonly List<(Rectangle rect, string key)> _legendHits = new();
 
@@ -78,8 +97,8 @@ public class HistoryChart : Control
         g.Clear(Theme.Surface);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var r = Plot;
-        using var titleFont = new Font("Segoe UI", 10.5f, FontStyle.Bold);
-        using var small = new Font("Segoe UI", 8f);
+        var titleFont = TitleFont;
+        var small = SmallFont;
         using var textB = new SolidBrush(Theme.Text);
         using var subB = new SolidBrush(Theme.SubText);
         using var gridPen = new Pen(Theme.Grid);
@@ -91,8 +110,8 @@ public class HistoryChart : Control
         foreach (var s in Series)
         {
             bool off = _hidden.Contains(s.Key);
-            var vals0 = Source?.Last(s.Key, 1);
-            string cur = vals0 is { Length: 1 } && !float.IsNaN(vals0[0]) ? $" {vals0[0]:0}{Unit}" : "";
+            float last = Source?.Latest(s.Key) ?? float.NaN;
+            string cur = !float.IsNaN(last) ? $" {last:0}{Unit}" : "";
             string text = s.Label + cur;
             var sz = g.MeasureString(text, small);
             using var cb = new SolidBrush(off ? Theme.Grid : s.Color);
@@ -105,11 +124,26 @@ public class HistoryChart : Control
         if (Source == null || Source.Count < 2) { g.DrawString("Coletando dados…", small, subB, r.Left + 10, r.Top + 10); return; }
 
         int n = Math.Min(Samples, Source.Count);
-        var visible = Series.Where(s => !_hidden.Contains(s.Key)).ToList();
-        var data = visible.Select(s => (s, vals: Source.Last(s.Key, n))).ToList();
-        var all = data.SelectMany(d => d.vals).Where(v => !float.IsNaN(v)).ToList();
-        float lo = FixedMin ?? (all.Count > 0 ? all.Min() : 0);
-        float hi = all.Count > 0 ? all.Max() : lo + MinRange;
+        // Busca os valores em buffers reaproveitados e calcula mínimo/máximo numa passada só.
+        _data.Clear();
+        float min = float.PositiveInfinity, max = float.NegativeInfinity;
+        foreach (var s in Series)
+        {
+            if (_hidden.Contains(s.Key)) continue;
+            if (!_buffers.TryGetValue(s.Key, out var buf) || buf.Length != n) _buffers[s.Key] = buf = new float[n];
+            Source.CopyLast(s.Key, buf);
+            foreach (var v in buf)
+            {
+                if (float.IsNaN(v)) continue;
+                if (v < min) min = v;
+                if (v > max) max = v;
+            }
+            _data.Add((s, buf));
+        }
+        bool any = min <= max;
+        float lo = FixedMin ?? (any ? min : 0);
+        float hi = any ? max : lo + MinRange;
+        var data = _data;
         if (hi - lo < MinRange) { float mid = (hi + lo) / 2; lo = FixedMin ?? mid - MinRange / 2; hi = lo + MinRange; }
         float pad = (hi - lo) * 0.08f;
         if (FixedMin == null) lo -= pad;
@@ -136,21 +170,22 @@ public class HistoryChart : Control
         float X(int i) => r.Left + (n <= 1 ? 0 : r.Width * i / (float)(n - 1));
         float Y(float v) => r.Bottom - (v - lo) / (hi - lo) * r.Height;
 
+        if (_points.Length < n) _points = new PointF[n];
         foreach (var (s, vals) in data)
         {
             using var pen = new Pen(s.Color, 2f) { LineJoin = LineJoin.Round };
-            var seg = new List<PointF>();
+            int count = 0;
             for (int i = 0; i < vals.Length; i++)
             {
                 if (float.IsNaN(vals[i]))
                 {
-                    if (seg.Count > 1) g.DrawLines(pen, seg.ToArray());
-                    seg.Clear();
+                    if (count > 1) g.DrawLines(pen, _points.AsSpan(0, count));
+                    count = 0;
                     continue;
                 }
-                seg.Add(new PointF(X(i), Y(vals[i])));
+                _points[count++] = new PointF(X(i), Y(vals[i]));
             }
-            if (seg.Count > 1) g.DrawLines(pen, seg.ToArray());
+            if (count > 1) g.DrawLines(pen, _points.AsSpan(0, count));
         }
 
         // Cursor com valores

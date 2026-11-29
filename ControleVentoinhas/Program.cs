@@ -49,7 +49,7 @@ static class Program
         }
 
         using var hw = new HardwareService();
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => hw.RestoreAll();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => hw.Shutdown();
         Application.ThreadException += (_, e) =>
         {
             hw.RestoreAll();

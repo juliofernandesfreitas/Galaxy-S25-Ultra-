@@ -201,21 +201,15 @@ public class AppConfig
 
     public void Save() => SaveTo(FilePath);
 
-    public void SaveTo(string path)
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            string tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
-            File.Move(tmp, path, true);
-        }
-        catch { }
-    }
+    public void SaveTo(string path) => WriteFile(path, ToJson());
 
-    public static float EvalCurve(List<CurvePoint> curve, float temp)
+    /// <summary>Avalia a curva em qualquer ordem (ordena uma cópia). Use fora do caminho quente.</summary>
+    public static float EvalCurve(List<CurvePoint> curve, float temp) =>
+        EvalSortedCurve(curve.OrderBy(p => p.Temp).ToList(), temp);
+
+    /// <summary>Avalia uma curva já ordenada por temperatura, sem alocar nada.</summary>
+    public static float EvalSortedCurve(List<CurvePoint> pts, float temp)
     {
-        var pts = curve.OrderBy(p => p.Temp).ToList();
         if (pts.Count == 0) return 100;
         if (temp <= pts[0].Temp) return pts[0].Percent;
         if (temp >= pts[^1].Temp) return pts[^1].Percent;
@@ -230,4 +224,72 @@ public class AppConfig
         }
         return pts[^1].Percent;
     }
+
+    internal string ToJson() => JsonSerializer.Serialize(this, JsonOpts);
+
+    internal static void WriteFile(string path, string json)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, path, true);
+        }
+        catch { }
+    }
+}
+
+/// <summary>
+/// Junta várias mudanças seguidas (arrastar a curva, digitar o nome, mexer no slider) numa gravação só
+/// do config.json, alguns instantes depois da última mudança. A gravação no disco é feita fora da thread da interface.
+/// </summary>
+public sealed class ConfigSaver : IDisposable
+{
+    readonly AppConfig _cfg;
+    readonly System.Windows.Forms.Timer _timer;
+    readonly object _fileLock = new();
+    Task _pending = Task.CompletedTask;
+
+    public ConfigSaver(AppConfig cfg, int delayMs = 1500)
+    {
+        _cfg = cfg;
+        _timer = new System.Windows.Forms.Timer { Interval = delayMs };
+        _timer.Tick += (_, _) => { _timer.Stop(); SaveInBackground(); };
+    }
+
+    public bool HasPending => _timer.Enabled;
+
+    /// <summary>Agenda uma gravação; chamadas seguidas reiniciam a espera.</summary>
+    public void Request()
+    {
+        _timer.Stop();
+        _timer.Start();
+    }
+
+    /// <summary>Descarta a gravação agendada (ex.: depois de apagar ou importar o arquivo).</summary>
+    public void Cancel() => _timer.Stop();
+
+    /// <summary>Grava agora, esperando terminar. Usar antes de sair ou reiniciar.</summary>
+    public void Flush()
+    {
+        _timer.Stop();
+        string json = _cfg.ToJson();
+        try { _pending.Wait(3000); } catch { }
+        lock (_fileLock) AppConfig.WriteFile(AppConfig.FilePath, json);
+    }
+
+    void SaveInBackground()
+    {
+        // Serializa aqui (thread da interface, onde a config é alterada) e grava no disco em segundo plano.
+        string json = _cfg.ToJson();
+        var prev = _pending;
+        _pending = Task.Run(() =>
+        {
+            try { prev.Wait(); } catch { }
+            lock (_fileLock) AppConfig.WriteFile(AppConfig.FilePath, json);
+        });
+    }
+
+    public void Dispose() => _timer.Dispose();
 }

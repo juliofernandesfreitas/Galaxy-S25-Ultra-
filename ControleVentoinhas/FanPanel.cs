@@ -157,7 +157,7 @@ public class FanPanel : Panel
         };
         _curve.CurveChanged += (_, _) => _save();
         _hide.Click += (_, _) => HideRequested?.Invoke(this, EventArgs.Empty);
-        _identify.Click += (_, _) => _fan.IdentifyUntil = DateTime.Now.AddSeconds(5);
+        _identify.Click += (_, _) => _hw.Identify(_fan);
         _advBtn.Click += (_, _) => { _advOpen = !_advOpen; UpdateSections(); };
 
         void Adv(NumericUpDown n, Action<float> set) =>
@@ -192,7 +192,7 @@ public class FanPanel : Panel
         _track.Minimum = hwMin; _manualNum.Minimum = hwMin;
         _track.Value = (int)Math.Clamp(s.ManualPercent, hwMin, 100);
         _manualNum.Value = _track.Value;
-        _source.SelectedItem = _hw.Temps.FirstOrDefault(t => t.Id == s.TempSource);
+        _source.SelectedItem = _hw.FindTemp(s.TempSource);
         _curve.MinPercent = Math.Max(s.MinPercent, _fan.HwMin);
         _curve.Points = s.Curve;
         _min.Value = (decimal)Math.Clamp(s.MinPercent, 0, 100);
@@ -230,32 +230,41 @@ public class FanPanel : Panel
         Height = _body.PreferredSize.Height + 22;
     }
 
-    public void RefreshReadings()
+    /// <summary>Mostra a leitura mais recente desta ventoinha (vinda da thread de hardware).</summary>
+    public void RefreshReadings(HardwareSnapshot snap)
     {
-        float? rpm = _fan.Rpm;
-        _rpm.Text = rpm is null ? "—" : $"{rpm:0} RPM";
+        var r = snap.Fans[_fan.Index];
+        float? rpm = r.Rpm;
+        SetText(_rpm, rpm is null ? "—" : $"{rpm:0} RPM");
         _rpm.ForeColor = rpm is null or < 1 ? Theme.SubText : Theme.Text;
-        _pct.Text = _fan.Applied is float a ? $"{a:0}%" : _fan.ControlSensor.Value is float v ? $"{v:0}% (BIOS)" : "";
-        _status.Text = _fan.Status;
-        _status.ForeColor = _fan.Alert ? Theme.Danger : Theme.SubText;
+        SetText(_pct, r.Applied is float a ? $"{a:0}%" : r.ControlPercent is float v ? $"{v:0}% (BIOS)" : "");
+        SetText(_status, r.Status);
+        _status.ForeColor = r.Alert ? Theme.Danger : Theme.SubText;
         if (_curve.Visible)
-            _curve.SetLive(_hw.ReadTemp(S.TempSource), _fan.Applied);
-        var state = (_fan.Alert, _fan.Applied != null);
+            _curve.SetLive(snap.ReadTemp(S.TempSource), r.Applied);
+        var state = (r.Alert, r.Applied != null);
         if (state != _lastState) { _lastState = state; Invalidate(false); }
     }
 
-    (bool, bool) _lastState;
+    // Trocar o texto de um Label AutoSize refaz o layout; só troca quando muda.
+    static void SetText(Label l, string text)
+    {
+        if (l.Text != text) l.Text = text;
+    }
+
+    (bool alert, bool controlled) _lastState;
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using var pen = new Pen(_fan.Alert ? Theme.Danger : Theme.Border, _fan.Alert ? 2f : 1f);
+        var (alert, controlled) = _lastState;
+        using var pen = new Pen(alert ? Theme.Danger : Theme.Border, alert ? 2f : 1f);
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
         using var path = Rounded(r, 8);
         g.DrawPath(pen, path);
-        using var acc = new SolidBrush(_fan.Applied != null ? Theme.Accent : Theme.Border);
+        using var acc = new SolidBrush(controlled ? Theme.Accent : Theme.Border);
         g.FillRectangle(acc, 1, 10, 3, Height - 20);
     }
 

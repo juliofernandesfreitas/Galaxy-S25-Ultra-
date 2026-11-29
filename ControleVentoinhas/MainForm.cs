@@ -11,9 +11,11 @@ public class MainForm : Form
     readonly AppConfig _cfg;
     readonly HardwareService _hw;
     readonly bool _startHidden;
-    bool _allowShow, _exiting, _closeTipShown;
+    bool _allowShow, _exiting, _closeTipShown, _noSave;
 
-    readonly System.Windows.Forms.Timer _timer = new();
+    readonly ConfigSaver _saver;
+    int _uiPending;
+    readonly Dictionary<string, float?> _sample = new();
     readonly NotifyIcon _tray = new();
     readonly History _history = new();
     readonly List<FanPanel> _panels = new();
@@ -41,6 +43,7 @@ public class MainForm : Form
     public MainForm(AppConfig cfg, HardwareService hw, bool startHidden, string? startPage = null)
     {
         _cfg = cfg; _hw = hw; _startHidden = startHidden;
+        _saver = new ConfigSaver(cfg);
         Text = "Controle de Ventoinhas";
         Font = new Font("Segoe UI", 9f);
         ClientSize = new Size(760, 820);
@@ -59,22 +62,43 @@ public class MainForm : Form
         Shown += (_, _) => ActiveControl = null;
 
         BuildTray();
-        _hw.SafetyTriggered += () =>
+        // Estes eventos chegam pela thread de hardware: passam para a thread da interface com BeginInvoke.
+        _hw.SafetyTriggered += () => OnUi(() =>
         {
             if (_cfg.NotifyHighTemp)
                 _tray.ShowBalloonTip(5000, "Temperatura alta!", $"Passou de {_cfg.SafetyTemp:0} °C. Todas as ventoinhas foram para 100%.", ToolTipIcon.Warning);
-        };
-        _hw.FanStopped += f =>
+        });
+        _hw.FanStopped += f => OnUi(() =>
         {
             if (_cfg.NotifyFanStop)
                 _tray.ShowBalloonTip(5000, "Ventoinha parada?", $"\"{f.Info.Name}\" deveria estar girando, mas está em 0 RPM.", ToolTipIcon.Warning);
-        };
+        });
+        _hw.Updated += OnHardwareUpdated;
 
-        _timer.Interval = _cfg.IntervalMs;
-        _timer.Tick += (_, _) => Tick();
-        _timer.Start();
-        SystemEvents.SessionEnding += (_, _) => _hw.RestoreAll();
-        Tick();
+        SystemEvents.SessionEnding += (_, _) => { _saver.Flush(); _hw.Shutdown(); };
+        RefreshUi(_hw.Latest, pushHistory: false);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        // Só começa a ler o hardware quando já dá para mandar as leituras para a janela.
+        _hw.Start(ControlPlan.From(_cfg, _hw.Fans));
+    }
+
+    /// <summary>
+    /// Chamar depois de qualquer mudança na configuração: entrega a nova config para a thread
+    /// de hardware (efeito imediato) e agenda a gravação do config.json.
+    /// </summary>
+    public void ConfigChanged()
+    {
+        _hw.Publish(ControlPlan.From(_cfg, _hw.Fans));
+        _saver.Request();
+    }
+
+    void OnUi(Action a)
+    {
+        try { if (IsHandleCreated && !IsDisposed) BeginInvoke(a); } catch { }
     }
 
     // ================= Barra superior =================
@@ -152,7 +176,7 @@ public class MainForm : Form
             if (_cfg.Profiles.Any(p => p.Name == name)) { Warn("Já existe um perfil com esse nome."); return; }
             _cfg.Active.Name = name.Trim();
             _cfg.ActiveProfile = name.Trim();
-            _cfg.Save(); RefreshProfiles();
+            ConfigChanged(); RefreshProfiles();
         };
         del.Click += (_, _) =>
         {
@@ -166,7 +190,6 @@ public class MainForm : Form
             _hw.Paused = _pause.Checked;
             _pause.Text = _pause.Checked ? "▶ Retomar" : "⏸ Pausar";
             _pause.BackColor = _pause.Checked ? Theme.Warn : Theme.Bar;
-            Tick();
         };
     }
 
@@ -183,10 +206,9 @@ public class MainForm : Form
     {
         _cfg.ActiveProfile = name;
         foreach (var f in _hw.Fans) AppConfig.SettingsIn(_cfg.Active, f.Id);
-        _cfg.Save();
+        ConfigChanged();
         RefreshProfiles();
         foreach (var p in _panels) p.Reload();
-        Tick();
     }
 
     void ShowPage(string name)
@@ -228,15 +250,15 @@ public class MainForm : Form
 
         foreach (var fan in _hw.Fans)
         {
-            var p = new FanPanel(fan, _hw, _cfg, _cfg.Save) { Margin = new Padding(0, 0, 0, 12) };
-            p.HideRequested += (_, _) => { fan.Info.Visible = !fan.Info.Visible; _cfg.Save(); p.Reload(); RefreshVisibility(); };
+            var p = new FanPanel(fan, _hw, _cfg, ConfigChanged) { Margin = new Padding(0, 0, 0, 12) };
+            p.HideRequested += (_, _) => { fan.Info.Visible = !fan.Info.Visible; ConfigChanged(); p.Reload(); RefreshVisibility(); };
             p.SettingsCopied += (_, _) => { foreach (var o in _panels) o.Reload(); };
             _panels.Add(p);
             _fanList.Controls.Add(p);
         }
         foreach (var p in _panels) p.SetCopyTargets(_hw.Fans);
         _fanList.Resize += (_, _) => FitPanels();
-        _showHidden.CheckedChanged += (_, _) => { _cfg.ShowHidden = _showHidden.Checked; _cfg.Save(); RefreshVisibility(); };
+        _showHidden.CheckedChanged += (_, _) => { _cfg.ShowHidden = _showHidden.Checked; _saver.Request(); RefreshVisibility(); };
         RefreshVisibility();
     }
 
@@ -265,7 +287,7 @@ public class MainForm : Form
         int[] mins = { 1, 2, 5, 10, 30, 60 };
         foreach (var m in mins) win.Items.Add($"{m} min");
         win.SelectedIndex = Math.Max(0, Array.IndexOf(mins, _cfg.ChartMinutes));
-        win.SelectedIndexChanged += (_, _) => { _cfg.ChartMinutes = mins[win.SelectedIndex]; _cfg.Save(); UpdateChartWindow(); };
+        win.SelectedIndexChanged += (_, _) => { _cfg.ChartMinutes = mins[win.SelectedIndex]; _saver.Request(); UpdateChartWindow(); };
         bar.Controls.Add(new Label { Text = "Mostrar os últimos:", AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 8, 0, 0) });
         bar.Controls.Add(win);
         bar.Controls.Add(new Label { Text = "Clique na legenda para esconder/mostrar uma linha. Passe o mouse para ver os valores.", AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(16, 8, 0, 0) });
@@ -298,7 +320,7 @@ public class MainForm : Form
             new("gpu", "GPU", Theme.Series[1]),
         };
         int i = 2;
-        foreach (var t in _hw.Temps.Where(t => t.Sensor != null && t.Label.StartsWith("Placa-mãe")).Take(3))
+        foreach (var t in _hw.ChartTemps)
             _tempChart.Series.Add(new("t:" + t.Id, t.Label.Replace("Placa-mãe: Temperature ", "Placa "), Theme.Series[i++ % Theme.Series.Length]));
         _rpmChart.Series = _hw.Fans.Where(f => f.RpmSensor != null && (f.Info.Visible || _showHidden.Checked))
             .Select((f, k) => new ChartSeries("rpm:" + f.Id, f.Info.Name, Theme.Series[k % Theme.Series.Length])).ToList();
@@ -340,13 +362,13 @@ public class MainForm : Form
         var theme = Combo(new[] { "Igual ao Windows", "Claro", "Escuro" }, (int)_cfg.Theme);
         theme.SelectedIndexChanged += (_, _) =>
         {
-            _cfg.Theme = (ThemeMode)theme.SelectedIndex; _cfg.Save();
+            _cfg.Theme = (ThemeMode)theme.SelectedIndex; _saver.Request();
             if (MessageBox.Show(this, "O tema muda depois de reiniciar o programa. Reiniciar agora?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 Restart();
         };
         RowOf("Tema", theme);
         var tray = Combo(new[] { "Ícone de ventoinha", "Temperatura da CPU", "Temperatura da GPU", "A maior temperatura" }, (int)_cfg.TrayIcon);
-        tray.SelectedIndexChanged += (_, _) => { _cfg.TrayIcon = (TrayIconMode)tray.SelectedIndex; _cfg.Save(); _lastTrayKey = ""; Tick(); };
+        tray.SelectedIndexChanged += (_, _) => { _cfg.TrayIcon = (TrayIconMode)tray.SelectedIndex; _saver.Request(); _lastTrayKey = ""; RefreshUi(_hw.Latest, pushHistory: false); };
         RowOf("Ícone perto do relógio mostra", tray);
 
         Section("Funcionamento");
@@ -354,8 +376,8 @@ public class MainForm : Form
         var interval = Combo(new[] { "0,5 segundo", "1 segundo", "2 segundos", "3 segundos" }, Array.IndexOf(intervals, _cfg.IntervalMs));
         interval.SelectedIndexChanged += (_, _) =>
         {
-            _cfg.IntervalMs = intervals[interval.SelectedIndex]; _cfg.Save();
-            _timer.Interval = _cfg.IntervalMs; UpdateChartWindow();
+            _cfg.IntervalMs = intervals[interval.SelectedIndex];
+            ConfigChanged(); UpdateChartWindow();
         };
         RowOf("Atualizar a cada", interval);
         var auto = new CheckBox { Text = "Iniciar junto com o Windows (escondido perto do relógio)", AutoSize = true };
@@ -369,18 +391,18 @@ public class MainForm : Form
 
         Section("Segurança");
         var safety = new NumericUpDown { Minimum = 60, Maximum = 100, Width = 70, Value = (decimal)Math.Clamp(_cfg.SafetyTemp, 60, 100) };
-        safety.ValueChanged += (_, _) => { _cfg.SafetyTemp = (float)safety.Value; _cfg.Save(); };
+        safety.ValueChanged += (_, _) => { _cfg.SafetyTemp = (float)safety.Value; ConfigChanged(); };
         RowOf("Tudo em 100% acima de", safety, "°C (CPU ou GPU)");
         var hyst = new NumericUpDown { Minimum = 2, Maximum = 20, Width = 70, Value = (decimal)Math.Clamp(_cfg.SafetyHysteresis, 2, 20) };
-        hyst.ValueChanged += (_, _) => { _cfg.SafetyHysteresis = (float)hyst.Value; _cfg.Save(); };
+        hyst.ValueChanged += (_, _) => { _cfg.SafetyHysteresis = (float)hyst.Value; ConfigChanged(); };
         RowOf("Voltar ao normal quando cair", hyst, "°C abaixo do limite");
 
         Section("Notificações");
         var nHot = new CheckBox { Text = "Avisar quando a temperatura passar do limite", AutoSize = true, Checked = _cfg.NotifyHighTemp };
-        nHot.CheckedChanged += (_, _) => { _cfg.NotifyHighTemp = nHot.Checked; _cfg.Save(); };
+        nHot.CheckedChanged += (_, _) => { _cfg.NotifyHighTemp = nHot.Checked; _saver.Request(); };
         RowOf("Temperatura alta", nHot);
         var nStop = new CheckBox { Text = "Avisar se uma ventoinha parar de girar", AutoSize = true, Checked = _cfg.NotifyFanStop };
-        nStop.CheckedChanged += (_, _) => { _cfg.NotifyFanStop = nStop.Checked; _cfg.Save(); };
+        nStop.CheckedChanged += (_, _) => { _cfg.NotifyFanStop = nStop.Checked; _saver.Request(); };
         RowOf("Ventoinha parada", nStop);
 
         Section("Backup");
@@ -398,13 +420,16 @@ public class MainForm : Form
             using var d = new OpenFileDialog { Filter = "Configuração (*.json)|*.json" };
             if (d.ShowDialog(this) != DialogResult.OK) return;
             if (AppConfig.LoadFrom(d.FileName) == null) { Warn("Esse arquivo não é uma configuração válida."); return; }
+            // Sem gravar a config atual por cima do arquivo importado.
+            _saver.Cancel();
             File.Copy(d.FileName, AppConfig.FilePath, true);
-            Restart();
+            Restart(skipSave: true);
         };
         folder.Click += (_, _) => Process.Start("explorer.exe", AppConfig.Folder);
         reset.Click += (_, _) =>
         {
             if (MessageBox.Show(this, "Apagar todos os perfis, nomes e ajustes e voltar ao padrão?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            _saver.Cancel();
             try { File.Delete(AppConfig.FilePath); } catch { }
             _exiting = true;
             Restart(skipSave: true);
@@ -460,8 +485,9 @@ public class MainForm : Form
 
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
 
-    void UpdateTrayIcon(float? cpu, float? gpu)
+    void UpdateTrayIcon(HardwareSnapshot snap)
     {
+        float? cpu = snap.Cpu, gpu = snap.Gpu;
         float? v = _cfg.TrayIcon switch
         {
             TrayIconMode.TemperaturaCpu => cpu,
@@ -469,7 +495,7 @@ public class MainForm : Form
             TrayIconMode.MaiorTemperatura => cpu is null ? gpu : gpu is null ? cpu : Math.Max(cpu.Value, gpu.Value),
             _ => null
         };
-        string key = _cfg.TrayIcon == TrayIconMode.Ventoinha || v is null ? "fan" : $"{v:0}|{_hw.SafetyActive}|{_hw.Paused}";
+        string key = _cfg.TrayIcon == TrayIconMode.Ventoinha || v is null ? "fan" : $"{v:0}|{snap.SafetyActive}|{snap.Paused}";
         if (key == _lastTrayKey) return;
         _lastTrayKey = key;
 
@@ -483,7 +509,7 @@ public class MainForm : Form
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                var bg = _hw.Paused ? Color.FromArgb(120, 120, 120) : _hw.SafetyActive ? Color.FromArgb(210, 40, 40) : Theme.Heat(v) == Theme.Good ? Color.FromArgb(25, 130, 65) : Theme.Heat(v) == Theme.Warn ? Color.FromArgb(215, 120, 0) : Color.FromArgb(200, 40, 40);
+                var bg = snap.Paused ? Color.FromArgb(120, 120, 120) : snap.SafetyActive ? Color.FromArgb(210, 40, 40) : Theme.Heat(v) == Theme.Good ? Color.FromArgb(25, 130, 65) : Theme.Heat(v) == Theme.Warn ? Color.FromArgb(215, 120, 0) : Color.FromArgb(200, 40, 40);
                 using var bb = new SolidBrush(bg);
                 using var path = new GraphicsPath();
                 int d = sz / 3;
@@ -506,31 +532,54 @@ public class MainForm : Form
 
     // ================= Atualização =================
 
-    void Tick()
+    /// <summary>Chamado na thread de hardware a cada leitura. Junta as atualizações: no máximo uma pendente na fila da interface.</summary>
+    void OnHardwareUpdated(HardwareSnapshot _)
     {
-        try { _hw.Update(_cfg); } catch { }
-        float? c = _hw.CpuTemp?.Value, g = _hw.GpuTemp?.Value;
+        if (Interlocked.Exchange(ref _uiPending, 1) == 1) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                Volatile.Write(ref _uiPending, 0);
+                RefreshUi(_hw.Latest, pushHistory: true);
+            });
+        }
+        catch { Volatile.Write(ref _uiPending, 0); }
+    }
 
-        var sample = new Dictionary<string, float?> { ["cpu"] = c, ["gpu"] = g };
-        foreach (var t in _hw.Temps.Where(t => t.Sensor != null)) sample["t:" + t.Id] = t.Sensor!.Value;
-        foreach (var f in _hw.Fans) sample["rpm:" + f.Id] = f.Rpm;
-        _history.Push(sample);
+    string _lastTip = "";
+
+    /// <summary>Mostra uma leitura na tela. Não toca no hardware (isso é feito na thread de hardware).</summary>
+    void RefreshUi(HardwareSnapshot snap, bool pushHistory)
+    {
+        float? c = snap.Cpu, g = snap.Gpu;
+
+        if (pushHistory)
+        {
+            _sample.Clear();
+            _sample["cpu"] = c;
+            _sample["gpu"] = g;
+            foreach (var t in _hw.ChartTemps) _sample["t:" + t.Id] = snap.Temps.GetValueOrDefault(t.Id);
+            foreach (var f in snap.Fans) _sample["rpm:" + f.Id] = f.Rpm;
+            _history.Push(_sample);
+        }
 
         string cs = c is null ? "—" : $"{c:0} °C", gs = g is null ? "—" : $"{g:0} °C";
-        string tip = $"CPU {cs} · GPU {gs} · {_cfg.ActiveProfile}" + (_hw.Paused ? " (pausado)" : "") + (_hw.SafetyActive ? " · SEGURANÇA" : "");
-        _tray.Text = tip.Length > 127 ? tip[..127] : tip;
-        UpdateTrayIcon(c, g);
+        string tip = $"CPU {cs} · GPU {gs} · {_cfg.ActiveProfile}" + (snap.Paused ? " (pausado)" : "") + (snap.SafetyActive ? " · SEGURANÇA" : "");
+        if (tip.Length > 127) tip = tip[..127];
+        if (tip != _lastTip) { _tray.Text = tip; _lastTip = tip; }
+        UpdateTrayIcon(snap);
 
         if (!Visible || WindowState == FormWindowState.Minimized) return;
         _cpu.Text = $"CPU {cs}";
         _gpu.Text = $"GPU {gs}";
         _cpu.ForeColor = Theme.Heat(c); _gpu.ForeColor = Theme.Heat(g);
-        if (_hw.SafetyActive) { _badge.Text = "⚠ TEMPERATURA ALTA · TUDO EM 100%"; _badge.BackColor = Theme.Danger; _badge.Visible = true; }
-        else if (_hw.Paused) { _badge.Text = "⏸ PAUSADO · BIOS NO CONTROLE"; _badge.BackColor = Theme.Warn; _badge.Visible = true; }
+        if (snap.SafetyActive) { _badge.Text = "⚠ TEMPERATURA ALTA · TUDO EM 100%"; _badge.BackColor = Theme.Danger; _badge.Visible = true; }
+        else if (snap.Paused) { _badge.Text = "⏸ PAUSADO · BIOS NO CONTROLE"; _badge.BackColor = Theme.Warn; _badge.Visible = true; }
         else _badge.Visible = false;
 
         if (_pages["Ventoinhas"].page.Visible)
-            foreach (var p in _panels) if (p.Visible) p.RefreshReadings();
+            foreach (var p in _panels) if (p.Visible) p.RefreshReadings(snap);
         if (_pages["Gráficos"].page.Visible) { _tempChart.Invalidate(); _rpmChart.Invalidate(); }
     }
 
@@ -545,12 +594,14 @@ public class MainForm : Form
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
         FitPanels();
-        Tick();
+        RefreshUi(_hw.Latest, pushHistory: false);
     }
 
     void Restart(bool skipSave = false)
     {
-        if (!skipSave) _cfg.Save();
+        // Grava antes de abrir a nova instância, senão ela pode ler o arquivo antigo.
+        if (!skipSave) _saver.Flush(); else _saver.Cancel();
+        _noSave = true;
         Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--reiniciar") { UseShellExecute = false });
         ExitApp();
     }
@@ -558,8 +609,7 @@ public class MainForm : Form
     void ExitApp()
     {
         _exiting = true;
-        _timer.Stop();
-        _hw.RestoreAll();
+        _hw.Shutdown();
         _tray.Visible = false;
         Close();
         Application.Exit();
@@ -590,8 +640,8 @@ public class MainForm : Form
             }
             return;
         }
-        _timer.Stop();
-        _hw.RestoreAll();
+        if (_noSave) _saver.Cancel(); else _saver.Flush();
+        _hw.Shutdown();
         _tray.Visible = false;
         base.OnFormClosing(e);
     }
