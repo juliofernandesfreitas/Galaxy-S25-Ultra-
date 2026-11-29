@@ -18,7 +18,7 @@ public class FanPanel : Card
     readonly FanBadge _badge = new() { Location = new Point(0, 2) };
     readonly TextBox _name = new() { Width = 220, Font = Ui.Semi(12f), BorderStyle = BorderStyle.None, Location = new Point(52, 3) };
     readonly Label _sub = new() { AutoSize = true, Font = Ui.F(8.5f), Location = new Point(53, 26) };
-    readonly Label _rpm = new() { AutoSize = true, Font = Ui.Semi(17f), TextAlign = ContentAlignment.MiddleRight };
+    readonly Label _rpm = new() { AutoSize = true, Font = Ui.Mono(17f), TextAlign = ContentAlignment.MiddleRight };
     readonly Pill _status = new();
     readonly PercentBar _bar = new() { Height = 6, Margin = new Padding(0, 6, 0, 10) };
 
@@ -69,7 +69,7 @@ public class FanPanel : Card
     {
         _fan = fan; _hw = hw; _cfg = cfg; _save = save;
         Radius = 14;
-        Stripe = FanAccent; Glow = FanAccent; _badge.Tint = FanAccent;
+        Stripe = FanAccent; _badge.Tint = FanAccent; _bar.HeatColors = false; _bar.Tint = FanAccent;
         _mode.ItemColors = new[] { Theme.ModeAuto, Theme.ModeManual, Theme.ModeCurve };
         ForeColor = Theme.Text;
         Font = Ui.F(9f);
@@ -478,13 +478,13 @@ public class FanBadge : Control
         var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
         using (var path = Ui.Round(r, 12))
         {
-            if (_on) { using var lg = new LinearGradientBrush(r, Theme.Mix(Tint, Color.White, .12f), Theme.Mix(Tint, Color.Black, .28f), 45f); g.FillPath(lg, path); }
-            else { using var b = new SolidBrush(Theme.Surface2); g.FillPath(b, path); }
+            using (var b = new SolidBrush(Theme.Mix(Theme.Surface2, Tint, Theme.Dark ? .10f : .08f))) g.FillPath(b, path);
+            using (var bp = new Pen(Theme.Alpha(Tint, 90))) g.DrawPath(bp, path);
         }
         var st = g.Save();
         g.TranslateTransform(Width / 2f, Height / 2f);
         g.RotateTransform(_angle);
-        Ui.DrawIcon(g, Icon2.Fan, new RectangleF(-11, -11, 22, 22), _on ? Color.White : Theme.SubText);
+        Ui.DrawIcon(g, Icon2.Fan, new RectangleF(-11, -11, 22, 22), Tint);
         g.Restore(st);
     }
 

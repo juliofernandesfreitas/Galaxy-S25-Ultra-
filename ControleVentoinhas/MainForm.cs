@@ -27,7 +27,7 @@ public class MainForm : Form, IRemoteHost
     readonly NiceButton _ai = new("Assistente IA", NiceButton.Kind.Primary, Icon2.Spark);
 
     // Cabeçalho
-    readonly Label _title = new() { AutoSize = true, Font = Ui.Semi(17f), Margin = new Padding(0) };
+    readonly Label _title = new() { AutoSize = true, Font = Ui.F(18f, FontStyle.Bold), Margin = new Padding(0) };
     readonly Label _subtitle = new() { AutoSize = true, Font = Ui.F(9f), Margin = new Padding(2, 0, 0, 0) };
     readonly Gauge _gCpu = new() { Caption = "CPU" }, _gGpu = new() { Caption = "GPU" }, _gBoard = new() { Caption = "PLACA" };
     readonly Pill _status = new();
@@ -53,8 +53,8 @@ public class MainForm : Form, IRemoteHost
         _sessions = new SessionController(_cfg, _hw);
         Text = "Central do PC";
         Font = Ui.F(9f);
-        ClientSize = new Size(1060, 780);
-        MinimumSize = new Size(900, 600);
+        ClientSize = new Size(1280, 820);
+        MinimumSize = new Size(1060, 640);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Theme.Back;
         ForeColor = Theme.Text;
@@ -171,7 +171,7 @@ public class MainForm : Form, IRemoteHost
 
     void BuildLayout()
     {
-        var side = new Panel { Dock = DockStyle.Left, Width = 224, BackColor = Theme.Sidebar, Padding = new Padding(14, 16, 14, 16) };
+        var side = new Panel { Dock = DockStyle.Left, Width = 256, BackColor = Theme.Sidebar, Padding = new Padding(14, 16, 14, 16) };
         side.Paint += (_, e) => { using var p = new Pen(Theme.Border); e.Graphics.DrawLine(p, side.Width - 1, 0, side.Width - 1, side.Height); };
 
         // Logo
@@ -199,7 +199,7 @@ public class MainForm : Form, IRemoteHost
         var nav = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Sidebar, Padding = new Padding(0, 10, 0, 0) };
         foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Overclock", Icon2.Bolt), ("Configurações", Icon2.Gear) })
         {
-            var b = new NavItem(name, icon) { Width = 196, Tint = NavTint(name) };
+            var b = new NavItem(name, icon) { Width = 226, Tint = NavTint(name) };
             b.Click += (_, _) => ShowPage(name);
             nav.Controls.Add(b);
             _pages[name] = (b, null!);
@@ -208,7 +208,7 @@ public class MainForm : Form, IRemoteHost
         // Parte de baixo: perfil, assistente, pausar
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Sidebar };
         var cap = new Label { Text = "PERFIL ATIVO", AutoSize = true, Font = Ui.Semi(7.5f), ForeColor = Theme.SubText, Margin = new Padding(2, 0, 0, 6) };
-        _profile.Width = 196; _profile.Margin = new Padding(0, 0, 0, 6);
+        _profile.Width = 226; _profile.Margin = new Padding(0, 0, 0, 6);
         _profile.BackColor = Theme.Surface2; _profile.ForeColor = Theme.Text; _profile.Font = Ui.F(9.5f);
         var tools = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 14), BackColor = Theme.Sidebar };
         var add = new NiceButton("Novo", NiceButton.Kind.Ghost, Icon2.Plus) { Font = Ui.F(8.5f), Height = 28 };
@@ -216,8 +216,8 @@ public class MainForm : Form, IRemoteHost
         var del = new NiceButton("", NiceButton.Kind.Ghost, Icon2.Trash) { Height = 28 };
         foreach (var b in new[] { add, ren, del }) b.Margin = new Padding(0, 0, 2, 0);
         tools.Controls.AddRange(new Control[] { add, ren, del });
-        _ai.Width = 196; _ai.Height = 38; _ai.Radius = 10; _ai.Margin = new Padding(0, 0, 0, 8);
-        _pause.Width = 196; _pause.Height = 34; _pause.Margin = new Padding(0);
+        _ai.Width = 226; _ai.Height = 38; _ai.Radius = 10; _ai.Margin = new Padding(0, 0, 0, 8);
+        _pause.Width = 226; _pause.Height = 34; _pause.Margin = new Padding(0);
         var ver = new Label { Text = $"Central do PC · versão {AppInfo.Version}", AutoSize = true, Font = Ui.F(7.75f), ForeColor = Theme.SubText, Margin = new Padding(2, 10, 0, 0) };
         bottom.Controls.AddRange(new Control[] { cap, _profile, tools, _ai, _pause, ver });
         var tip = new ToolTip();
@@ -231,23 +231,31 @@ public class MainForm : Form, IRemoteHost
         side.Controls.Add(brand);
         side.Controls.Add(bottom);
 
-        // Cabeçalho com medidores
-        var header = new Panel { Dock = DockStyle.Top, Height = 132, BackColor = Theme.Back, Padding = new Padding(24, 18, 24, 6) };
-        var titles = new FlowLayoutPanel { Dock = DockStyle.Left, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Back };
+        // Cabeçalho: título + cartão com os três medidores
+        var header = new Panel { Dock = DockStyle.Top, Height = 292, BackColor = Theme.Back, Padding = new Padding(24, 18, 24, 14) };
+        header.Paint += (_, e) => { using var p = new Pen(Theme.Border); e.Graphics.DrawLine(p, 0, header.Height - 1, header.Width, header.Height - 1); };
+        var titles = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Back };
         _subtitle.ForeColor = Theme.SubText;
         _status.Margin = new Padding(2, 10, 0, 0);
         titles.Controls.AddRange(new Control[] { _title, _subtitle, _status });
-        var gauges = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false, BackColor = Theme.Back };
+        var gaugeCard = new Card { Size = new Size(746, 152), Padding = new Padding(16, 12, 16, 12), Location = new Point(24, 126) };
+        var gaugeRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = Theme.Surface };
+        for (int i = 0; i < 3; i++) gaugeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3f));
+        gaugeRow.Paint += (_, e) =>
+        {
+            using var p = new Pen(Theme.Border);
+            for (int i = 1; i < 3; i++) { int x = gaugeRow.Width * i / 3; e.Graphics.DrawLine(p, x, 18, x, gaugeRow.Height - 18); }
+        };
+        int col = 0;
         foreach (var (g, tint) in new[] { (_gCpu, Theme.Cpu), (_gGpu, Theme.Gpu), (_gBoard, Theme.Board) })
         {
-            g.Tint = tint;
-            var card = new Card { Size = new Size(112, 106), Padding = new Padding(6, 6, 6, 6), Margin = new Padding(10, 0, 0, 0), Glow = tint, Stripe = tint };
-            g.Dock = DockStyle.Fill; g.BackColor = Theme.Surface;
-            card.Controls.Add(g);
-            gauges.Controls.Add(card);
+            g.Tint = tint; g.BackColor = Theme.Surface;
+            g.Size = new Size(210, 116); g.Anchor = AnchorStyles.None; g.Margin = new Padding(0);
+            gaugeRow.Controls.Add(g, col++, 0);
         }
+        gaugeCard.Controls.Add(gaugeRow);
+        header.Controls.Add(gaugeCard);
         header.Controls.Add(titles);
-        header.Controls.Add(gauges);
 
         var main = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Back };
         main.Controls.Add(_content);
@@ -295,7 +303,7 @@ public class MainForm : Form, IRemoteHost
         _pause.Text = paused ? "Retomar controle" : "Pausar";
         _pause.Glyph = paused ? Icon2.Play : Icon2.Pause;
         _pause.Style = paused ? NiceButton.Kind.Danger : NiceButton.Kind.Secondary;
-        _pause.Width = 196;
+        _pause.Width = 226;
         _pause.Invalidate();
     }
 
@@ -317,10 +325,18 @@ public class MainForm : Form, IRemoteHost
         foreach (var p in _panels) p.Reload();
     }
 
+    static string ShortName(string label)
+    {
+        var s = label.Replace("Placa-mãe: ", "");
+        int p = s.IndexOf(" (");
+        if (p > 0) s = s[..p];
+        return s.Length > 16 ? s[..16] : s;
+    }
+
     static Color NavTint(string page) => page switch
     {
-        "Ventoinhas" => Theme.Blue, "Gráficos" => Theme.Teal, "Sensores" => Theme.Orange,
-        "Sessões" => Theme.Red, "Overclock" => Theme.Yellow, _ => Theme.Slate
+        "Ventoinhas" => Theme.Sky, "Gráficos" => Theme.Blue, "Sensores" => Theme.Orange,
+        "Sessões" => Theme.Lime, "Overclock" => Theme.Yellow, _ => Theme.Slate
     };
 
     void ShowPage(string name)
@@ -498,11 +514,11 @@ public class MainForm : Form, IRemoteHost
         TableLayoutPanel Section(string title, string hint)
         {
             var sc = sectionColors[sectionNo++ % sectionColors.Length];
-            var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(20, 16, 20, 14), Margin = new Padding(0, 0, 0, 14), Stripe = sc, Glow = sc };
+            var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(20, 16, 20, 14), Margin = new Padding(0, 0, 0, 14) };
             var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, BackColor = Theme.Surface };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 250));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            var head = new Label { Text = title, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = sc, Margin = new Padding(0, 0, 0, 2) };
+            var head = new Label { Text = title, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 2) };
             var sub = new Label { Text = hint, AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 8) };
             t.Controls.Add(head); t.SetColumnSpan(head, 2);
             t.Controls.Add(sub); t.SetColumnSpan(sub, 2);
@@ -855,10 +871,11 @@ public class MainForm : Form, IRemoteHost
 
         if (!Visible || WindowState == FormWindowState.Minimized) return;
         _gCpu.Value = c; _gGpu.Value = g;
-        float? board = null; string boardName = "PLACA";
+        float? board = null; string boardName = "PLACA", boardSub = "";
         foreach (var t in chartTemps)
-            if (snap.Temps.GetValueOrDefault(t.Id) is float v && !float.IsNaN(v) && (board == null || v > board)) { board = v; }
-        _gBoard.Value = board; _gBoard.Caption = boardName;
+            if (snap.Temps.GetValueOrDefault(t.Id) is float v && !float.IsNaN(v) && (board == null || v > board)) { board = v; boardSub = ShortName(t.Label); }
+        _gCpu.SetSub("Tctl"); _gGpu.SetSub("Núcleo");
+        _gBoard.Value = board; _gBoard.Caption = boardName; _gBoard.SetSub(boardSub);
         string sub = $"Perfil {_cfg.ActiveProfile}" + (string.IsNullOrEmpty(_hw.BoardName) ? "" : $" · {_hw.BoardName}");
         if (_subtitle.Text != sub) _subtitle.Text = sub;
         if (snap.SafetyActive) { _status.Text = "Temperatura alta · tudo em 100%"; _status.Color = Theme.Danger; }

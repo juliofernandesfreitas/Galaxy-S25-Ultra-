@@ -38,10 +38,10 @@ public class SensorsPage : Panel
         foreach (var grp0 in groups)
         {
             var grp = grp0;
-            var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 12), Stripe = grp.Key.Color, Glow = grp.Key.Color };
+            var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 12) };
             var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 7, BackColor = Theme.Surface };
             foreach (var w in new[] { 230, 70, 220, 90, 170, 110, 80 }) t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, w));
-            var title = new Label { Text = grp.Key.Name, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = grp.Key.Color, Margin = new Padding(0, 0, 0, 8) };
+            var title = new Label { Text = grp.Key.Name, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 8) };
             t.Controls.Add(title); t.SetColumnSpan(title, 7);
             foreach (var h in new[] { "Sensor", "Agora", "Nome que você quer ver", "No gráfico", "Avisar acima de", "Tudo em 100%", "Ocultar" })
                 t.Controls.Add(new Label { Text = h, AutoSize = true, Font = Ui.Semi(8f), ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 4) });
