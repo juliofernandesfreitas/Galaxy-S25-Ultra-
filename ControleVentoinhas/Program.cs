@@ -2,7 +2,7 @@ namespace ControleVentoinhas;
 
 static class Program
 {
-    const string Title = "Controle de Ventoinhas";
+    const string Title = "Central do PC";
 
     [STAThread]
     static void Main(string[] args)
@@ -18,7 +18,7 @@ static class Program
             }
             if (!acquired)
             {
-                MessageBox.Show("O Controle de Ventoinhas já está aberto.\nProcure o ícone perto do relógio do Windows.",
+                MessageBox.Show("A Central do PC já está aberta.\nProcure o ícone perto do relógio do Windows.",
                     Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }

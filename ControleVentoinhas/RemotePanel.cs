@@ -66,7 +66,7 @@ public class RemotePanel : FlowLayoutPanel
         {
             if (_cfg.RemoteDevices.Count == 0) return;
             if (MessageBox.Show(FindForm(), "Desconectar todos os celulares? Eles vão precisar do código de novo.",
-                    "Controle de Ventoinhas", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    "Central do PC", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 _server.ForgetAllDevices();
         };
 
