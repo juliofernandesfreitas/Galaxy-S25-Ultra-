@@ -20,7 +20,7 @@ public class GpuOcPage : Panel
     readonly Label _applied = new() { AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 8) };
     readonly ComboBox _scenario = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Width = 320 };
     readonly Segmented _priority = new(GpuOcAdvisor.Priorities) { SelectedIndex = 1 };
-    readonly TextBox _key = new() { Width = 360, UseSystemPasswordChar = true, PlaceholderText = "sk-ant-…" };
+    readonly Label _aiInfo = new() { AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 8) };
     readonly NiceButton _ask = new("Pedir sugestão à IA", NiceButton.Kind.Primary, Icon2.Spark) { Height = 36 };
     readonly Label _askState = new() { AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(10, 10, 0, 0) };
     readonly Label _proposal = new() { AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 8, 0, 6), Visible = false };
@@ -122,12 +122,7 @@ public class GpuOcPage : Panel
             row.Controls.Add(_scenario);
             row.Controls.Add(_priority);
             af.Controls.Add(row);
-            if (!AiKeyStore.Has(_cfg) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY")))
-            {
-                af.Controls.Add(new Label { Text = "Chave da API da Anthropic (fica guardada protegida com sua conta do Windows):", AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 4) });
-                _key.BackColor = Theme.Surface2; _key.ForeColor = Theme.Text; _key.BorderStyle = BorderStyle.FixedSingle; _key.Margin = new Padding(0, 0, 0, 8);
-                af.Controls.Add(_key);
-            }
+            af.Controls.Add(_aiInfo);
             var arow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = Theme.Surface, Margin = new Padding(0) };
             arow.Controls.Add(_ask); arow.Controls.Add(_askState);
             af.Controls.Add(arow);
@@ -166,7 +161,8 @@ public class GpuOcPage : Panel
             _stop.Click += (_, _) => _test?.Stop();
             _timer.Tick += (_, _) => OnTick();
             _timer.Start();
-            VisibleChanged += (_, _) => { if (Visible) { FillScenarios(); OnTick(); } };
+            VisibleChanged += (_, _) => { if (Visible) { FillScenarios(); ShowAiInfo(); OnTick(); } };
+            ShowAiInfo();
             FillScenarios();
             RebuildProfiles();
         }
@@ -216,27 +212,33 @@ public class GpuOcPage : Panel
 
     // ---------------- IA ----------------
 
+    void ShowAiInfo()
+    {
+        var ai = AiSettings.From(_cfg);
+        _aiInfo.Text = $"IA usada: {ai.Display}" + (ai.Missing is string m ? $". {m}" : " (troque em Configurações → Assistente de IA).");
+        _aiInfo.ForeColor = ai.Missing != null ? Theme.Warn : Theme.SubText;
+    }
+
     async Task AskAi()
     {
         if (_t == null) return;
-        if (!string.IsNullOrWhiteSpace(_key.Text)) { AiKeyStore.Save(_cfg, _key.Text.Trim()); _save(); }
-        var key = AiKeyStore.Load(_cfg);
-        if (string.IsNullOrEmpty(key)) { _askState.ForeColor = Theme.Danger; _askState.Text = "Coloque a chave da API para continuar."; return; }
+        var ai = AiSettings.From(_cfg);
+        if (ai.Missing is string miss) { _askState.ForeColor = Theme.Danger; _askState.Text = miss; return; }
         var sc = _scenario.SelectedItem as Scenario ?? new Scenario(GpuOc.GeneralKey, "Uso geral");
         string priority = GpuOcAdvisor.Priorities[Math.Clamp(_priority.SelectedIndex, 0, 2)];
         string scenarioText = sc.Key == GpuOc.GeneralKey ? "uso geral em jogos (vale para todos)" : $"o jogo {sc.Name} ({sc.Key}.exe)";
         string ctx = GpuOcAdvisor.BuildContext(_cfg, _hw, _t, sc.Key, scenarioText, priority);
         _ask.Enabled = false; _start.Visible = _useFan.Visible = false;
-        _askState.ForeColor = Theme.SubText; _askState.Text = "A IA está pensando… (20 a 60 segundos)";
+        _askState.ForeColor = Theme.SubText; _askState.Text = $"{ai.Display} está pensando… (20 a 60 segundos)";
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-            var prop = await Task.Run(() => GpuOcAdvisor.AskAsync(key, ctx, _t, cts.Token));
+            var prop = await Task.Run(() => GpuOcAdvisor.AskAsync(ai, ctx, _t, cts.Token));
             _prop = prop; _propKey = sc.Key; _propName = sc.Key == GpuOc.GeneralKey ? "Uso geral" : sc.Name;
             ShowProposal(prop);
             _askState.Text = "Pronto. Revise e clique em Testar e aplicar.";
         }
-        catch (Exception ex) { _askState.ForeColor = Theme.Danger; _askState.Text = AiProfileBuilder.FriendlyError(ex); }
+        catch (Exception ex) { _askState.ForeColor = Theme.Danger; _askState.Text = AiClient.FriendlyError(ex, ai); }
         finally { UpdateEnabled(); }
     }
 

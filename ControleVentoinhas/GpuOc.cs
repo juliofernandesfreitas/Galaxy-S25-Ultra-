@@ -1,9 +1,6 @@
 using System.Diagnostics.Eventing.Reader;
 using System.Text;
 using System.Text.Json;
-using Anthropic;
-using Anthropic.Models.Beta;
-using Anthropic.Models.Beta.Messages;
 
 namespace ControleVentoinhas;
 
@@ -170,8 +167,6 @@ public sealed record GpuOcProposal(string Explanation, string Warnings, GpuOcSet
 
 public static class GpuOcAdvisor
 {
-    const string Model = "claude-opus-5-5";
-
     public static readonly string[] Priorities = { "Mais desempenho", "Equilibrado", "Mais frio e silencioso" };
 
     const string SystemPrompt = """
@@ -272,26 +267,12 @@ public static class GpuOcAdvisor
 
     static string Fmt(float? v, string unit) => v is float f ? $"{f:0} {unit}" : "?";
 
-    public static async Task<GpuOcProposal> AskAsync(string apiKey, string context, IGpuTuner t, CancellationToken ct)
+    public static async Task<GpuOcProposal> AskAsync(AiSettings ai, string context, IGpuTuner t, CancellationToken ct)
     {
-        AnthropicClient client = new() { ApiKey = apiKey };
-        var resp = await client.Beta.Messages.Create(new MessageCreateParams
-        {
-            Model = Model,
-            MaxTokens = 16000,
-            Betas = ["server-side-fallback-2026-07-01"],
-            Fallbacks = new Default(),
-            System = SystemPrompt,
-            OutputConfig = new BetaOutputConfig
-            {
-                Effort = Effort.High,
-                Format = new BetaJsonOutputFormat { Schema = Schema() },
-            },
-            Messages = [new BetaUserMessageParam { Content = context }],
-        }, ct);
-        if (resp.StopReason == "refusal") throw new InvalidOperationException("A IA recusou o pedido.");
-        string json = string.Concat(resp.Content.Select(b => b.Value).OfType<BetaTextBlock>().Select(x => x.Text));
+        string json = await AiClient.AskJsonAsync(ai, SystemPrompt, context, Schema(), ct);
         if (string.IsNullOrWhiteSpace(json)) throw new InvalidOperationException("A IA não devolveu uma sugestão.");
+        int i = json.IndexOf('{'), j = json.LastIndexOf('}');
+        if (i >= 0 && j > i) json = json[i..(j + 1)];
         return Parse(json, t);
     }
 
