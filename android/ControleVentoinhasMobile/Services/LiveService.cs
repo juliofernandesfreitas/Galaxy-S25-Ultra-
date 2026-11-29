@@ -26,6 +26,32 @@ public sealed class LiveService
 
     CancellationTokenSource? _cts;
     bool _lastAlert;
+    ClientWebSocket? _ws;
+    bool _fast;
+
+    /// <summary>Modo jogo: pede ao PC atualizações a cada 0,25 s (se o PC ler nesse ritmo).</summary>
+    public bool FastUpdates
+    {
+        get => _fast;
+        set
+        {
+            if (_fast == value) return;
+            _fast = value;
+            _ = SendRateAsync();
+        }
+    }
+
+    async Task SendRateAsync()
+    {
+        var ws = _ws;
+        if (ws?.State != WebSocketState.Open) return;
+        try
+        {
+            var msg = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { type = "setRate", ms = _fast ? 250 : 1000 }));
+            await ws.SendAsync(msg, WebSocketMessageType.Text, true, CancellationToken.None);
+        }
+        catch { }
+    }
 
     public async Task StartAsync()
     {
@@ -91,6 +117,8 @@ public sealed class LiveService
                 connectCts.CancelAfter(TimeSpan.FromSeconds(6));
                 await ws.ConnectAsync(api.WebSocketUri, connectCts.Token);
             }
+            _ws = ws;
+            if (_fast) await SendRateAsync();
             var buffer = new byte[64 * 1024];
             using var ms = new MemoryStream();
             while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
@@ -116,6 +144,7 @@ public sealed class LiveService
             LastError = ex.Message;
         }
         catch { }
+        _ws = null;
         try
         {
             if (ws.State == WebSocketState.Open)
@@ -159,6 +188,7 @@ public sealed class LiveService
             });
         _lastAlert = alert;
         SetState(LinkState.Online, force: true);
+        WidgetBridge.OnStatus(s);
     }
 
     void SetState(LinkState st, bool force = false)
@@ -173,6 +203,7 @@ public sealed class LiveService
     // ---------- Comandos ----------
 
     public Task SetProfileAsync(string name) => RunAsync(a => a.SetProfileAsync(name));
+    public Task NextProfileAsync() => RunAsync(a => a.NextProfileAsync());
     public Task SetPauseAsync(bool paused) => RunAsync(a => a.SetPauseAsync(paused));
     public Task SetFanModeAsync(string id, string mode, float? percent) => RunAsync(a => a.SetFanModeAsync(id, mode, percent));
 

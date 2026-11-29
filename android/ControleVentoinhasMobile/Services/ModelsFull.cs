@@ -1,0 +1,416 @@
+using System.Text.Json.Serialization;
+
+namespace ControleVentoinhasMobile.Services;
+
+// Formatos das rotas "tudo do PC" (servidor v3.5, docs/API-celular.md). Campos que o servidor
+// não mandar ficam com o padrão; o app esconde o que não vier.
+
+public class HardwareDto
+{
+    public string? Cpu { get; set; }
+    public string? Gpu { get; set; }
+    public string? Board { get; set; }
+    public string? Ram { get; set; }
+}
+
+public class RecordingDto
+{
+    public string Name { get; set; } = "";
+    public int Seconds { get; set; }
+}
+
+// ---------- Sensores ----------
+public class SensorDto
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string? DefaultLabel { get; set; }
+    public string Group { get; set; } = "";
+    public float? Value { get; set; }
+    public bool InChart { get; set; }
+    public float? AlertTemp { get; set; }
+    public bool AlertFull { get; set; }
+    public bool Hidden { get; set; }
+    public bool AlertActive { get; set; }
+}
+
+public class SensorsDto { public List<SensorDto> Sensors { get; set; } = new(); }
+
+// ---------- Histórico ----------
+public class SeriesDto
+{
+    public string Key { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string Unit { get; set; } = "";
+    public string Group { get; set; } = "";
+    public List<float?> Values { get; set; } = new();
+}
+
+public class HistoryDto
+{
+    public int IntervalMs { get; set; }
+    public int StepMs { get; set; } = 1000;
+    public DateTime? End { get; set; }
+    public List<SeriesDto> Series { get; set; } = new();
+}
+
+// ---------- Ventoinhas ----------
+public class CurvePointDto
+{
+    public float Temp { get; set; }
+    public float Percent { get; set; }
+}
+
+public class ExtraCurveDto
+{
+    public string TempSource { get; set; } = "";
+    public List<CurvePointDto> Curve { get; set; } = new();
+}
+
+public class FanSettingsDto
+{
+    public string Mode { get; set; } = "Auto";
+    public float ManualPercent { get; set; } = 50;
+    public string TempSource { get; set; } = "virtual:cpu";
+    public List<CurvePointDto> Curve { get; set; } = new();
+    public float MinPercent { get; set; }
+    public float MaxPercent { get; set; } = 100;
+    public float RampUp { get; set; } = 8;
+    public float RampDown { get; set; } = 2;
+    public float Hysteresis { get; set; } = 2;
+    public float SmoothingSec { get; set; }
+    public List<ExtraCurveDto> ExtraCurves { get; set; } = new();
+    /// <summary>null desliga; precisa ir no JSON (o PUT do PC é parcial).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public float? ZeroRpmBelow { get; set; }
+}
+
+public class SourceDto
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
+}
+
+public class FanDetailDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool Visible { get; set; } = true;
+    public bool IsGpu { get; set; }
+    public string Profile { get; set; } = "";
+    public float? Rpm { get; set; }
+    public float? Applied { get; set; }
+    public bool Calibrated { get; set; }
+    public float? MaxRpm { get; set; }
+    public float? HwMinPercent { get; set; }
+    public float? StopPercent { get; set; }
+    public string? Status { get; set; }
+    public FanSettingsDto Settings { get; set; } = new();
+    public List<SourceDto> Sources { get; set; } = new();
+}
+
+public class PresetDto
+{
+    public string Name { get; set; } = "";
+    public List<CurvePointDto> Curve { get; set; } = new();
+}
+
+public class PresetsDto { public List<PresetDto> Presets { get; set; } = new(); }
+
+// ---------- Energia ----------
+public class EnergyNowDto
+{
+    public float? WallW { get; set; }
+    public float? CpuW { get; set; }
+    public float? GpuW { get; set; }
+    public float? RestW { get; set; }
+    public float? LossW { get; set; }
+    public float? MonitorW { get; set; }
+    public string? CpuSource { get; set; }
+    public string? GpuSource { get; set; }
+    public bool HasGpu { get; set; }
+}
+
+public class TariffDto
+{
+    public float Kwh { get; set; }
+    public string? State { get; set; }
+    public string? Company { get; set; }
+    public float? BaseKwh { get; set; }
+    public float? TaxesPercent { get; set; }
+    public string? Flag { get; set; }
+    public string? FlagName { get; set; }
+    public float? FlagKwh { get; set; }
+    public bool FlagAuto { get; set; }
+    public string? FlagMonth { get; set; }
+    public string? FlagNext { get; set; }
+    public DateTime? FlagChecked { get; set; }
+    public bool FlagBusy { get; set; }
+    public string? FlagError { get; set; }
+}
+
+public class EnergyPeriodDto
+{
+    public float Kwh { get; set; }
+    public float Cost { get; set; }
+    public float? OnHours { get; set; }
+    public float? LightHours { get; set; }
+    public float? AvgW { get; set; }
+    public float? PeakW { get; set; }
+}
+
+public class EnergyMonthDto
+{
+    public string? Start { get; set; }
+    public string? End { get; set; }
+    public float Kwh { get; set; }
+    public float Cost { get; set; }
+    public float? ForecastKwh { get; set; }
+    public float? ForecastCost { get; set; }
+    public bool ForecastRough { get; set; }
+    public float Goal { get; set; }
+}
+
+public class EnergyLast30Dto
+{
+    public float Kwh { get; set; }
+    public float Cost { get; set; }
+    public int TrackedDays { get; set; }
+    public float? PerDayKwh { get; set; }
+    public float? PerDayCost { get; set; }
+    public float? OnHoursPerDay { get; set; }
+    public float? LightHoursPerDay { get; set; }
+    public float? LightShare { get; set; }
+    public float? PeakW { get; set; }
+}
+
+public class EnergyDayDto
+{
+    public string Date { get; set; } = "";
+    public float Kwh { get; set; }
+    public float Cost { get; set; }
+    public float? LightKwh { get; set; }
+    public float OnHours { get; set; }
+    public float? PeakW { get; set; }
+}
+
+public class EnergyGameDto
+{
+    public string Name { get; set; } = "";
+    public int Sessions { get; set; }
+    public float Hours { get; set; }
+    public float Kwh { get; set; }
+    public float Cost { get; set; }
+    public float? AvgW { get; set; }
+}
+
+public class TipDto
+{
+    public int Level { get; set; }
+    public string Title { get; set; } = "";
+    public string Detail { get; set; } = "";
+}
+
+public class EnergyPrefsDto
+{
+    public string? State { get; set; }
+    public float? TariffKwh { get; set; }
+    public bool FlagAuto { get; set; } = true;
+    public string? Flag { get; set; }
+    public int BillingDay { get; set; } = 1;
+    public float MonthlyGoal { get; set; }
+    public float RestWatts { get; set; }
+    public float PsuEfficiency { get; set; } = 85;
+    public float MonitorWatts { get; set; }
+    public float? CpuMaxWatts { get; set; }
+    public float? GpuMaxWatts { get; set; }
+}
+
+public class EnergyDto
+{
+    public EnergyNowDto Now { get; set; } = new();
+    public TariffDto Tariff { get; set; } = new();
+    public EnergyPeriodDto Today { get; set; } = new();
+    public EnergyMonthDto Month { get; set; } = new();
+    public EnergyLast30Dto Last30 { get; set; } = new();
+    public List<EnergyDayDto> Days { get; set; } = new();
+    public List<EnergyGameDto> Games { get; set; } = new();
+    public List<TipDto> Tips { get; set; } = new();
+    public string? AiTips { get; set; }
+    public DateTime? AiTipsAt { get; set; }
+    public bool AiBusy { get; set; }
+    public string? AiError { get; set; }
+    public EnergyPrefsDto Prefs { get; set; } = new();
+}
+
+public class StateDto
+{
+    public string Uf { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Company { get; set; }
+}
+
+public class FlagDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public float Kwh { get; set; }
+}
+
+public class EnergyStatesDto
+{
+    public List<StateDto> States { get; set; } = new();
+    public List<FlagDto> Flags { get; set; } = new();
+}
+
+// ---------- Sessões ----------
+public class StatDto
+{
+    public string Label { get; set; } = "";
+    public float? Avg { get; set; }
+    public float? Max { get; set; }
+    public string Unit { get; set; } = "";
+}
+
+public class SessionDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Exe { get; set; }
+    public DateTime Start { get; set; }
+    public int Seconds { get; set; }
+    public string Duration { get; set; } = "";
+    public string? Profile { get; set; }
+    public int Level { get; set; }
+    public int Problems { get; set; }
+    public float? EnergyWh { get; set; }
+    public float? AvgW { get; set; }
+    public float? PeakW { get; set; }
+    public float? Cost { get; set; }
+    public List<StatDto> Stats { get; set; } = new();
+    public List<TipDto> Findings { get; set; } = new();
+    public string? AiText { get; set; }
+    public bool AiBusy { get; set; }
+    public string? AiError { get; set; }
+    public bool HasPdf { get; set; }
+}
+
+public class SessionsDto
+{
+    public RecordingDto? Recording { get; set; }
+    public bool AutoRecord { get; set; }
+    public List<SessionDto> Sessions { get; set; } = new();
+}
+
+// ---------- Overclock ----------
+public class OcValuesDto
+{
+    public float CoreMhz { get; set; }
+    public float MemMhz { get; set; }
+    public float PowerPercent { get; set; } = 100;
+    public bool Stock { get; set; }
+}
+
+public class OcProfileDto
+{
+    public string Key { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Status { get; set; } = "";
+    public bool Suspect { get; set; }
+    public OcValuesDto? Stable { get; set; }
+    public DateTime? Updated { get; set; }
+}
+
+public class OcLimitsDto
+{
+    public float? CoreMin { get; set; }
+    public float? CoreMax { get; set; }
+    public float? MemMin { get; set; }
+    public float? MemMax { get; set; }
+    public float? PowerMin { get; set; }
+    public float? PowerMax { get; set; }
+}
+
+public class OcLiveDto
+{
+    public float? TempC { get; set; }
+    public float? CoreMhz { get; set; }
+    public float? MemMhz { get; set; }
+    public float? PowerW { get; set; }
+    public float? UtilPct { get; set; }
+}
+
+public class GpuOcDto
+{
+    public bool Available { get; set; }
+    public string? Why { get; set; }
+    public string? Gpu { get; set; }
+    public OcValuesDto Current { get; set; } = new();
+    public string? Phase { get; set; }
+    public string? ActiveKey { get; set; }
+    public bool TestRunning { get; set; }
+    public string? TestText { get; set; }
+    public int? TestStep { get; set; }
+    public int? TestSteps { get; set; }
+    public OcLimitsDto? Limits { get; set; }
+    public OcLiveDto? Live { get; set; }
+    public List<OcProfileDto> Profiles { get; set; } = new();
+}
+
+// ---------- Configurações ----------
+public class PcSettingsDto
+{
+    public int IntervalMs { get; set; } = 1000;
+    public float SafetyTemp { get; set; } = 85;
+    public float SafetyHysteresis { get; set; } = 5;
+    public int ChartMinutes { get; set; } = 5;
+    public bool ShowHidden { get; set; }
+    public bool? NotifyHighTemp { get; set; }
+    public bool? NotifyFanStop { get; set; }
+    public string? Theme { get; set; }
+    public bool? Autostart { get; set; }
+    public string? AiProvider { get; set; }
+    public string? AiName { get; set; }
+    public bool? AiConfigured { get; set; }
+    public bool? RestartNeeded { get; set; }
+}
+
+// ---------- Assistente de IA ----------
+public class AiFanSuggestionDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Summary { get; set; } = "";
+    public string? Reason { get; set; }
+}
+
+public class AiSuggestionDto
+{
+    public string Name { get; set; } = "";
+    public string? Explanation { get; set; }
+    public bool Applied { get; set; }
+    public List<AiFanSuggestionDto> Fans { get; set; } = new();
+}
+
+public class AiStateDto
+{
+    public bool? Configured { get; set; }
+    public string? AiName { get; set; }
+    public string? Missing { get; set; }
+    public string? Kind { get; set; }
+    public string? Request { get; set; }
+    public bool Busy { get; set; }
+    public string? Text { get; set; }
+    public DateTime? At { get; set; }
+    public AiSuggestionDto? Suggestion { get; set; }
+    public string? Error { get; set; }
+}
+
+// ---------- Atualização do app pelo PC ----------
+public class AppUpdateDto
+{
+    public int? VersionCode { get; set; }
+    public string? VersionName { get; set; }
+    public long Size { get; set; }
+    public string? Sha256 { get; set; }
+}

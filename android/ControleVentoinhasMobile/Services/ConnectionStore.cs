@@ -32,6 +32,10 @@ public static class ConnectionStore
         try { SecureStorage.Remove(KToken); } catch { }
     }
 
+    /// <summary>Nome do celular mostrado na lista de aparelhos pareados do PC.</summary>
+    public static string DeviceName =>
+        string.IsNullOrWhiteSpace(DeviceInfo.Current.Name) ? DeviceInfo.Current.Model : DeviceInfo.Current.Name;
+
     // ---------- Preferências do app ----------
     public static bool KeepScreenOn
     {

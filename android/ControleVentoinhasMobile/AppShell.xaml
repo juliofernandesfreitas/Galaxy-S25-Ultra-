@@ -3,13 +3,18 @@
        xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
        xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
        xmlns:pages="clr-namespace:ControleVentoinhasMobile.Pages"
-       Title="Controle de Ventoinhas">
+       Shell.NavBarIsVisible="False"
+       Title="Central do PC">
     <TabBar>
         <ShellContent Title="Painel" Icon="tab_painel.png" Route="painel"
                       ContentTemplate="{DataTemplate pages:DashboardPage}" />
+        <ShellContent Title="Sensores" Icon="tab_sensores.png" Route="sensores"
+                      ContentTemplate="{DataTemplate pages:SensorsPage}" />
         <ShellContent Title="Ventoinhas" Icon="tab_ventoinhas.png" Route="ventoinhas"
                       ContentTemplate="{DataTemplate pages:FansPage}" />
-        <ShellContent Title="Ajustes" Icon="tab_ajustes.png" Route="ajustes"
-                      ContentTemplate="{DataTemplate pages:SettingsPage}" />
+        <ShellContent Title="Energia" Icon="tab_energia.png" Route="energia"
+                      ContentTemplate="{DataTemplate pages:EnergyPage}" />
+        <ShellContent Title="Mais" Icon="tab_mais.png" Route="mais"
+                      ContentTemplate="{DataTemplate pages:MorePage}" />
     </TabBar>
 </Shell>

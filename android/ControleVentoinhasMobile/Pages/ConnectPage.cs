@@ -22,6 +22,8 @@ public sealed class ConnectPage : ContentPage
         NavigationPage.SetHasNavigationBar(this, false);
 
         _searchAgain.Clicked += (_, _) => StartSearch();
+        var scan = new Button { Text = "📷  LER QR CODE DO PC", HeightRequest = 54, Margin = new Thickness(0, 14, 0, 0) };
+        scan.Clicked += async (_, _) => await Navigation.PushAsync(new QrScanPage());
         var connectBtn = new Button { Text = "Conectar" };
         connectBtn.Clicked += async (_, _) => await ConnectTypedAsync();
         _address.Completed += async (_, _) => await ConnectTypedAsync();
@@ -41,9 +43,11 @@ public sealed class ConnectPage : ContentPage
                 Children =
                 {
                     new Image { Source = "logo_ventoinha.png", WidthRequest = 64, HeightRequest = 64, HorizontalOptions = LayoutOptions.Start },
-                    Ui.Bold("Controle de Ventoinhas", 24),
-                    Ui.Sub("Escolha o seu PC. O celular e o PC precisam estar no mesmo Wi‑Fi, e no PC a opção Configurações → Celular → \"Permitir controlar pelo celular\" precisa estar ligada.", 14),
-                    Ui.Section("PCs encontrados na rede"),
+                    Ui.Bold("CENTRAL DO PC", 30),
+                    Ui.Sub("O celular e o PC precisam estar no mesmo Wi‑Fi, e no PC a opção Configurações → Celular → \"Permitir controlar pelo celular\" precisa estar ligada.", 14),
+                    scan,
+                    Ui.Sub("O jeito mais fácil: lê o QR code da tela Celular do PC e pareia sozinho.", 12),
+                    Ui.Section("Ou escolha um PC encontrado na rede"),
                     _list,
                     searching,
                     _searchAgain,
@@ -54,6 +58,7 @@ public sealed class ConnectPage : ContentPage
                 }
             }
         };
+        Content = Ui.WithGrid(Content);
     }
 
     protected override void OnAppearing()
@@ -143,7 +148,7 @@ public sealed class ConnectPage : ContentPage
             var info = await api.GetInfoAsync();
             if (info.App != "ControleVentoinhas")
             {
-                ShowError("Esse endereço não é do Controle de Ventoinhas.");
+                ShowError("Esse endereço não é da Central do PC.");
                 return;
             }
             if (!info.PairingRequired)

@@ -27,6 +27,7 @@
     <!-- Servidor HTTP + WebSocket (Kestrel) para o app do celular -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
   </ItemGroup>
 
 </Project>

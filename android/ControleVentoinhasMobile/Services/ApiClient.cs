@@ -41,12 +41,93 @@ public sealed class ApiClient
     public Task<StatusDto> SetProfileAsync(string name, CancellationToken ct = default) =>
         SendAsync<StatusDto>(HttpMethod.Post, "/api/profile", new { name }, ct);
 
+    /// <summary>Próximo perfil (pula o da BIOS). Em servidor antigo, calcula aqui e usa /api/profile.</summary>
+    public async Task<StatusDto> NextProfileAsync(CancellationToken ct = default)
+    {
+        try { return await SendAsync<StatusDto>(HttpMethod.Post, "/api/profile/next", new { }, ct); }
+        catch (ApiException ex) when (ex.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+        {
+            var s = await GetStatusAsync(ct);
+            var list = s.Profiles.Where(p => !p.StartsWith("BIOS", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (list.Count == 0) return s;
+            int i = list.IndexOf(s.ActiveProfile);
+            return await SetProfileAsync(list[(i + 1) % list.Count], ct);
+        }
+    }
+
     public Task<StatusDto> SetPauseAsync(bool paused, CancellationToken ct = default) =>
         SendAsync<StatusDto>(HttpMethod.Post, "/api/pause", new { paused }, ct);
 
     public Task<StatusDto> SetFanModeAsync(string id, string mode, float? manualPercent, CancellationToken ct = default) =>
         SendAsync<StatusDto>(HttpMethod.Post, $"/api/fans/{Uri.EscapeDataString(id)}/mode",
             new { mode, manualPercent = manualPercent is { } p ? MathF.Round(Math.Clamp(p, 0, 100)) : (float?)null }, ct);
+
+    // ---------- Rotas genéricas (tudo do PC, v3.5) ----------
+
+    public static string Id(string id) => Uri.EscapeDataString(id);
+    public Task<T> GetAsync<T>(string path, CancellationToken ct = default) => SendAsync<T>(HttpMethod.Get, path, null, ct);
+    public Task<T> PostAsync<T>(string path, object? body = null, CancellationToken ct = default) => SendAsync<T>(HttpMethod.Post, path, body ?? new { }, ct);
+    public Task<T> PutAsync<T>(string path, object body, CancellationToken ct = default) => SendAsync<T>(HttpMethod.Put, path, body, ct);
+    /// <summary>Para rotas que respondem 202/204 sem corpo.</summary>
+    public Task PostAsync(string path, object? body = null, CancellationToken ct = default) => SendAsync<Empty>(HttpMethod.Post, path, body ?? new { }, ct);
+    public Task DeleteAsync(string path, CancellationToken ct = default) => SendAsync<Empty>(HttpMethod.Delete, path, null, ct);
+
+    /// <summary>Baixa um arquivo (PDF/CSV da sessão).</summary>
+    public async Task<byte[]> GetBytesAsync(string path, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, BaseUrl + path);
+        if (!string.IsNullOrEmpty(Token)) req.Headers.Add("X-Token", Token);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(60));
+        HttpResponseMessage res;
+        try { res = await Big.SendAsync(req, cts.Token); }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        { throw new ApiException(null, "Não foi possível baixar o arquivo do PC."); }
+        using (res)
+        {
+            if (!res.IsSuccessStatusCode)
+                throw new ApiException(res.StatusCode, ErrorMessage(res.StatusCode, await res.Content.ReadAsStringAsync(ct)));
+            return await res.Content.ReadAsByteArrayAsync(ct);
+        }
+    }
+
+    /// <summary>Baixa direto para um arquivo, informando o progresso (0 a 1).</summary>
+    public async Task DownloadToFileAsync(string path, string file, long expected, Action<double>? progress, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, BaseUrl + path);
+        if (!string.IsNullOrEmpty(Token)) req.Headers.Add("X-Token", Token);
+        HttpResponseMessage res;
+        try { res = await Big.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct); }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        { throw new ApiException(null, "Não foi possível baixar do PC. Estão no mesmo Wi-Fi?"); }
+        using (res)
+        {
+            if (!res.IsSuccessStatusCode)
+                throw new ApiException(res.StatusCode, ErrorMessage(res.StatusCode, await res.Content.ReadAsStringAsync(ct)));
+            long total = res.Content.Headers.ContentLength ?? expected;
+            await using var src = await res.Content.ReadAsStreamAsync(ct);
+            await using var dst = File.Create(file);
+            var buf = new byte[81920];
+            long done = 0;
+            int n;
+            var last = DateTime.MinValue;
+            while ((n = await src.ReadAsync(buf, ct)) > 0)
+            {
+                await dst.WriteAsync(buf.AsMemory(0, n), ct);
+                done += n;
+                if (total > 0 && (DateTime.UtcNow - last).TotalMilliseconds > 150)
+                {
+                    last = DateTime.UtcNow;
+                    progress?.Invoke(Math.Min(1, done / (double)total));
+                }
+            }
+            progress?.Invoke(1);
+        }
+    }
+
+    static readonly HttpClient Big = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    public sealed class Empty { }
 
     async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken ct)
     {
@@ -66,6 +147,7 @@ public sealed class ApiClient
             string text = await res.Content.ReadAsStringAsync(ct);
             if (!res.IsSuccessStatusCode)
                 throw new ApiException(res.StatusCode, ErrorMessage(res.StatusCode, text));
+            if (typeof(T) == typeof(Empty)) return (T)(object)new Empty();
             try
             {
                 return JsonSerializer.Deserialize<T>(text, Json.Options)
