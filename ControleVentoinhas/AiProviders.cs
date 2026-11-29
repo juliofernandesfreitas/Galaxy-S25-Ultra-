@@ -55,7 +55,8 @@ public sealed class AiHttpException(HttpStatusCode status, string body) : Except
 public static class AiClient
 {
     public const string ClaudeModel = "claude-opus-5-5";
-    public const string DefaultGeminiModel = "gemini-2.5-flash";
+    /// <summary>Apelido que o Google mantém apontando para o Flash mais novo (não "some" quando um modelo é aposentado).</summary>
+    public const string DefaultGeminiModel = "gemini-flash-latest";
     public const string DefaultLocalModel = "llama3.2:3b";
     public const string DefaultLocalUrl = "http://localhost:11434";
 
@@ -98,9 +99,44 @@ public static class AiClient
 
     // ---------------- Gemini (API REST do Google AI Studio) ----------------
 
+    const string GeminiBase = "https://generativelanguage.googleapis.com/v1beta/";
+
+    /// <summary>Modelo que funcionou da última vez quando o configurado não existia mais.</summary>
+    static string? _geminiFallbackModel;
+
     static async Task<string> GeminiAsync(AiSettings s, string system, string user, Dictionary<string, JsonElement>? schema, CancellationToken ct)
     {
-        string url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(s.Model)}:generateContent";
+        try { return await GeminiOnceAsync(s.Model, s, system, user, schema, ct); }
+        catch (AiHttpException e) when (e.Status == HttpStatusCode.NotFound)
+        {
+            // Modelo aposentado ou nome errado: pergunta ao Google quais existem e usa um Flash.
+            var model = _geminiFallbackModel ?? await PickGeminiModelAsync(s.Key!, ct) ?? throw e;
+            var text = await GeminiOnceAsync(model, s, system, user, schema, ct);
+            _geminiFallbackModel = model;
+            return text;
+        }
+    }
+
+    static async Task<string?> PickGeminiModelAsync(string key, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, GeminiBase + "models?pageSize=200");
+        req.Headers.Add("x-goog-api-key", key);
+        using var resp = await Http.SendAsync(req, ct);
+        string text = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode) throw new AiHttpException(resp.StatusCode, text);
+        var names = (JsonNode.Parse(text)?["models"]?.AsArray() ?? new JsonArray())
+            .Where(m => m?["supportedGenerationMethods"]?.AsArray().Any(x => x?.GetValue<string>() == "generateContent") == true)
+            .Select(m => m!["name"]!.GetValue<string>().Replace("models/", ""))
+            .ToList();
+        return names.FirstOrDefault(n => n == "gemini-flash-latest")
+            ?? names.Where(n => n.Contains("flash") && !n.Contains("lite") && !n.Contains("image") && !n.Contains("tts") && !n.Contains("live") && !n.Contains("exp") && !n.Contains("preview"))
+                    .OrderByDescending(n => n, StringComparer.Ordinal).FirstOrDefault()
+            ?? names.FirstOrDefault(n => n.Contains("flash"));
+    }
+
+    static async Task<string> GeminiOnceAsync(string model, AiSettings s, string system, string user, Dictionary<string, JsonElement>? schema, CancellationToken ct)
+    {
+        string url = $"{GeminiBase}models/{Uri.EscapeDataString(model)}:generateContent";
         JsonObject Body(bool withSchema)
         {
             var gen = new JsonObject();
@@ -192,6 +228,19 @@ public static class AiClient
         return s.Trim();
     }
 
+    /// <summary>Tira o "error.message" do JSON de erro do Google/Ollama.</summary>
+    static string ApiMessage(string body)
+    {
+        try
+        {
+            var n = JsonNode.Parse(body);
+            var m = n?["error"]?["message"]?.GetValue<string>() ?? n?["error"]?.GetValue<string>();
+            if (!string.IsNullOrWhiteSpace(m)) return m.Length > 200 ? m[..200] + "…" : m;
+        }
+        catch { }
+        return body.Length > 200 ? body[..200] + "…" : body;
+    }
+
     /// <summary>Mensagem curta em português para mostrar ao usuário.</summary>
     public static string FriendlyError(Exception ex, AiSettings? s = null)
     {
@@ -200,10 +249,11 @@ public static class AiClient
         {
             Anthropic.Exceptions.AnthropicUnauthorizedException => "Chave da Anthropic inválida.",
             Anthropic.Exceptions.AnthropicRateLimitException => "Muitos pedidos agora. Tente de novo em 1 minuto.",
-            AiHttpException h when IsKeyError(h) || h.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "Chave do Gemini inválida.",
+            AiHttpException h when IsKeyError(h) || h.Status is HttpStatusCode.Unauthorized => "Chave do Gemini inválida. Copie de novo em aistudio.google.com/apikey, cole e clique em Salvar chave.",
             AiHttpException { Status: HttpStatusCode.TooManyRequests } => "Limite de uso atingido (no plano grátis do Gemini, espere 1 minuto ou até amanhã).",
             AiHttpException { Status: HttpStatusCode.NotFound } when s?.Provider == AiProvider.Local => $"O modelo \"{s.Model}\" não está instalado. No Prompt de Comando: ollama pull {s.Model}",
-            AiHttpException { Status: HttpStatusCode.NotFound } => $"Modelo \"{s?.Model}\" não encontrado. Confira o nome em Configurações.",
+            AiHttpException { Status: HttpStatusCode.NotFound } => $"Modelo \"{s?.Model}\" não encontrado. Apague o campo Modelo para usar o padrão.",
+            AiHttpException h => $"O {(s?.Provider == AiProvider.Local ? "Ollama" : "Gemini")} recusou o pedido ({(int)h.Status}): {ApiMessage(h.Body)}",
             HttpRequestException when s?.Provider == AiProvider.Local => "Não achei o Ollama. Instale em ollama.com e deixe-o aberto.",
             OperationCanceledException => "Demorou demais. Tente de novo.",
             HttpRequestException => "Sem conexão com a internet.",

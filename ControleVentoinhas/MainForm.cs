@@ -567,10 +567,21 @@ public class MainForm : Form, IRemoteHost
         var keyBox = new TextBox { Width = 300, UseSystemPasswordChar = true, BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
         var saveKey = new NiceButton("Salvar chave", NiceButton.Kind.Secondary);
         var clearKey = new NiceButton("Apagar", NiceButton.Kind.Ghost);
+        var getKey = new NiceButton("Pegar chave", NiceButton.Kind.Ghost);
+        getKey.Click += (_, _) =>
+        {
+            string url = _cfg.AiProvider == AiProvider.Claude ? "https://console.anthropic.com/settings/keys" : "https://aistudio.google.com/apikey";
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        };
         var keyRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface };
         keyBox.Margin = new Padding(0, 7, 8, 0);
-        keyRow.Controls.AddRange(new Control[] { keyBox, saveKey, clearKey });
-        var modelBox = new TextBox { Width = 220, BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
+        keyRow.Controls.AddRange(new Control[] { keyBox, saveKey, clearKey, getKey });
+        // Lista com sugestões, mas dá para digitar outro nome. Já vem preenchido: não precisa mexer.
+        var modelBox = new ComboBox { Width = 220, DropDownStyle = ComboBoxStyle.DropDown, FlatStyle = FlatStyle.Flat, BackColor = Theme.Surface2, ForeColor = Theme.Text };
+        var modelHint = new Label { Text = "já vem preenchido, não precisa mudar", AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(8, 9, 0, 0) };
+        var modelRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface };
+        modelRow.Controls.AddRange(new Control[] { modelBox, modelHint });
+        bool loadingModel = false;
         var urlBox = new TextBox { Width = 220, Text = _cfg.OllamaUrl, BackColor = Theme.Surface2, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
         var test = new NiceButton("Testar", NiceButton.Kind.Secondary, Icon2.Spark);
         var testResult = new Label { AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Theme.SubText, Margin = new Padding(8, 9, 0, 0) };
@@ -582,7 +593,7 @@ public class MainForm : Form, IRemoteHost
         var provLbl = RowLabel("Qual IA usar"); Row2(provLbl, prov);
         var hintLbl = RowLabel(""); Row2(hintLbl, provHint);
         var keyLbl = RowLabel("Chave da API"); Row2(keyLbl, keyRow);
-        var modelLbl = RowLabel("Modelo"); Row2(modelLbl, modelBox);
+        var modelLbl = RowLabel("Modelo"); Row2(modelLbl, modelRow);
         var urlLbl = RowLabel("Endereço do Ollama"); Row2(urlLbl, urlBox);
         var testLbl = RowLabel("Conferir"); Row2(testLbl, testRow);
 
@@ -593,7 +604,16 @@ public class MainForm : Form, IRemoteHost
             keyLbl.Visible = keyRow.Visible = hasKey;
             urlLbl.Visible = urlBox.Visible = p == AiProvider.Local;
             modelBox.Enabled = p != AiProvider.Claude;
+            loadingModel = true;
+            modelBox.Items.Clear();
+            modelBox.Items.AddRange(p switch
+            {
+                AiProvider.Claude => new object[] { AiClient.ClaudeModel },
+                AiProvider.Local => new object[] { "llama3.2:3b", "qwen2.5:3b", "gemma3:4b", "qwen2.5:7b" },
+                _ => new object[] { AiClient.DefaultGeminiModel, "gemini-2.5-flash", "gemini-2.5-pro" },
+            });
             modelBox.Text = p switch { AiProvider.Claude => AiClient.ClaudeModel, AiProvider.Local => _cfg.OllamaModel, _ => _cfg.GeminiModel };
+            loadingModel = false;
             keyBox.Text = "";
             keyBox.PlaceholderText = AiKeyStore.Has(_cfg, p) ? "•••••••• (chave salva)" : p == AiProvider.Claude ? "sk-ant-…" : "AIza…";
             provHint.Text = p switch
@@ -609,7 +629,7 @@ public class MainForm : Form, IRemoteHost
         prov.SelectedIndexChanged += (_, _) => { _cfg.AiProvider = (AiProvider)prov.SelectedIndex; _saver.Request(); ShowProvider(); };
         modelBox.TextChanged += (_, _) =>
         {
-            if (!modelBox.Enabled) return;
+            if (!modelBox.Enabled || loadingModel) return;
             var v = modelBox.Text.Trim();
             if (_cfg.AiProvider == AiProvider.Local) _cfg.OllamaModel = v.Length > 0 ? v : AiClient.DefaultLocalModel;
             else if (_cfg.AiProvider == AiProvider.Gemini) _cfg.GeminiModel = v.Length > 0 ? v : AiClient.DefaultGeminiModel;
