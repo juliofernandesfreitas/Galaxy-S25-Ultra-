@@ -241,6 +241,9 @@ public sealed partial class RemoteServer
             if (!File.Exists(path)) return Error(404, "O PC não tem o app do celular para enviar.");
             return Results.File(path, "application/vnd.android.package-archive", "CentralDoPC.apk", enableRangeProcessing: true);
         });
+
+        // ---------- Menu do celular: perfis e ligar/desligar (3.5.1) ----------
+        MapMenuApi(app);
     }
 
     // ================= JSON: leitura do corpo =================

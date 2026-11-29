@@ -139,6 +139,40 @@ public class Profile
     };
 }
 
+/// <summary>Troca automática de perfil (configurada pelo celular): quando um jogo abre e à noite.</summary>
+public class AutoProfilePrefs
+{
+    public bool Enabled { get; set; }
+    /// <summary>Perfil para quando um jogo abre (null = não troca). Volta ao anterior quando o jogo fecha.</summary>
+    public string? Game { get; set; }
+    /// <summary>Perfil da noite (null = não troca).</summary>
+    public NightProfile? Night { get; set; }
+    /// <summary>Perfil que a troca automática colocou agora (null = nenhum). Guardado para sobreviver ao reinício.</summary>
+    public string? Applied { get; set; }
+    /// <summary>Perfil para onde voltar quando a troca automática terminar.</summary>
+    public string? ReturnTo { get; set; }
+}
+
+public class NightProfile
+{
+    public string Profile { get; set; } = "";
+    /// <summary>"HH:mm"</summary>
+    public string From { get; set; } = "23:00";
+    public string To { get; set; } = "07:00";
+}
+
+/// <summary>Desligar sozinho num horário (configurado pelo celular).</summary>
+public class PowerPrefs
+{
+    /// <summary>"HH:mm", todo dia (null = desligado).</summary>
+    public string? ShutdownAt { get; set; }
+    /// <summary>Não desliga sozinho (horário ou fim do download) com um jogo aberto.</summary>
+    public bool SkipIfGame { get; set; } = true;
+
+    public static bool TryTime(string? s, out TimeSpan t) =>
+        TimeSpan.TryParseExact(s?.Trim(), new[] { @"hh\:mm", @"h\:mm" }, System.Globalization.CultureInfo.InvariantCulture, out t) && t < TimeSpan.FromDays(1);
+}
+
 /// <summary>Formato da versão 1.0 (usado só para migrar).</summary>
 public class LegacyFan
 {
@@ -195,6 +229,10 @@ public class AppConfig
     public Dictionary<string, int> DiskWarned { get; set; } = new();
     /// <summary>Instalação e atualização automática.</summary>
     public UpdatePrefs Update { get; set; } = new();
+    /// <summary>Troca automática de perfil (jogo aberto, noite).</summary>
+    public AutoProfilePrefs AutoProfile { get; set; } = new();
+    /// <summary>Desligar sozinho num horário.</summary>
+    public PowerPrefs Power { get; set; } = new();
 
     // Controle pelo celular (servidor na rede local)
     public bool RemoteEnabled { get; set; }
@@ -247,6 +285,11 @@ public class AppConfig
         Energy.EnsureDefaults();
         DiskWarned ??= new();
         Update ??= new();
+        AutoProfile ??= new();
+        Power ??= new();
+        if (!PowerPrefs.TryTime(Power.ShutdownAt, out _)) Power.ShutdownAt = null;
+        if (AutoProfile.Night is { } night && (!PowerPrefs.TryTime(night.From, out var nf) || !PowerPrefs.TryTime(night.To, out var nt) || nf == nt))
+            AutoProfile.Night = null;
         // Migração da versão 1.0
         if (Fans != null)
         {

@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 namespace ControleVentoinhas;
 
-public class MainForm : Form, IRemoteHost
+public partial class MainForm : Form, IRemoteHost
 {
     readonly AppConfig _cfg;
     readonly HardwareService _hw;
@@ -191,6 +191,7 @@ public class MainForm : Form, IRemoteHost
             _ = CheckUpdatesAsync(manual: false);
         };
         _updTimer.Start();
+        InitPhoneMenu();
         _tray.BalloonTipClosed += (_, _) => _balloonPage = null;
 
         if (ocMsg != null && _startHidden) _tray.ShowBalloonTip(8000, "Overclock desligado", ocMsg, ToolTipIcon.Warning);
@@ -370,16 +371,13 @@ public class MainForm : Form, IRemoteHost
             var name = Prompt.Ask(this, "Renomear perfil", "Novo nome:", _cfg.ActiveProfile);
             if (string.IsNullOrWhiteSpace(name) || name.Trim() == _cfg.ActiveProfile) return;
             if (_cfg.Profiles.Any(p => p.Name == name.Trim())) { Warn("Já existe um perfil com esse nome."); return; }
-            _cfg.Active.Name = name.Trim();
-            _cfg.ActiveProfile = name.Trim();
-            ConfigChanged(); RefreshProfiles();
+            RenameProfile(_cfg.Active, name.Trim());
         };
         del.Click += (_, _) =>
         {
             if (_cfg.Profiles.Count <= 1) { Warn("Precisa existir pelo menos um perfil."); return; }
             if (MessageBox.Show(this, $"Excluir o perfil \"{_cfg.ActiveProfile}\"?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            _cfg.Profiles.Remove(_cfg.Active);
-            SwitchProfile(_cfg.Profiles[0].Name);
+            DeleteProfile(_cfg.Active);
         };
         _pause.Click += (_, _) => SetPaused(!_paused);
         _ai.Click += (_, _) => OpenAssistant();
@@ -1552,6 +1550,8 @@ public class MainForm : Form, IRemoteHost
     void ApplyWhenIdle()
     {
         if (_updBusy || _exiting || _sessions.Current != null || _sessions.GameRunning || _ocPage?.RunningTest != null) return;
+        // "Desligar quando terminar o download" não sobrevive ao reinício, e um aviso de desligar pode estar contando
+        if (_power is { } pw && (pw.AfterIdleNetwork || pw.PendingAction != null)) return;
         if (Installer.UserIdle() < TimeSpan.FromMinutes(10)) return;
         if (Installer.Pending() == null) return;
         Restart(hidden: !Visible || WindowState == FormWindowState.Minimized);
@@ -1604,6 +1604,7 @@ public class MainForm : Form, IRemoteHost
             return;
         }
         _ocPage?.Shutdown();
+        StopPhoneMenu();
         if (_noSave) _saver.Cancel(); else _saver.Flush();
         _sessions.Dispose();
         _energy.Save();

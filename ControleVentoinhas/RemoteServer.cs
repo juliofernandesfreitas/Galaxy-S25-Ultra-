@@ -44,7 +44,7 @@ public record HardwareDto(string? Cpu, string? Gpu, string? Board, string? Ram);
 public record StatusDto(string App, string Version, string Name, bool SafetyActive, bool Paused,
     string ActiveProfile, List<string> Profiles, List<TempDto> Temps, List<FanDto> Fans,
     int? IntervalMs = null, PerfDto? Perf = null, List<DiskDto>? Disks = null,
-    RecordingDto? Recording = null, HardwareDto? Hardware = null);
+    RecordingDto? Recording = null, HardwareDto? Hardware = null, long? UptimeSec = null);
 
 record PairRequest(string? Code, string? Device);
 record NameRequest(string? Name);
@@ -79,6 +79,19 @@ public interface IRemoteHost
     string? ApplySettings(SettingsChange change);
     /// <summary>Cria (ou substitui) e ativa um perfil.</summary>
     void ActivateProfile(Profile profile);
+
+    // ---- Menu do celular (versão 3.5.1) ----
+    /// <summary>Acrescenta um perfil (já validado) e atualiza a janela.</summary>
+    void AddProfile(Profile profile);
+    /// <summary>Renomeia (já validado), acompanhando o perfil ativo e a troca automática.</summary>
+    void RenameProfile(Profile profile, string newName);
+    /// <summary>Apaga (já validado), tirando o perfil da troca automática.</summary>
+    void DeleteProfile(Profile profile);
+    /// <summary>A troca automática de perfil mudou: salva e confere agora.</summary>
+    void AutoProfileChanged();
+    /// <summary>Troca automática agora: o perfil que ela colocou e por quê ("game" ou "night"), ou nulls.</summary>
+    (string? Profile, string? Reason) AutoProfileNow { get; }
+    PowerControl Power { get; }
 }
 
 /// <summary>Configurações gerais pedidas pelo celular; null = não muda.</summary>
@@ -312,7 +325,8 @@ public sealed partial class RemoteServer : IDisposable
             }).ToList(),
             _cfg.IntervalMs, perf, disks,
             rec == null ? null : new RecordingDto(rec.Name, (int)rec.Seconds),
-            _hardware ??= HardwareInfo());
+            _hardware ??= HardwareInfo(),
+            Environment.TickCount64 / 1000);
     }
 
     HardwareDto? _hardware;
