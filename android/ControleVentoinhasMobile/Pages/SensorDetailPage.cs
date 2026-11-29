@@ -40,6 +40,9 @@ public sealed class SensorDetailPage : LivePage
 
         // Ajustes (os mesmos do PC)
         _name = new Entry { Text = s.Label, Placeholder = s.DefaultLabel ?? "Nome automático", FontFamily = Ui.FontBody, TextColor = Ui.Text, PlaceholderColor = Ui.SubText, BackgroundColor = Ui.Surface2 };
+        // Mesmas cores do PC: "No gráfico" amarelo e "Avisar acima de" verde (bandeira do Brasil)
+        _inChart.OnColor = Color.FromArgb("#FEDD00");
+        _alertOn.OnColor = Color.FromArgb("#009739");
         _inChart.IsToggled = s.InChart;
         _hidden.IsToggled = s.Hidden;
         _alertFull.IsToggled = s.AlertFull;
@@ -84,7 +87,7 @@ public sealed class SensorDetailPage : LivePage
     {
         var g = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, Margin = new Thickness(0, 8, 0, 0) };
         g.Add(new VerticalStackLayout { Children = { Ui.Bold(title, 16), Ui.Sub(hint, 13) } }, 0, 0);
-        sw.OnColor = Ui.Accent;
+        sw.OnColor ??= Ui.Accent;
         sw.ThumbColor = Ui.Text;
         sw.VerticalOptions = LayoutOptions.Center;
         g.Add(sw, 1, 0);
