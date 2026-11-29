@@ -14,6 +14,12 @@ public static class CloudRelease
 
     public static string ListUrl => $"https://api.github.com/repos/{Repo}/releases?per_page=30";
 
+    /// <summary>Plano B sem a API do GitHub (que tem limite de 60 consultas por hora por casa, dividido com o PC):
+    /// o .json da versão que está na main e os arquivos do release dessa versão.</summary>
+    public static string RawInfoUrl => $"https://raw.githubusercontent.com/{Repo}/main/ControleVentoinhas/app-celular/{InfoAsset}";
+    public static string RawNotesUrl => $"https://raw.githubusercontent.com/{Repo}/main/ControleVentoinhas/app-celular/NOVIDADES.md";
+    public static string FileUrl(string versionName, string file) => $"https://github.com/{Repo}/releases/download/{TagPrefix}{versionName}/{file}";
+
     public sealed record Found(string Tag, string ApkUrl, string InfoUrl, long Size, string? Notes);
 
     /// <summary>O release do celular mais novo da lista (a API devolve do mais novo para o mais antigo).

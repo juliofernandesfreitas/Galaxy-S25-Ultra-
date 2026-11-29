@@ -1,4 +1,2 @@
-Menu lateral (☰) em todas as telas, com troca rápida de perfil e tudo agrupado.
-Novas telas: Desempenho, Discos, Perfis (criar, renomear, troca automática no jogo e à noite), Alertas e PCs pareados.
-Ligar e desligar o PC pelo celular: suspender, bloquear, reiniciar, desligar, agendar e ligar pela rede (Wake-on-LAN).
-Alertas com o app fechado, botão de perfil na cortina do Android e notificação fixa com as temperaturas.
+Atualização do app independente do PC: o app procura a versão nova direto nos arquivos do GitHub, sem a API que tem limite por hora (o erro 403 que o PC teve).
+Se não achar por esse caminho, usa a API do GitHub e, sem internet, o PC.
