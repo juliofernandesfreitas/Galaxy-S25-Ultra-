@@ -180,12 +180,14 @@ public class MainForm : Form, IRemoteHost
             if (_balloonPage == UpdatePage) { ApplyUpdateNow(); return; }
             if (_balloonPage is string bp && _pages.ContainsKey(bp)) { ShowWindow(); ShowPage(bp); }
         };
-        // Atualização automática: confere a cada minuto se já está na hora de procurar (2 vezes por dia)
+        // Atualização automática: confere a cada minuto se já está na hora de procurar (a cada 6 horas)
+        // e, com a versão nova baixada, instala sozinha quando o PC estiver parado
         _updTimer.Tick += (_, _) =>
         {
             var u = _cfg.Update;
             if (!u.Auto || !Installer.IsInstalled || (DateTime.UtcNow - _startedAt).TotalMinutes < 2) return;
-            if (u.LastCheck is DateTime last && last <= DateTime.Now && (DateTime.Now - last).TotalHours < 12) return;
+            if (Installer.Pending() != null) { ApplyWhenIdle(); return; }
+            if (u.LastCheck is DateTime last && last <= DateTime.Now && (DateTime.Now - last).TotalHours < 6) return;
             _ = CheckUpdatesAsync(manual: false);
         };
         _updTimer.Start();
@@ -1053,7 +1055,7 @@ public class MainForm : Form, IRemoteHost
         {
             _updBtn = new NiceButton("Procurar atualização", NiceButton.Kind.Secondary, Icon2.Search) { Margin = new Padding(0, 0, 8, 0) };
             _updBtn.Click += (_, _) => { if (Installer.Pending() != null) ApplyUpdateNow(); else _ = CheckUpdatesAsync(manual: true); };
-            var autoUpd = Check("Atualizar sozinho (procura versão nova 2 vezes por dia)", _cfg.Update.Auto);
+            var autoUpd = Check("Atualizar sozinho (procura a cada 6 horas e instala com o PC parado)", _cfg.Update.Auto);
             autoUpd.Margin = new Padding(0, 7, 0, 0);
             autoUpd.CheckedChanged += (_, _) => { _cfg.Update.Auto = autoUpd.Checked; _saver.Request(); };
             instBtns.Controls.Add(_updBtn); instBtns.Controls.Add(autoUpd);
@@ -1543,13 +1545,25 @@ public class MainForm : Form, IRemoteHost
         Restart();
     }
 
-    void Restart(bool skipSave = false)
+    /// <summary>
+    /// Versão nova baixada: instala sozinha quando ninguém mexe no PC há 10 minutos, sem jogo aberto,
+    /// sem gravação de sessão e sem teste de overclock. O programa fecha e abre de novo em poucos segundos.
+    /// </summary>
+    void ApplyWhenIdle()
+    {
+        if (_updBusy || _exiting || _sessions.Current != null || _sessions.GameRunning || _ocPage?.RunningTest != null) return;
+        if (Installer.UserIdle() < TimeSpan.FromMinutes(10)) return;
+        if (Installer.Pending() == null) return;
+        Restart(hidden: !Visible || WindowState == FormWindowState.Minimized);
+    }
+
+    void Restart(bool skipSave = false, bool hidden = false)
     {
         // Grava antes de abrir a nova instância, senão ela pode ler o arquivo antigo.
         if (!skipSave) _saver.Flush(); else _saver.Cancel();
         _energy.Save();
         _noSave = true;
-        Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--reiniciar") { UseShellExecute = false });
+        Process.Start(new ProcessStartInfo(Application.ExecutablePath, hidden ? "--reiniciar --minimizado" : "--reiniciar") { UseShellExecute = false });
         ExitApp();
     }
 

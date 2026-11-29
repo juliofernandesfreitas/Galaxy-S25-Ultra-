@@ -43,6 +43,9 @@ public sealed class GameWatcher : IDisposable
     public event Action<WatchedProcess>? Started;
     public event Action<int>? Exited;
 
+    /// <summary>Tem um jogo (ou programa da lista) aberto agora.</summary>
+    public bool Tracking { get { lock (_lock) return _tracked != null; } }
+
     public GameWatcher(DatalogPrefs prefs)
     {
         Update(prefs);
@@ -647,6 +650,9 @@ public sealed class SessionController : IDisposable
     }
 
     public void PrefsChanged() => _watcher.Update(_cfg.Datalog);
+
+    /// <summary>Tem um jogo aberto agora (o mesmo detector da gravação automática).</summary>
+    public bool GameRunning => _watcher.Tracking;
 
     readonly HashSet<string> _aiBusy = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, string> _aiErrors = new(StringComparer.OrdinalIgnoreCase);

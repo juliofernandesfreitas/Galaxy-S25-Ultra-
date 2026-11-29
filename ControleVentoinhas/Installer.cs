@@ -158,6 +158,16 @@ public static partial class Installer
         catch { }
     }
 
+    [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size; public uint Time; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput li);
+
+    /// <summary>Há quanto tempo ninguém mexe no mouse nem no teclado.</summary>
+    public static TimeSpan UserIdle()
+    {
+        var li = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
+        return GetLastInputInfo(ref li) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - li.Time)) : TimeSpan.Zero;
+    }
+
     /// <summary>Abre o exe instalado (o atual espera fechar) com os mesmos argumentos.</summary>
     public static void StartInstalled(IEnumerable<string> args)
     {
