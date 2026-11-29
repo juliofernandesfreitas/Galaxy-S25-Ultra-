@@ -243,6 +243,7 @@ public class AiAssistantForm : Form
         StartPosition = FormStartPosition.CenterParent; ShowInTaskbar = false;
         ClientSize = new Size(640, 640);
         CancelButton = _cancel;
+        HandleCreated += (_, _) => AppInfo.StyleTitleBar(this);
 
         var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(22, 18, 22, 16) };
         var outer = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16), BackColor = Theme.Back };

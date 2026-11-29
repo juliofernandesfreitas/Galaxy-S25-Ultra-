@@ -37,7 +37,7 @@ public class FanPanel : Card
     // Curva
     readonly FlowLayoutPanel _sourcesRow = Row();
     readonly FlowLayoutPanel _curveRow = Row();
-    readonly ComboBox _source = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 280, FlatStyle = FlatStyle.Flat };
+    readonly NiceCombo _source = new() { Width = 280 };
     readonly NiceButton _presetBtn = new("Predefinição ▾");
     readonly NiceButton _copyBtn = new("Copiar para ▾", NiceButton.Kind.Secondary, Icon2.Copy);
     readonly CurveEditor _curve = new();

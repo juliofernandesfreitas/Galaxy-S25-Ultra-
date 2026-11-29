@@ -18,7 +18,7 @@ public class GpuOcPage : Panel
     readonly FlowLayoutPanel _body;
     readonly Label _live = new() { AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 4) };
     readonly Label _applied = new() { AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 8) };
-    readonly ComboBox _scenario = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Width = 320 };
+    readonly NiceCombo _scenario = new() { Width = 320 };
     readonly Segmented _priority = new(GpuOcAdvisor.Priorities) { SelectedIndex = 1 };
     readonly Label _aiInfo = new() { AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 8) };
     readonly NiceButton _ask = new("Pedir sugestão à IA", NiceButton.Kind.Primary, Icon2.Spark) { Height = 36 };

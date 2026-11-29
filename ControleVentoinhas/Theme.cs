@@ -22,8 +22,13 @@ public static class Theme
     public static Color Danger => Dark ? Color.FromArgb(240, 79, 94) : Color.FromArgb(220, 50, 70);
     public static Color Good => Dark ? Color.FromArgb(62, 207, 142) : Color.FromArgb(22, 163, 100);
 
-    public static readonly string FontName = "Segoe UI";
-    public static readonly string FontSemibold = "Segoe UI Semibold";
+    // Windows 11 tem a "Segoe UI Variable", mais moderna; no Windows 10 fica a Segoe UI de sempre.
+    static bool HasFont(string name)
+    {
+        try { using var f = new FontFamily(name); return true; } catch { return false; }
+    }
+    public static readonly string FontName = HasFont("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+    public static readonly string FontSemibold = HasFont("Segoe UI Variable Text Semibold") ? "Segoe UI Variable Text Semibold" : "Segoe UI Semibold";
 
     /// <summary>Cores das séries dos gráficos.</summary>
     public static readonly Color[] Series =

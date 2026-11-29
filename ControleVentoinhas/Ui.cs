@@ -610,3 +610,85 @@ public class Slider : Control
         if (e.KeyCode is Keys.Right or Keys.Up) Value++;
     }
 }
+
+/// <summary>Lista suspensa desenhada no tema (fundo, item selecionado, borda e seta), no lugar da caixa branca do Windows.</summary>
+public class NiceCombo : ComboBox
+{
+    public NiceCombo()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList;
+        FlatStyle = FlatStyle.Flat;
+        DrawMode = DrawMode.OwnerDrawFixed;
+        ItemHeight = 22;
+        BackColor = Theme.Surface2;
+        ForeColor = Theme.Text;
+        Font = Ui.F(9.25f);
+    }
+
+    protected override void OnDrawItem(DrawItemEventArgs e)
+    {
+        var g = e.Graphics;
+        bool edit = (e.State & DrawItemState.ComboBoxEdit) != 0;
+        bool sel = !edit && (e.State & DrawItemState.Selected) != 0;
+        using (var bg = new SolidBrush(sel ? Theme.Mix(Theme.Surface2, Theme.Accent, 0.35f) : Theme.Surface2)) g.FillRectangle(bg, e.Bounds);
+        if (e.Index >= 0)
+        {
+            string text = GetItemText(Items[e.Index]);
+            var r = new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height);
+            TextRenderer.DrawText(g, text, Font, r, sel ? Color.White : Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg != 0x000F /* WM_PAINT */ || !IsHandleCreated) return;
+        using var g = Graphics.FromHwnd(Handle);
+        Ui.Smooth(g);
+        // Borda arredondada e seta no tema, por cima do desenho padrão.
+        var outer = new Rectangle(0, 0, Width, Height);
+        using (var clear = new Pen(Parent?.BackColor ?? Theme.Back, 3)) g.DrawRectangle(clear, outer);
+        int bw = 22;
+        var arrowBox = new Rectangle(Width - bw - 1, 1, bw, Height - 2);
+        using (var ab = new SolidBrush(Theme.Surface2)) g.FillRectangle(ab, arrowBox);
+        float cx = arrowBox.X + bw / 2f, cy = Height / 2f;
+        using (var ap = new Pen(Theme.SubText, 1.6f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
+            g.DrawLines(ap, new[] { new PointF(cx - 4, cy - 2), new PointF(cx, cy + 2), new PointF(cx + 4, cy - 2) });
+        using var path = Ui.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 6);
+        using var p = new Pen(Focused || DroppedDown ? Theme.Accent : Theme.Border);
+        g.DrawPath(p, path);
+    }
+}
+
+/// <summary>Versão do programa (vem do &lt;Version&gt; do .csproj).</summary>
+public static class AppInfo
+{
+    public static string Version
+    {
+        get
+        {
+            var v = typeof(AppInfo).Assembly.GetName().Version ?? new Version(0, 0);
+            return v.Build > 0 ? $"{v.Major}.{v.Minor}.{v.Build}" : $"{v.Major}.{v.Minor}";
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    /// <summary>Barra de título no tema (escura no modo escuro; cor da barra lateral no Windows 11).</summary>
+    public static void StyleTitleBar(Form f)
+    {
+        try
+        {
+            int dark = Theme.Dark ? 1 : 0;
+            DwmSetWindowAttribute(f.Handle, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref dark, 4);
+            int caption = ColorTranslator.ToWin32(Theme.Sidebar);
+            DwmSetWindowAttribute(f.Handle, 35 /* DWMWA_CAPTION_COLOR */, ref caption, 4);
+            int text = ColorTranslator.ToWin32(Theme.Text);
+            DwmSetWindowAttribute(f.Handle, 36 /* DWMWA_TEXT_COLOR */, ref text, 4);
+            int border = ColorTranslator.ToWin32(Theme.Border);
+            DwmSetWindowAttribute(f.Handle, 34 /* DWMWA_BORDER_COLOR */, ref border, 4);
+        }
+        catch { /* Windows 10 antigo: fica a barra padrão */ }
+    }
+}

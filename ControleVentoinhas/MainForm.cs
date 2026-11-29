@@ -22,7 +22,7 @@ public class MainForm : Form, IRemoteHost
     readonly List<FanPanel> _panels = new();
 
     // Menu lateral
-    readonly ComboBox _profile = new() { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat };
+    readonly NiceCombo _profile = new();
     readonly NiceButton _pause = new("Pausar", NiceButton.Kind.Secondary, Icon2.Pause);
     readonly NiceButton _ai = new("Assistente IA", NiceButton.Kind.Primary, Icon2.Spark);
 
@@ -147,6 +147,7 @@ public class MainForm : Form, IRemoteHost
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        AppInfo.StyleTitleBar(this);
         // Só começa a ler o hardware quando já dá para mandar as leituras para a janela.
         _hw.Start(ControlPlan.From(_cfg, _hw));
     }
@@ -185,6 +186,14 @@ public class MainForm : Form, IRemoteHost
             using var f1 = Ui.Semi(10.5f); using var f2 = Ui.F(8.25f);
             TextRenderer.DrawText(g, "Central do", f2, new Point(48, 7), Theme.SubText);
             TextRenderer.DrawText(g, "PC", f1, new Point(47, 21), Theme.Text);
+            // Selo com a versão ao lado do nome
+            using var vf = Ui.Semi(7.5f);
+            string vt = "v" + AppInfo.Version;
+            var vs = TextRenderer.MeasureText(vt, vf);
+            var vr = new RectangleF(48 + TextRenderer.MeasureText("PC", f1).Width + 2, 24, vs.Width + 8, 17);
+            using (var vp = Ui.Round(vr, 8.5f))
+            using (var vb = new SolidBrush(Theme.Mix(Theme.Sidebar, Theme.Accent, 0.22f))) g.FillPath(vb, vp);
+            TextRenderer.DrawText(g, vt, vf, Rectangle.Round(vr), Theme.Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
         };
 
         var nav = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Sidebar, Padding = new Padding(0, 10, 0, 0) };
@@ -209,7 +218,8 @@ public class MainForm : Form, IRemoteHost
         tools.Controls.AddRange(new Control[] { add, ren, del });
         _ai.Width = 196; _ai.Height = 38; _ai.Radius = 10; _ai.Margin = new Padding(0, 0, 0, 8);
         _pause.Width = 196; _pause.Height = 34; _pause.Margin = new Padding(0);
-        bottom.Controls.AddRange(new Control[] { cap, _profile, tools, _ai, _pause });
+        var ver = new Label { Text = $"Central do PC · versão {AppInfo.Version}", AutoSize = true, Font = Ui.F(7.75f), ForeColor = Theme.SubText, Margin = new Padding(2, 10, 0, 0) };
+        bottom.Controls.AddRange(new Control[] { cap, _profile, tools, _ai, _pause, ver });
         var tip = new ToolTip();
         tip.SetToolTip(add, "Novo perfil (cópia do atual)");
         tip.SetToolTip(ren, "Renomear perfil");
@@ -502,7 +512,7 @@ public class MainForm : Form, IRemoteHost
         }
         ComboBox Combo(IEnumerable<string> items, int sel)
         {
-            var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, FlatStyle = FlatStyle.Flat, BackColor = Theme.Surface2, ForeColor = Theme.Text };
+            var c = new NiceCombo { Width = 220 };
             foreach (var i in items) c.Items.Add(i);
             c.SelectedIndex = Math.Max(0, sel);
             return c;
@@ -697,7 +707,7 @@ public class MainForm : Form, IRemoteHost
         };
         RowOf(t7, "Configurações", btns);
 
-        var t8 = Section("Sobre", $"Central do PC {Application.ProductVersion.Split('+')[0]}");
+        var t8 = Section("Sobre", $"Central do PC · versão {AppInfo.Version}");
         var about = new Label
         {
             AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 4),
@@ -981,6 +991,7 @@ public static class Prompt
         var cancel = new NiceButton("Cancelar") { DialogResult = DialogResult.Cancel, Location = new Point(288, 86), Width = 76 };
         f.Controls.AddRange(new Control[] { l, t, ok, cancel });
         f.AcceptButton = ok; f.CancelButton = cancel;
+        f.HandleCreated += (_, _) => AppInfo.StyleTitleBar(f);
         return f.ShowDialog(owner) == DialogResult.OK ? t.Text.Trim() : null;
     }
 }
