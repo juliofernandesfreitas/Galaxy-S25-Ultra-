@@ -192,6 +192,17 @@ public partial class MainForm : Form, IRemoteHost
         };
         _updTimer.Start();
         InitPhoneMenu();
+        if (Program.JustUpdated)
+        {
+            // Reabriu sozinho depois de atualizar: avisa (também quando abre perto do relógio)
+            var once = new System.Windows.Forms.Timer { Interval = 2500 };
+            once.Tick += (_, _) =>
+            {
+                once.Stop(); once.Dispose();
+                ShowBalloon(6000, "Central do PC atualizada", $"Agora na versão {AppInfo.Version}. Já reabri sozinho e as ventoinhas continuam no perfil {_cfg.ActiveProfile}.", ToolTipIcon.Info, null);
+            };
+            once.Start();
+        }
         _tray.BalloonTipClosed += (_, _) => _balloonPage = null;
 
         if (ocMsg != null && _startHidden) _tray.ShowBalloonTip(8000, "Overclock desligado", ocMsg, ToolTipIcon.Warning);
