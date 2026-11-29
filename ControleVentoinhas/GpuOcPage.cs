@@ -73,7 +73,7 @@ public class GpuOcPage : Panel
             "Como o programa protege você: não mexe em tensão; usa só o que o driver da placa permite; tem limites fixos que a IA não passa " +
             $"(núcleo até +{GpuOc.MaxCore} MHz, memória até +{GpuOc.MaxMem} MHz, energia até {GpuOc.MaxPowerPercent}%); sobe em passos pequenos testando cada um; " +
             "e volta ao padrão sozinho se o driver travar, a placa esquentar demais, o PC travar ou o programa fechar.", 760));
-        var accept = new CheckBox { Text = "Entendi os riscos e quero usar o overclock", Checked = P.RisksAccepted, AutoSize = true, ForeColor = Theme.Text, Font = Ui.Semi(9.5f), Margin = new Padding(0, 4, 0, 0) };
+        var accept = new CheckBox { Text = "Entendi os riscos e quero usar o overclock (marque para liberar a aba)", Checked = P.RisksAccepted, AutoSize = true, ForeColor = Theme.Text, Font = Ui.Semi(9.5f), Margin = new Padding(0, 4, 0, 0) };
         accept.CheckedChanged += (_, _) => { P.RisksAccepted = accept.Checked; _save(); UpdateEnabled(); };
         wf.Controls.Add(accept);
         warn.Controls.Add(wf);
