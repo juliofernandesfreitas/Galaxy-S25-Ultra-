@@ -81,6 +81,8 @@ E cada item de `fans` ganha `"role": "intake|exhaust|cpu|gpu|other"`.
   placa de vídeo → `gpu`; CPU/pump/bomba/AIO → `cpu`; frente/frontal/entrada/baixo → `intake`;
   traseira/topo/saída → `exhaust`; o resto → `other`.
 
+Desde a versão 3.5.1 o status traz também `"uptimeSec": 11520` (há quanto tempo o Windows está ligado).
+
 ## Tudo o que o PC tem (versão 3.5.0)
 
 Mesma autenticação (`X-Token`). Respostas em JSON camelCase; datas em ISO local (`2026-11-29T20:10:00`).
@@ -287,6 +289,74 @@ a sugestão de perfil ainda não aplicada continua em `suggestion`. Leva de 10 a
 
 O PC entrega o `CentralDoPC.apk` que estiver ao lado do `CentralDoPC.exe`. `versionCode`/`versionName` vêm do
 `CentralDoPC.apk.json` ao lado (se faltar, vêm `null` e o app compara o `sha256`). `size` e `sha256` o PC calcula.
+
+## Menu do celular (versão 3.5.1)
+
+Mesma autenticação e formato. Servidor antigo responde `404`: o app esconde a tela.
+
+### Perfis
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/profiles` | | a lista (abaixo) |
+| `POST /api/profiles` | `{"name":"Noite","copyFrom":"Silencioso","activate":false}` | a lista. `copyFrom` ausente = copia o ativo. `409` se o nome já existe (sem diferenciar maiúscula) ou já são 20 perfis; `404` se `copyFrom` não existe |
+| `POST /api/profiles/rename` | `{"from":"Noite","to":"Madrugada"}` | a lista. `404` se `from` não existe; `409` se é um perfil do programa ou o nome novo já existe |
+| `DELETE /api/profiles/{name}` | | a lista. Nome codificado (`Uri.EscapeDataString`). `409` no perfil ativo e nos perfis do programa |
+| `POST /api/profiles/auto` | `{"enabled":true,"game":"Desempenho","night":{"profile":"Silencioso","from":"23:00","to":"07:00"}}` | a lista. Campos opcionais; `game:null` e `night:null` desligam cada troca. `400` se o perfil não existe ou o horário não é `HH:mm` |
+
+Para ativar um perfil continua `POST /api/profile {"name":"..."}`.
+
+```json
+{
+  "active": "Equilibrado",
+  "profiles": [
+    { "name": "BIOS (automático)", "summary": "Tudo pela BIOS", "builtin": true, "canRename": false, "canDelete": false },
+    { "name": "Equilibrado", "summary": "CPU em curva · 3 ventoinhas em 50% · GPU pela BIOS", "builtin": true, "canRename": false, "canDelete": false },
+    { "name": "Meu perfil", "summary": "Tudo em curva", "builtin": false, "canRename": true, "canDelete": true }
+  ],
+  "auto": { "enabled": true, "game": "Desempenho", "night": { "profile": "Silencioso", "from": "23:00", "to": "07:00" },
+            "applied": "Silencioso", "reason": "night" }
+}
+```
+
+- Perfis do programa (`builtin`): BIOS (automático), Silencioso, Equilibrado e Desempenho. Não dá para renomear
+  nem apagar (o programa cria de novo ao abrir); dá para duplicar e mexer na cópia.
+- `summary`: as ventoinhas visíveis agrupadas pelo modo ("pela BIOS", "em 50%", "em curva").
+- Troca automática: quando um jogo abre (o mesmo detector das sessões) troca para `game` e volta ao perfil
+  anterior quando fecha. Entre `from` e `to` (pode passar da meia-noite) troca para `night.profile`. O jogo vence a noite.
+  Se a pessoa trocar o perfil na mão no meio, o PC não volta por cima. `applied`/`reason` (`game` ou `night`)
+  dizem se a troca automática está valendo agora (`null` quando não). O PC mostra um aviso perto do relógio a cada troca.
+
+### Ligar e desligar
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/power` | | o estado (abaixo) |
+| `POST /api/power` | `{"action":"sleep"}` (`sleep`, `lock`, `restart`, `shutdown`, `cancel`) | `202` com o estado |
+| `POST /api/power/schedule` | `{"shutdownAt":"01:00","skipIfGame":true,"afterIdleNetwork":false}` | o estado. Campos opcionais; `shutdownAt:null` desliga o horário |
+
+```json
+{
+  "uptimeSec": 11520, "os": "Windows 11", "name": "FREITAS04",
+  "mac": "A8:A1:59:3C:0F:22", "broadcast": "192.168.0.255", "wired": true, "adapter": "Realtek Gaming 2.5GbE",
+  "gameRunning": false,
+  "pending": { "action": "shutdown", "at": "2026-11-29T23:10:30", "secondsLeft": 24, "reason": "Pedido pelo celular." },
+  "schedule": { "shutdownAt": "01:00", "skipIfGame": true, "afterIdleNetwork": false },
+  "network": null
+}
+```
+
+- `sleep` suspende 1,5 s depois de responder. `lock` bloqueia a tela na hora.
+- `restart`/`shutdown` abrem um aviso no PC ("O PC vai desligar em 30 s") com Cancelar e Desligar agora;
+  `pending` mostra a contagem e `cancel` cancela pelo celular. O desligamento não força o fechamento de programas
+  com trabalho não salvo (o Windows pode pedir para salvar).
+- `mac`/`broadcast`: a placa de rede que tem o IP por onde o celular falou com o PC (para o Wake-on-LAN do celular).
+  `wired` diz se é cabo; pelo Wi-Fi o Wake-on-LAN normalmente não funciona. Qualquer um pode vir `null`.
+- `shutdownAt`: desliga todo dia nesse horário (com o mesmo aviso de 30 s). `skipIfGame`: não desliga sozinho
+  com um jogo aberto (vale para o horário e para o fim do download).
+- `afterIdleNetwork`: desliga quando a internet ficar parada (menos de 150 KB/s recebidos) por 10 minutos seguidos.
+  Vale uma vez só e não fica salvo (desliga sozinho depois de disparar ou se o programa reiniciar). Enquanto está
+  ligado, `network` traz `{"downKBps":12.3,"idleSec":300}` (`downKBps` é `null` até a primeira medida, uns 20 s).
 
 ## WebSocket `GET /ws?token=...`
 

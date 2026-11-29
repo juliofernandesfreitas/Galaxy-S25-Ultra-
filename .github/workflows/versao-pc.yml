@@ -60,4 +60,4 @@ jobs:
         run: |
           $v = "${{ steps.versao.outputs.versao }}"
           gh release create "v$v" "CentralDoPC-v$v.zip" --target "${{ github.sha }}" --title "Central do PC $v" `
-            --notes "Quem já instalou recebe sozinho. Para instalar: baixe o .zip, extraia e abra o CentralDoPC.exe (ele oferece instalar no PC)."
+            --latest --notes "Quem já instalou recebe sozinho. Para instalar: baixe o .zip, extraia e abra o CentralDoPC.exe (ele oferece instalar no PC)."

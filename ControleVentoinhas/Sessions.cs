@@ -640,13 +640,23 @@ public sealed class SessionController : IDisposable
     public SessionRecorder? Current { get; private set; }
     public event Action? StateChanged;
     public event Action<SessionReport>? Finished;
+    /// <summary>Um jogo abriu ou fechou (thread da interface).</summary>
+    public event Action? GameChanged;
 
     public SessionController(AppConfig cfg, HardwareService hw)
     {
         _cfg = cfg; _hw = hw;
         _watcher = new GameWatcher(cfg.Datalog);
-        _watcher.Started += p => { if (_cfg.Datalog.AutoRecord && Current == null) Begin(p.Name, p.Exe, p.Pid); };
-        _watcher.Exited += pid => { if (Current?.Pid == pid) Stop(); };
+        _watcher.Started += p =>
+        {
+            if (_cfg.Datalog.AutoRecord && Current == null) Begin(p.Name, p.Exe, p.Pid);
+            try { GameChanged?.Invoke(); } catch { }
+        };
+        _watcher.Exited += pid =>
+        {
+            if (Current?.Pid == pid) Stop();
+            try { GameChanged?.Invoke(); } catch { }
+        };
     }
 
     public void PrefsChanged() => _watcher.Update(_cfg.Datalog);
