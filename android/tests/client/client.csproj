@@ -4,5 +4,6 @@
     <Compile Include="../../ControleVentoinhasMobile/Services/Models.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/ApiClient.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/Discovery.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/QrPairing.cs" />
   </ItemGroup>
 </Project>

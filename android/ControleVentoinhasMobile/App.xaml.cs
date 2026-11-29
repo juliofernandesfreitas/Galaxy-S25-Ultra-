@@ -43,6 +43,16 @@ public partial class App : Application
         SetRoot(new NavigationPage(new ConnectPage()));
     }
 
+    /// <summary>Link cventoinhas://pair?... (QR lido pela câmera do próprio celular).</summary>
+    public static void HandlePairLink(string? uri)
+    {
+        if (!QrPairing.TryParse(uri, out var qr)) return;
+        LiveService.Instance.Stop();
+        var nav = new NavigationPage(new ConnectPage());
+        SetRoot(nav);
+        _ = nav.PushAsync(new QrScanPage(qr));
+    }
+
     /// <summary>Token recusado: pede o código de novo para o mesmo PC.</summary>
     public static void ShowPairing(string? reason)
     {

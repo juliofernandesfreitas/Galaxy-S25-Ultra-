@@ -55,5 +55,19 @@ using (var ws = new ClientWebSocket())
 var off = new ApiClient("127.0.0.1", 5999);
 try { await off.GetInfoAsync(); } catch (ApiException e) { Check(e.Status == null && e.Message.StartsWith("Não foi possível"), "PC desligado -> mensagem amigável"); }
 
+// QR code (formato gerado pelo RemotePanel do PC)
+Check(QrPairing.TryParse("cventoinhas://pair?hosts=192.168.0.15%2C10.0.0.5&port=5577&code=654321&name=MEU%20PC", out var qr)
+      && qr.Hosts.Count == 2 && qr.Hosts[1] == "10.0.0.5" && qr.Port == 5577 && qr.Code == "654321" && qr.Name == "MEU PC", "QR: leitura do link");
+Check(!QrPairing.TryParse("https://exemplo.com/?code=123456", out _), "QR: link de outro app recusado");
+Check(!QrPairing.TryParse("cventoinhas://pair?hosts=1.2.3.4&code=12", out _), "QR: código incompleto recusado");
+Check(!QrPairing.TryParse("cventoinhas://pair?code=123456", out _), "QR: sem endereço recusado");
+// Primeiro endereço não responde (outra placa de rede do PC); o segundo é o certo.
+QrPairing.TryParse("cventoinhas://pair?hosts=192.0.2.250,127.0.0.1&port=5577&code=123456&name=MEU-PC", out qr);
+var sw = System.Diagnostics.Stopwatch.StartNew();
+var (qhost, qres) = await QrPairing.PairAsync(qr, "Galaxy S25 Ultra");
+Check(qhost == "127.0.0.1" && qres.Token.Length > 0, $"QR: pareia pelo endereço que responde ({sw.ElapsedMilliseconds} ms)");
+try { await QrPairing.PairAsync(qr with { Hosts = new[] { "127.0.0.1" }, Port = 5999 }, "x"); Check(false, "QR: PC inalcançável"); }
+catch (ApiException e) { Check(e.Message.StartsWith("Não consegui falar com MEU-PC"), "QR: PC inalcançável -> mensagem amigável"); }
+
 Console.WriteLine(failures == 0 ? "TUDO OK" : $"{failures} FALHA(S)");
 return failures;

@@ -52,6 +52,9 @@ public sealed class PairPage : ContentPage
         layout.Add(_error);
         layout.Add(_busy);
         layout.Add(_pair);
+        var scan = Ui.Outline("📷  Ler o QR code em vez de digitar");
+        scan.Clicked += async (_, _) => await Navigation.PushAsync(new QrScanPage());
+        layout.Add(scan);
         Content = new ScrollView { Content = layout };
     }
 
@@ -72,8 +75,7 @@ public sealed class PairPage : ContentPage
         try
         {
             var api = new ApiClient(_host, _port);
-            string device = string.IsNullOrWhiteSpace(DeviceInfo.Current.Name) ? DeviceInfo.Current.Model : DeviceInfo.Current.Name;
-            var r = await api.PairAsync(code, device);
+            var r = await api.PairAsync(code, ConnectionStore.DeviceName);
             await ConnectionStore.SaveAsync(_host, _port, string.IsNullOrEmpty(r.Name) ? _name : r.Name, r.Token);
             App.ShowMain();
         }
