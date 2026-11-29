@@ -116,6 +116,8 @@ public class SensorPrefs
     public float? AlertTemp { get; set; }
     /// <summary>Além de avisar, colocar todas as ventoinhas em 100%.</summary>
     public bool AlertFullSpeed { get; set; }
+    /// <summary>Esconder das listas, do gráfico e das análises (entrada sem nada ligado, valor sem sentido).</summary>
+    public bool Hidden { get; set; }
 }
 
 public class FanInfo
@@ -176,6 +178,7 @@ public class AppConfig
     public Dictionary<string, SensorPrefs> Sensors { get; set; } = new();
     /// <summary>Chave da API da Anthropic para o assistente de IA, protegida com a conta do Windows (DPAPI).</summary>
     public string? AiKeyProtected { get; set; }
+    public bool SensorHidden(string id) => Sensors.TryGetValue(id, out var p) && p.Hidden;
     /// <summary>Qual IA o assistente usa.</summary>
     public AiProvider AiProvider { get; set; } = AiProvider.Gemini;
     public string? GeminiKeyProtected { get; set; }

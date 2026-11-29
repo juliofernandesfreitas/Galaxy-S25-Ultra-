@@ -254,7 +254,8 @@ public sealed class HardwareService : IDisposable
             }
         }
         foreach (var t in Temps) _tempById.TryAdd(t.Id, t);
-        DefaultChartTemps.AddRange(Temps.Where(t => t.Sensor != null && SensorNames.IsBoard(t.Sensor.Hardware)).Take(3));
+        // Entradas "Auxiliar" (AUXTIN) muitas vezes não têm nada ligado e mostram valores sem sentido: ficam fora do padrão.
+        DefaultChartTemps.AddRange(Temps.Where(t => t.Sensor != null && SensorNames.IsBoard(t.Sensor.Hardware) && !t.DefaultLabel.Contains("AUXTIN")).Take(3));
         ApplySensorNames(cfg);
 
         foreach (var hw in _all)

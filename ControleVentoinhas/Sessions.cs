@@ -221,14 +221,14 @@ public sealed class SessionRecorder
 
     public float Seconds => _t;
 
-    public SessionRecorder(string name, string exe, int? pid, HardwareService hw)
+    public SessionRecorder(string name, string exe, int? pid, HardwareService hw, Func<string, bool> hidden)
     {
         Name = name; Exe = exe; Pid = pid;
         string safe = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim();
         if (safe.Length > 40) safe = safe[..40];
         Dir = Path.Combine(SessionStore.Folder, $"{Start:yyyyMMdd-HHmmss} {safe}");
         Directory.CreateDirectory(Dir);
-        TempCols = hw.Temps.Select(t => (t.Id, t.Label, t.DefaultLabel)).ToList();
+        TempCols = hw.Temps.Where(t => !hidden(t.Id)).Select(t => (t.Id, t.Label, t.DefaultLabel)).ToList();
         FanCols = hw.Fans.Select(f => (f.Id, f.Info.Name, f.Info.Visible, f.IsGpu)).ToList();
 
         _csv = new StreamWriter(CsvPath, false, new UTF8Encoding(true));
@@ -601,7 +601,7 @@ public sealed class SessionController : IDisposable
 
     void Begin(string name, string exe, int? pid)
     {
-        try { Current = new SessionRecorder(name, exe, pid, _hw); }
+        try { Current = new SessionRecorder(name, exe, pid, _hw, _cfg.SensorHidden); }
         catch { Current = null; return; }
         _hw.ReadAllSensors = true;
         StateChanged?.Invoke();
