@@ -123,6 +123,8 @@ public sealed class NvmlTuner : IGpuTuner
     readonly FnErr? _err;
     readonly FnVoid? _shutdown;
     readonly uint _powerMinMw, _powerMaxMw, _powerDefMw;
+    /// <summary>Caminho do Afterburner (NVAPI) para os clocks; null = usa a NVML.</summary>
+    readonly NvApiOc? _api;
 
     public string Name { get; } = "NVIDIA";
     public string Vendor => "NVIDIA";
@@ -199,12 +201,22 @@ public sealed class NvmlTuner : IGpuTuner
         }
 
         // Faixa de offset de clock (driver novo: GetClockOffsets; antigo: GetGpcClkMinMaxVfOffset)
-        CoreRange = OffsetRange(dev, CLOCK_GRAPHICS, "nvmlDeviceGetGpcClkMinMaxVfOffset");
-        MemRange = OffsetRange(dev, CLOCK_MEM, "nvmlDeviceGetMemClkMinMaxVfOffset");
-        CanCore = CoreRange.Max > 0 && (_setOffsets != null || _setGpcOld != null);
-        CanMem = MemRange.Max > 0 && (_setOffsets != null || _setMemOld != null);
-
         _dev = dev;
+        // Clocks: primeiro a NVAPI (funciona em todas as GeForce no Windows, inclusive GTX 10xx); se não der, a NVML.
+        _api = NvApiOc.TryOpen();
+        if (_api != null)
+        {
+            CoreRange = _api.CoreRange; MemRange = _api.MemRange;
+            CanCore = _api.CanCore; CanMem = _api.CanMem;
+        }
+        else
+        {
+            CoreRange = OffsetRange(dev, CLOCK_GRAPHICS, "nvmlDeviceGetGpcClkMinMaxVfOffset");
+            MemRange = OffsetRange(dev, CLOCK_MEM, "nvmlDeviceGetMemClkMinMaxVfOffset");
+            CanCore = CoreRange.Max > 0 && (_setOffsets != null || _setGpcOld != null);
+            CanMem = MemRange.Max > 0 && (_setOffsets != null || _setMemOld != null);
+        }
+
         Current = new GpuOcSettings(ReadOffset(CLOCK_GRAPHICS) ?? 0, ReadOffset(CLOCK_MEM) ?? 0,
             _powerLimit != null && _powerDefMw > 0 && _powerLimit(dev, out uint pl) == NVML_SUCCESS ? (int)Math.Round(pl * 100.0 / _powerDefMw) : 100);
         if (!CanCore && !CanMem && !CanPower) why = $"{Name}: o driver não deixa ajustar clock nem energia (driver {Driver}). Atualize o driver da NVIDIA.";
@@ -223,6 +235,7 @@ public sealed class NvmlTuner : IGpuTuner
 
     int? ReadOffset(int type)
     {
+        if (_api != null && _api.Read() is { } r) return type == CLOCK_GRAPHICS ? r.Core : r.Mem;
         if (_getOffsets != null)
         {
             var o = new NvmlClockOffset { Version = ClockOffsetV1, Type = type, PState = 0 };
@@ -234,6 +247,8 @@ public sealed class NvmlTuner : IGpuTuner
 
     int SetOffset(int type, int mhz)
     {
+        if (_api != null)
+            return _api.Set(type == CLOCK_GRAPHICS ? mhz : null, type == CLOCK_MEM ? mhz : null) == 0 ? NVML_SUCCESS : NVML_ERROR_NOT_SUPPORTED;
         if (_setOffsets != null)
         {
             var o = new NvmlClockOffset { Version = ClockOffsetV1, Type = type, PState = 0, ClockOffsetMHz = mhz };
@@ -323,5 +338,124 @@ public sealed class NvmlTuner : IGpuTuner
             try { _shutdown?.Invoke(); } catch { }
             try { NativeLibrary.Free(_lib); } catch { }
         }
+    }
+}
+
+/// <summary>
+/// Offsets de clock pela NVAPI (nvapi64.dll), o mesmo caminho do MSI Afterburner. Funciona nas GeForce
+/// antigas (Pascal: GTX 10xx) em que a NVML do Windows não deixa mudar o clock.
+/// Usa só o P-state 0 e os domínios núcleo (0) e memória (4). Não mexe em tensão.
+/// </summary>
+public sealed class NvApiOc
+{
+    const uint ID_Initialize = 0x0150E828, ID_EnumPhysicalGPUs = 0xE5AC921F, ID_GetPstates20 = 0x6FF81213, ID_SetPstates20 = 0x0F4DAE6B;
+    const int DOMAIN_GRAPHICS = 0, DOMAIN_MEMORY = 4;
+    // NV_GPU_PERF_PSTATES20_INFO_V1: cabeçalho de 20 bytes + 16 P-states de 456 bytes.
+    const int InfoSize = 20 + 16 * 456, PstateSize = 456, ClockSize = 44;
+    const uint InfoVersion1 = InfoSize | (1u << 16);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr FnQuery(uint id);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FnInit();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FnEnum([Out] IntPtr[] handles, out int count);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FnPstates(IntPtr gpu, IntPtr info);
+
+    readonly IntPtr _gpu;
+    readonly FnPstates _get, _set;
+
+    public (int Min, int Max) CoreRange { get; private set; }
+    public (int Min, int Max) MemRange { get; private set; }
+    public bool CanCore => CoreRange.Max > 0;
+    public bool CanMem => MemRange.Max > 0;
+
+    NvApiOc(IntPtr gpu, FnPstates get, FnPstates set) { _gpu = gpu; _get = get; _set = set; }
+
+    public static NvApiOc? TryOpen()
+    {
+        try
+        {
+            if (!NativeLibrary.TryLoad("nvapi64.dll", out var lib) || !NativeLibrary.TryGetExport(lib, "nvapi_QueryInterface", out var q)) return null;
+            var query = Marshal.GetDelegateForFunctionPointer<FnQuery>(q);
+            T? F<T>(uint id) where T : Delegate { var p = query(id); return p == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<T>(p); }
+            var init = F<FnInit>(ID_Initialize); var en = F<FnEnum>(ID_EnumPhysicalGPUs);
+            var get = F<FnPstates>(ID_GetPstates20); var set = F<FnPstates>(ID_SetPstates20);
+            if (init == null || en == null || get == null || set == null || init() != 0) return null;
+            var handles = new IntPtr[64];
+            if (en(handles, out int n) != 0 || n < 1) return null;
+            var o = new NvApiOc(handles[0], get, set);
+            o.ReadRanges();
+            return o.CanCore || o.CanMem ? o : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Lê os P-states. Devolve (offset atual, mín, máx) em MHz por domínio.</summary>
+    Dictionary<int, (int Cur, int Min, int Max)>? ReadP0()
+    {
+        IntPtr buf = Marshal.AllocHGlobal(InfoSize);
+        try
+        {
+            unsafe { new Span<byte>((void*)buf, InfoSize).Clear(); }
+            Marshal.WriteInt32(buf, 0, (int)InfoVersion1);
+            if (_get(_gpu, buf) != 0) return null;
+            int numPstates = Marshal.ReadInt32(buf, 8), numClocks = Marshal.ReadInt32(buf, 12);
+            var res = new Dictionary<int, (int, int, int)>();
+            for (int p = 0; p < Math.Min(numPstates, 16); p++)
+            {
+                int pb = 20 + p * PstateSize;
+                if (Marshal.ReadInt32(buf, pb) != 0) continue;     // só P0
+                for (int c = 0; c < Math.Min(numClocks, 8); c++)
+                {
+                    int cb = pb + 8 + c * ClockSize;
+                    int domain = Marshal.ReadInt32(buf, cb);
+                    bool editable = (Marshal.ReadInt32(buf, cb + 8) & 1) != 0;
+                    if (!editable) continue;
+                    res[domain] = (Marshal.ReadInt32(buf, cb + 12) / 1000, Marshal.ReadInt32(buf, cb + 16) / 1000, Marshal.ReadInt32(buf, cb + 20) / 1000);
+                }
+            }
+            return res;
+        }
+        finally { Marshal.FreeHGlobal(buf); }
+    }
+
+    void ReadRanges()
+    {
+        var d = ReadP0();
+        if (d == null) return;
+        if (d.TryGetValue(DOMAIN_GRAPHICS, out var g) && g.Max > g.Min) CoreRange = (g.Min, g.Max);
+        if (d.TryGetValue(DOMAIN_MEMORY, out var m) && m.Max > m.Min) MemRange = (m.Min, m.Max);
+    }
+
+    public (int Core, int Mem)? Read()
+    {
+        var d = ReadP0();
+        if (d == null) return null;
+        return (d.TryGetValue(DOMAIN_GRAPHICS, out var g) ? g.Cur : 0, d.TryGetValue(DOMAIN_MEMORY, out var m) ? m.Cur : 0);
+    }
+
+    /// <summary>Aplica os offsets (MHz) no P0. Devolve o código da NVAPI (0 = deu certo).</summary>
+    public int Set(int? coreMhz, int? memMhz)
+    {
+        var clocks = new List<(int Domain, int KHz)>();
+        if (coreMhz is int c && CanCore) clocks.Add((DOMAIN_GRAPHICS, Math.Clamp(c, CoreRange.Min, CoreRange.Max) * 1000));
+        if (memMhz is int m && CanMem) clocks.Add((DOMAIN_MEMORY, Math.Clamp(m, MemRange.Min, MemRange.Max) * 1000));
+        if (clocks.Count == 0) return 0;
+        IntPtr buf = Marshal.AllocHGlobal(InfoSize);
+        try
+        {
+            unsafe { new Span<byte>((void*)buf, InfoSize).Clear(); }
+            Marshal.WriteInt32(buf, 0, (int)InfoVersion1);
+            Marshal.WriteInt32(buf, 8, 1);                 // numPstates
+            Marshal.WriteInt32(buf, 12, clocks.Count);     // numClocks
+            Marshal.WriteInt32(buf, 16, 0);                // numBaseVoltages
+            Marshal.WriteInt32(buf, 20, 0);                // pstates[0].pstateId = P0
+            for (int i = 0; i < clocks.Count; i++)
+            {
+                int cb = 20 + 8 + i * ClockSize;
+                Marshal.WriteInt32(buf, cb, clocks[i].Domain);
+                Marshal.WriteInt32(buf, cb + 12, clocks[i].KHz);
+            }
+            return _set(_gpu, buf);
+        }
+        finally { Marshal.FreeHGlobal(buf); }
     }
 }
