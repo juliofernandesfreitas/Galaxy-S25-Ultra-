@@ -17,7 +17,7 @@ public static class Theme
     public static Color Grid => Dark ? Color.FromArgb(38, 42, 52) : Color.FromArgb(234, 237, 243);
     public static Color Accent => Dark ? Color.FromArgb(79, 140, 255) : Color.FromArgb(47, 107, 255);
     /// <summary>Segunda cor do degradê de destaque.</summary>
-    public static Color Accent2 => Dark ? Color.FromArgb(124, 92, 255) : Color.FromArgb(111, 76, 255);
+    public static Color Accent2 => Dark ? Color.FromArgb(34, 190, 235) : Color.FromArgb(8, 145, 200);
     public static Color Warn => Color.FromArgb(245, 165, 36);
     public static Color Danger => Dark ? Color.FromArgb(240, 79, 94) : Color.FromArgb(220, 50, 70);
     public static Color Good => Dark ? Color.FromArgb(62, 207, 142) : Color.FromArgb(22, 163, 100);
@@ -34,17 +34,16 @@ public static class Theme
     public static readonly Color[] Series =
     {
         Color.FromArgb(79, 140, 255), Color.FromArgb(255, 128, 64), Color.FromArgb(62, 207, 142),
-        Color.FromArgb(176, 108, 255), Color.FromArgb(245, 190, 40), Color.FromArgb(40, 200, 215),
-        Color.FromArgb(240, 80, 140), Color.FromArgb(150, 150, 165), Color.FromArgb(130, 210, 60),
+        Color.FromArgb(240, 90, 90), Color.FromArgb(245, 190, 40), Color.FromArgb(40, 200, 215),
+        Color.FromArgb(200, 170, 120), Color.FromArgb(150, 150, 165), Color.FromArgb(130, 210, 60),
     };
 
     // ===== Paleta colorida (v3.0) =====
     static Color C(int r, int g, int b) => Color.FromArgb(r, g, b);
     public static Color Blue => Dark ? C(77, 148, 255) : C(37, 110, 245);
-    public static Color Violet => Dark ? C(167, 115, 255) : C(124, 77, 240);
     public static Color Teal => Dark ? C(34, 211, 200) : C(13, 160, 160);
     public static Color Orange => Dark ? C(255, 140, 66) : C(234, 108, 20);
-    public static Color Pink => Dark ? C(244, 98, 170) : C(214, 51, 132);
+    public static Color Sky => Dark ? C(34, 190, 235) : C(8, 145, 200);
     public static Color Lime => Dark ? C(120, 220, 90) : C(70, 170, 40);
     public static Color Yellow => Dark ? C(250, 204, 21) : C(202, 150, 0);
     public static Color Red => Dark ? C(248, 90, 100) : C(220, 50, 70);
@@ -54,15 +53,15 @@ public static class Theme
     public static Color Cpu => Blue;
     public static Color Gpu => Lime;
     public static Color Board => Orange;
-    public static Color Drive => Violet;
+    public static Color Drive => Sky;
 
     /// <summary>Cor de cada modo da ventoinha.</summary>
     public static Color ModeAuto => Teal;
     public static Color ModeManual => Orange;
-    public static Color ModeCurve => Violet;
+    public static Color ModeCurve => Blue;
 
     /// <summary>Cor própria de cada ventoinha (pela posição).</summary>
-    public static Color FanColor(int i) => (i % 6) switch { 0 => Blue, 1 => Violet, 2 => Teal, 3 => Orange, 4 => Pink, _ => Lime };
+    public static Color FanColor(int i) => (i % 6) switch { 0 => Blue, 1 => Teal, 2 => Orange, 3 => Lime, 4 => Sky, _ => Yellow };
 
     /// <summary>Degradê verde → amarelo → laranja → vermelho (0 a 1).</summary>
     public static Color Ramp(float t)

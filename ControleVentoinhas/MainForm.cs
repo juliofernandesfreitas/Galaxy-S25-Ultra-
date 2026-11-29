@@ -320,7 +320,7 @@ public class MainForm : Form, IRemoteHost
     static Color NavTint(string page) => page switch
     {
         "Ventoinhas" => Theme.Blue, "Gráficos" => Theme.Teal, "Sensores" => Theme.Orange,
-        "Sessões" => Theme.Pink, "Overclock" => Theme.Yellow, _ => Theme.Violet
+        "Sessões" => Theme.Red, "Overclock" => Theme.Yellow, _ => Theme.Slate
     };
 
     void ShowPage(string name)
@@ -493,7 +493,7 @@ public class MainForm : Form, IRemoteHost
         page.Controls.Add(stack);
         page.Resize += (_, _) => { foreach (Control c in stack.Controls) c.MinimumSize = new Size(Math.Max(560, page.ClientSize.Width - page.Padding.Horizontal - 4), 0); };
 
-        var sectionColors = new[] { Theme.Violet, Theme.Blue, Theme.Red, Theme.Yellow, Theme.Pink, Theme.Teal, Theme.Lime, Theme.Slate };
+        var sectionColors = new[] { Theme.Sky, Theme.Blue, Theme.Red, Theme.Yellow, Theme.Orange, Theme.Teal, Theme.Lime, Theme.Slate };
         int sectionNo = 0;
         TableLayoutPanel Section(string title, string hint)
         {
