@@ -51,7 +51,7 @@ public class MainForm : Form, IRemoteHost
         _saver = new ConfigSaver(cfg);
         _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request());
         _sessions = new SessionController(_cfg, _hw);
-        Text = "Controle de Ventoinhas";
+        Text = "Central do PC";
         Font = Ui.F(9f);
         ClientSize = new Size(1060, 780);
         MinimumSize = new Size(900, 600);
@@ -90,6 +90,8 @@ public class MainForm : Form, IRemoteHost
         };
 
         BuildTray();
+        // O exe mudou de nome (CentralDoPC.exe): se a inicialização com o Windows está ligada, aponta para o exe atual.
+        Task.Run(() => { try { if (Autostart.IsEnabled()) Autostart.Enable(); } catch { } });
         // Estes eventos chegam pela thread de hardware: passam para a thread da interface com BeginInvoke.
         _hw.SafetyTriggered += () => OnUi(() =>
         {
@@ -181,8 +183,8 @@ public class MainForm : Form, IRemoteHost
             using (var lg = new LinearGradientBrush(r, Theme.Accent, Theme.Accent2, 45f)) g.FillPath(lg, path);
             Ui.DrawIcon(g, Icon2.Fan, new RectangleF(12, 14, 20, 20), Color.White);
             using var f1 = Ui.Semi(10.5f); using var f2 = Ui.F(8.25f);
-            TextRenderer.DrawText(g, "Controle de", f2, new Point(48, 7), Theme.SubText);
-            TextRenderer.DrawText(g, "Ventoinhas", f1, new Point(47, 21), Theme.Text);
+            TextRenderer.DrawText(g, "Central do", f2, new Point(48, 7), Theme.SubText);
+            TextRenderer.DrawText(g, "PC", f1, new Point(47, 21), Theme.Text);
         };
 
         var nav = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Sidebar, Padding = new Padding(0, 10, 0, 0) };
@@ -672,7 +674,7 @@ public class MainForm : Form, IRemoteHost
         };
         RowOf(t7, "Configurações", btns);
 
-        var t8 = Section("Sobre", $"Controle de Ventoinhas {Application.ProductVersion.Split('+')[0]}");
+        var t8 = Section("Sobre", $"Central do PC {Application.ProductVersion.Split('+')[0]}");
         var about = new Label
         {
             AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 4),
@@ -690,7 +692,7 @@ public class MainForm : Form, IRemoteHost
     void BuildTray()
     {
         _tray.Icon = MakeFanIcon(16);
-        _tray.Text = "Controle de Ventoinhas";
+        _tray.Text = "Central do PC";
         _tray.Visible = true;
         var menu = new ContextMenuStrip();
         menu.Opening += (_, _) =>
@@ -916,7 +918,7 @@ public class MainForm : Form, IRemoteHost
             Hide();
             if (!_closeTipShown)
             {
-                _tray.ShowBalloonTip(3000, "Controle de Ventoinhas",
+                _tray.ShowBalloonTip(3000, "Central do PC",
                     "Continuo funcionando perto do relógio. Botão direito no ícone → Sair para fechar.", ToolTipIcon.Info);
                 _closeTipShown = true;
             }
