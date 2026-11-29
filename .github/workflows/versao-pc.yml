@@ -51,6 +51,8 @@ jobs:
           # O exe, a fonte dos PDFs e (se estiver no repositório) o app do celular
           $files = @("pub/CentralDoPC.exe", "pub/QuestPDF.Fonts.Lato.br") + @(Get-ChildItem pub -Filter "CentralDoPC.apk*" | ForEach-Object { $_.FullName })
           Compress-Archive -Path $files -DestinationPath "CentralDoPC-v$v.zip"
+          # Hash do zip: a atualização pela página de Releases (sem a API) confere por ele
+          (Get-FileHash "CentralDoPC-v$v.zip" -Algorithm SHA256).Hash.ToLower() | Set-Content -NoNewline "CentralDoPC-v$v.zip.sha256"
 
       - name: Publicar
         if: steps.versao.outputs.existe == 'false'
@@ -59,5 +61,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ steps.versao.outputs.versao }}"
-          gh release create "v$v" "CentralDoPC-v$v.zip" --target "${{ github.sha }}" --title "Central do PC $v" `
+          gh release create "v$v" "CentralDoPC-v$v.zip" "CentralDoPC-v$v.zip.sha256" --target "${{ github.sha }}" --title "Central do PC $v" `
             --latest --notes "Quem já instalou recebe sozinho. Para instalar: baixe o .zip, extraia e abra o CentralDoPC.exe (ele oferece instalar no PC)."

@@ -226,14 +226,28 @@ public static partial class Installer
     [GeneratedRegex(@"^CentralDoPC-v?\d+(\.\d+){1,3}(-teste)?\.zip$", RegexOptions.IgnoreCase)]
     private static partial Regex ZipName();
 
-    /// <summary>Versão mais nova publicada (null = já está na mais nova). Lança erro com o motivo em português.</summary>
+    /// <summary>A API do GitHub recusou (limite de 60 consultas por hora por internet, sem login).</summary>
+    sealed class ApiLimitException() : Exception("limite da API do GitHub");
+
+    /// <summary>
+    /// Versão mais nova publicada (null = já está na mais nova). Lança erro com o motivo em português.
+    /// Primeiro pela API do GitHub; se ela recusar (limite por hora, erro 403/429), pela página de Releases,
+    /// que não tem esse limite.
+    /// </summary>
     public static async Task<Release?> CheckAsync(CancellationToken ct)
+    {
+        try { return await CheckApiAsync(ct); }
+        catch (ApiLimitException) { return await CheckWebAsync(ct); }
+    }
+
+    static async Task<Release?> CheckApiAsync(CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repo}/releases/latest");
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         using var resp = await Http.SendAsync(req, ct);
         if (resp.StatusCode == HttpStatusCode.NotFound)
             throw new InvalidOperationException("não achei as versões no GitHub (o repositório está privado ou ainda não tem versão publicada)");
+        if (resp.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests) throw new ApiLimitException();
         if (!resp.IsSuccessStatusCode)
             throw new InvalidOperationException($"o GitHub respondeu com erro {(int)resp.StatusCode}");
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
@@ -254,6 +268,43 @@ public static partial class Installer
             return new Release(ver, tag, url, size, sha, notes);
         }
         throw new InvalidOperationException($"a versão {tag} no GitHub não tem o arquivo .zip do programa");
+    }
+
+    static readonly HttpClient NoRedirect = CreateNoRedirect();
+
+    static HttpClient CreateNoRedirect()
+    {
+        var h = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(2) };
+        h.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("CentralDoPC", AppInfo.Version));
+        return h;
+    }
+
+    [GeneratedRegex(@"/releases/tag/(v?\d+(?:\.\d+){1,3})$", RegexOptions.IgnoreCase)]
+    private static partial Regex TagInUrl();
+
+    /// <summary>
+    /// Sem API: github.com/.../releases/latest redireciona para .../releases/tag/vX.Y.Z. O .zip tem nome fixo
+    /// e o SHA-256 vem do arquivo .zip.sha256 publicado junto (sem ele não instala).
+    /// </summary>
+    static async Task<Release?> CheckWebAsync(CancellationToken ct)
+    {
+        using var resp = await NoRedirect.GetAsync($"https://github.com/{Repo}/releases/latest", ct);
+        string loc = resp.Headers.Location?.ToString() ?? "";
+        var m = TagInUrl().Match(loc);
+        if (!m.Success)
+            throw new InvalidOperationException(resp.StatusCode == HttpStatusCode.NotFound
+                ? "não achei as versões no GitHub"
+                : $"o GitHub está limitando as consultas agora (erro {(int)resp.StatusCode}); tento de novo mais tarde");
+        string tag = m.Groups[1].Value;
+        if (!Version.TryParse(tag.TrimStart('v', 'V'), out var ver)) throw new InvalidOperationException($"versão \"{tag}\" com nome estranho no GitHub");
+        if (ver <= Current) return null;
+        string url = $"https://github.com/{Repo}/releases/download/{tag}/CentralDoPC-{tag}.zip";
+        using var shaResp = await Http.GetAsync(url + ".sha256", ct);
+        if (!shaResp.IsSuccessStatusCode)
+            throw new InvalidOperationException($"a versão {tag} ainda não tem o arquivo de conferência; tento de novo mais tarde");
+        string sha = (await shaResp.Content.ReadAsStringAsync(ct)).Trim().Split(' ', '\t', '\n', '\r')[0].ToLowerInvariant();
+        if (sha.Length != 64 || !sha.All(Uri.IsHexDigit)) throw new InvalidOperationException("o arquivo de conferência da versão nova veio estranho");
+        return new Release(ver, tag, url, 0, sha, "");
     }
 
     /// <summary>Versão já baixada esperando o programa reiniciar (null = nenhuma).</summary>
