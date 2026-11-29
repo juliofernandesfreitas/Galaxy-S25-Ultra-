@@ -330,7 +330,7 @@ public class MainForm : Form, IRemoteHost
         var s = label.Replace("Placa-mãe: ", "");
         int p = s.IndexOf(" (");
         if (p > 0) s = s[..p];
-        return s.Length > 16 ? s[..16] : s;
+        return s.Length > 12 ? s[..12] : s;
     }
 
     static Color NavTint(string page) => page switch
@@ -911,8 +911,10 @@ public class MainForm : Form, IRemoteHost
         if (!Visible || WindowState == FormWindowState.Minimized) return;
         _gCpu.Value = c; _gGpu.Value = g;
         float? board = null; string boardName = "PLACA", boardSub = "";
+        // Medidor PLACA: só sensores da placa-mãe (SSD/HD e outros ficam de fora)
         foreach (var t in chartTemps)
-            if (snap.Temps.GetValueOrDefault(t.Id) is float v && !float.IsNaN(v) && (board == null || v > board)) { board = v; boardSub = ShortName(t.Label); }
+            if (t.Sensor != null && SensorNames.IsBoard(t.Sensor.Hardware)
+                && snap.Temps.GetValueOrDefault(t.Id) is float v && !float.IsNaN(v) && (board == null || v > board)) { board = v; boardSub = ShortName(t.Label); }
         _gCpu.SetSub("Tctl"); _gGpu.SetSub("Núcleo");
         _gBoard.Value = board; _gBoard.Caption = boardName; _gBoard.SetSub(boardSub);
         string sub = $"Perfil {_cfg.ActiveProfile}" + (string.IsNullOrEmpty(_hw.BoardName) ? "" : $" · {_hw.BoardName}");

@@ -9,7 +9,8 @@ public class FanChannel
     /// <summary>Posição desta ventoinha em <see cref="HardwareService.Fans"/> e em <see cref="HardwareSnapshot.Fans"/>.</summary>
     public required int Index { get; init; }
     public required ISensor ControlSensor { get; init; }
-    public ISensor? RpmSensor { get; init; }
+    /// <summary>Sensor de RPM. Pode aparecer depois: o chip da placa só "liga" o sensor de RPM depois das primeiras leituras.</summary>
+    public ISensor? RpmSensor { get; internal set; }
     public required FanInfo Info { get; init; }
     public bool IsGpu { get; init; }
 
@@ -392,6 +393,8 @@ public sealed class HardwareService : IDisposable
                 try { hw.Update(); } catch { }
             }
 
+            if (++_rpmLookupTick % 5 == 1 && FindMissingRpmSensors()) _usedFor = null;
+
             float cpuT = CpuTemp?.Value ?? 0, gpuT = GpuTemp?.Value ?? 0;
             float hottest = Math.Max(cpuT, gpuT);
             bool was = _safetyActive;
@@ -437,6 +440,27 @@ public sealed class HardwareService : IDisposable
         if (alerts != null) foreach (var (id, t) in alerts) Raise(() => SensorAlert?.Invoke(id, t));
         if (calDone != null) foreach (var (f, r, m) in calDone) Raise(() => CalibrationFinished?.Invoke(f, r, m));
         Raise(() => Updated?.Invoke(snap));
+    }
+
+    int _rpmLookupTick;
+
+    /// <summary>
+    /// Na placa-mãe (chip Nuvoton) o LibreHardwareMonitor só cria os sensores de RPM depois que eles
+    /// leem um valor; se o programa procurou antes disso, a ventoinha ficava sem RPM. Procura de novo
+    /// de tempos em tempos. Retorna true se achou algum.
+    /// </summary>
+    bool FindMissingRpmSensors()
+    {
+        bool found = false;
+        foreach (var fan in Fans)
+        {
+            if (fan.RpmSensor != null && fan.RpmSensor.Value != null) continue;
+            var fanSensors = fan.ControlSensor.Hardware.Sensors.Where(s => s.SensorType == SensorType.Fan).ToList();
+            var rpm = fanSensors.FirstOrDefault(f => f.Index == fan.ControlSensor.Index)
+                      ?? (fanSensors.Count == 1 ? fanSensors[0] : null);
+            if (rpm != null && !ReferenceEquals(rpm, fan.RpmSensor)) { fan.RpmSensor = rpm; found = true; }
+        }
+        return found;
     }
 
     static void Raise(Action a)
