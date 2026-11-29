@@ -703,6 +703,41 @@ public sealed class EnergyTracker
         _dirty = true;
     }
 
+    /// <summary>A IA está pensando nas dicas (pedido do PC ou do celular).</summary>
+    public bool AiBusy { get; private set; }
+    /// <summary>Erro da última vez que pediu à IA (null = deu certo ou nunca pediu).</summary>
+    public string? AiError { get; private set; }
+    /// <summary>Começou ou terminou um pedido à IA.</summary>
+    public event Action? AiUpdated;
+
+    /// <summary>Pede dicas à IA com o resumo de consumo. Chamar na thread da interface. Devolve o erro (ou null).</summary>
+    public async Task<string?> AskAiAsync(HardwareService hw)
+    {
+        if (AiBusy) return null;
+        var ai = AiSettings.From(_cfg);
+        if (ai.Missing is string miss) return miss;
+        AiBusy = true; AiError = null;
+        try { AiUpdated?.Invoke(); } catch { }
+        try
+        {
+            string ctx = EnergyAdvisor.AiContext(this, Summary(), _cfg, hw);
+            using var cts = new CancellationTokenSource(ai.Provider == AiProvider.Local ? TimeSpan.FromMinutes(8) : TimeSpan.FromMinutes(2));
+            var text = await Task.Run(() => AiClient.AskTextAsync(ai, EnergyAdvisor.AiSystem, ctx, cts.Token));
+            SetAiTips(text.Trim());
+        }
+        catch (Exception ex)
+        {
+            AiClient.LogError(ex, ai);
+            AiError = AiClient.FriendlyError(ex, ai);
+        }
+        finally
+        {
+            AiBusy = false;
+            try { AiUpdated?.Invoke(); } catch { }
+        }
+        return AiError;
+    }
+
     public void SetAiTips(string text)
     {
         _data.AiTips = text; _data.AiTipsAt = DateTime.Now; _dirty = true;

@@ -59,12 +59,30 @@ public class MainForm : Form, IRemoteHost
     EnergyPage? _energyPage;
     /// <summary>Aba que abre ao clicar no balão de aviso (null = só mostra a janela).</summary>
     string? _balloonPage;
+    const string UpdatePage = "\u0001atualizar";
+    readonly System.Windows.Forms.Timer _updTimer = new() { Interval = 60_000 };
+    readonly DateTime _startedAt = DateTime.UtcNow;
+    bool _updBusy;
+    Label? _updState;
+    NiceButton? _updBtn;
+    // Campos das Configurações e dos Gráficos que o celular também muda
+    static readonly int[] Intervals = { 250, 500, 1000, 2000, 3000 };
+    static readonly int[] ChartWindows = { 1, 5, 10, 30, 60 };
+    Segmented? _chartWin;
+    ComboBox? _setInterval, _setTheme;
+    NumericUpDown? _setSafety, _setHyst;
+    CheckBox? _setHot, _setStop, _setAuto;
+    /// <summary>Mudança feita pelo celular: os eventos dos campos não gravam de novo nem perguntam nada.</summary>
+    bool _remoteSync;
+    readonly ThemeMode _themeAtStart;
 
     public MainForm(AppConfig cfg, HardwareService hw, bool startHidden, string? startPage = null)
     {
         _cfg = cfg; _hw = hw; _startHidden = startHidden;
+        _themeAtStart = cfg.Theme;
         _saver = new ConfigSaver(cfg);
         _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request());
+        _remote.GamePid = () => _sessions?.Current?.Pid;
         _sessions = new SessionController(_cfg, _hw);
         _energy = new EnergyTracker(_cfg, _hw);
         Text = "Central do PC";
@@ -94,6 +112,7 @@ public class MainForm : Form, IRemoteHost
         Shown += (_, _) =>
         {
             ActiveControl = null;
+            if (!Installer.IsInstalled) BeginInvoke(OfferInstall);
             if (ocMsg != null)
             {
                 string m = ocMsg; ocMsg = null;
@@ -156,7 +175,20 @@ public class MainForm : Form, IRemoteHost
         };
         _energy.Warn += (title, text) => ShowBalloon(7000, title, text, ToolTipIcon.Warning, "Energia");
         _energy.PrefsChanged += () => _saver.Request();
-        _tray.BalloonTipClicked += (_, _) => { if (_balloonPage is string bp && _pages.ContainsKey(bp)) { ShowWindow(); ShowPage(bp); } };
+        _tray.BalloonTipClicked += (_, _) =>
+        {
+            if (_balloonPage == UpdatePage) { ApplyUpdateNow(); return; }
+            if (_balloonPage is string bp && _pages.ContainsKey(bp)) { ShowWindow(); ShowPage(bp); }
+        };
+        // Atualização automática: confere a cada minuto se já está na hora de procurar (2 vezes por dia)
+        _updTimer.Tick += (_, _) =>
+        {
+            var u = _cfg.Update;
+            if (!u.Auto || !Installer.IsInstalled || (DateTime.UtcNow - _startedAt).TotalMinutes < 2) return;
+            if (u.LastCheck is DateTime last && last <= DateTime.Now && (DateTime.Now - last).TotalHours < 12) return;
+            _ = CheckUpdatesAsync(manual: false);
+        };
+        _updTimer.Start();
         _tray.BalloonTipClosed += (_, _) => _balloonPage = null;
 
         if (ocMsg != null && _startHidden) _tray.ShowBalloonTip(8000, "Overclock desligado", ocMsg, ToolTipIcon.Warning);
@@ -500,11 +532,15 @@ public class MainForm : Form, IRemoteHost
     {
         using var dlg = new AiAssistantForm(_cfg, _hw, _history, () => _saver.Request());
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Result == null) return;
-        var prof = dlg.Result;
+        ActivateProfile(dlg.Result);
+        ShowPage("Ventoinhas");
+    }
+
+    void ActivateProfile(Profile prof)
+    {
         _cfg.Profiles.RemoveAll(p => p.Name == prof.Name);
         _cfg.Profiles.Add(prof);
         SwitchProfile(prof.Name);
-        ShowPage("Ventoinhas");
     }
 
     /// <summary>Curva da ventoinha da placa de vídeo sugerida pela IA do overclock (vai para o perfil ativo).</summary>
@@ -675,9 +711,9 @@ public class MainForm : Form, IRemoteHost
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, BackColor = Theme.Surface };
         barCard.Controls.Add(bar);
         var win = new Segmented("1 min", "5 min", "10 min", "30 min", "60 min") { Margin = new Padding(0, 2, 0, 0), Font = Ui.Mono(8.5f) };
-        int[] mins = { 1, 5, 10, 30, 60 };
-        win.SelectedIndex = Math.Max(0, Array.IndexOf(mins, _cfg.ChartMinutes));
-        win.SelectedIndexChanged += (_, _) => { _cfg.ChartMinutes = mins[win.SelectedIndex]; _saver.Request(); UpdateChartWindow(); };
+        win.SelectedIndex = Math.Max(0, Array.IndexOf(ChartWindows, _cfg.ChartMinutes));
+        win.SelectedIndexChanged += (_, _) => { if (_remoteSync) return; _cfg.ChartMinutes = ChartWindows[win.SelectedIndex]; _saver.Request(); UpdateChartWindow(); };
+        _chartWin = win;
         bar.Controls.Add(win);
         foreach (var st in new[] { _statMin, _statAvg, _statMax }) { st.Margin = new Padding(8, 6, 0, 0); bar.Controls.Add(st); }
         _statMin.Color = Theme.Good; _statAvg.Color = Theme.Accent; _statMax.Color = Theme.Warn;
@@ -809,8 +845,10 @@ public class MainForm : Form, IRemoteHost
 
         var t1 = Section("Aparência & funcionamento", "Tema, ícone perto do relógio e frequência de leitura.");
         var theme = Combo(new[] { "Igual ao Windows", "Claro", "Escuro" }, (int)_cfg.Theme);
+        _setTheme = theme;
         theme.SelectedIndexChanged += (_, _) =>
         {
+            if (_remoteSync) return;
             _cfg.Theme = (ThemeMode)theme.SelectedIndex; _saver.Request();
             if (MessageBox.Show(this, "O tema muda depois de reiniciar o programa. Reiniciar agora?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 Restart();
@@ -821,18 +859,21 @@ public class MainForm : Form, IRemoteHost
         RowOf(t1, "Ícone perto do relógio mostra", tray);
 
         var t2 = t1;
-        int[] intervals = { 250, 500, 1000, 2000, 3000 };
-        var interval = Combo(new[] { "0,25 segundo (mais fluido)", "0,5 segundo", "1 segundo", "2 segundos", "3 segundos" }, Array.IndexOf(intervals, _cfg.IntervalMs));
+        var interval = Combo(new[] { "0,25 segundo (mais fluido)", "0,5 segundo", "1 segundo", "2 segundos", "3 segundos" }, Array.IndexOf(Intervals, _cfg.IntervalMs));
+        _setInterval = interval;
         interval.SelectedIndexChanged += (_, _) =>
         {
-            _cfg.IntervalMs = intervals[interval.SelectedIndex];
+            if (_remoteSync) return;
+            _cfg.IntervalMs = Intervals[interval.SelectedIndex];
             ConfigChanged(); UpdateChartWindow();
         };
         RowOf(t2, "Atualizar a cada", interval);
         var auto = Check("Iniciar junto com o Windows (escondido perto do relógio)", false);
         try { auto.Checked = Autostart.IsEnabled(); } catch { }
+        _setAuto = auto;
         auto.CheckedChanged += (_, _) =>
         {
+            if (_remoteSync) return;
             bool ok = auto.Checked ? Autostart.Enable() : Autostart.Disable();
             if (!ok) Warn("Não foi possível alterar a inicialização automática.");
         };
@@ -840,18 +881,22 @@ public class MainForm : Form, IRemoteHost
 
         var t3 = Section("Segurança & notificações", "Vale sempre, em qualquer perfil. Avisos de outros sensores (VRM, chipset) ficam na aba Sensores.");
         var safety = Num(60, 100, _cfg.SafetyTemp);
-        safety.ValueChanged += (_, _) => { _cfg.SafetyTemp = (float)safety.Value; ConfigChanged(); };
+        _setSafety = safety;
+        safety.ValueChanged += (_, _) => { if (_remoteSync) return; _cfg.SafetyTemp = (float)safety.Value; ConfigChanged(); };
         RowOf(t3, "Tudo em 100% acima de", safety, "°C (CPU ou GPU)");
         var hyst = Num(2, 20, _cfg.SafetyHysteresis);
-        hyst.ValueChanged += (_, _) => { _cfg.SafetyHysteresis = (float)hyst.Value; ConfigChanged(); };
+        _setHyst = hyst;
+        hyst.ValueChanged += (_, _) => { if (_remoteSync) return; _cfg.SafetyHysteresis = (float)hyst.Value; ConfigChanged(); };
         RowOf(t3, "Voltar ao normal quando cair", hyst, "°C abaixo do limite");
 
         var t4 = t3;
         var nHot = Check("Avisar quando a CPU ou a GPU passar do limite", _cfg.NotifyHighTemp);
-        nHot.CheckedChanged += (_, _) => { _cfg.NotifyHighTemp = nHot.Checked; _saver.Request(); };
+        _setHot = nHot;
+        nHot.CheckedChanged += (_, _) => { if (_remoteSync) return; _cfg.NotifyHighTemp = nHot.Checked; _saver.Request(); };
         RowOf(t4, "Temperatura alta", nHot);
         var nStop = Check("Avisar se uma ventoinha parar de girar", _cfg.NotifyFanStop);
-        nStop.CheckedChanged += (_, _) => { _cfg.NotifyFanStop = nStop.Checked; _saver.Request(); };
+        _setStop = nStop;
+        nStop.CheckedChanged += (_, _) => { if (_remoteSync) return; _cfg.NotifyFanStop = nStop.Checked; _saver.Request(); };
         RowOf(t4, "Ventoinha parada", nStop);
 
         var t5 = Section("Assistente de IA", "A IA monta perfis de ventoinha e analisa as sessões de jogo. Escolha qual IA usar.", labelW: 150);
@@ -990,6 +1035,36 @@ public class MainForm : Form, IRemoteHost
         };
         RowOf(t7, "Backup", btns);
 
+        // Instalação e atualização automática
+        var inst = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface };
+        var instBtns = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface };
+        _updState = new Label { AutoSize = true, MaximumSize = new Size(640, 0), ForeColor = Theme.SubText, Margin = new Padding(0, 6, 0, 2) };
+        if (!Installer.IsInstalled)
+        {
+            var install = new NiceButton("Instalar no PC", NiceButton.Kind.Primary, Icon2.Plus) { Margin = new Padding(0, 0, 8, 0) };
+            install.Click += (_, _) =>
+            {
+                if (MessageBox.Show(this, InstallText(Installer.InstalledVersion()), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) DoInstall();
+            };
+            instBtns.Controls.Add(install);
+            _updState.Text = $"Rodando de {Path.GetDirectoryName(Application.ExecutablePath)}. Instale para ter atalho no Menu Iniciar e na Área de Trabalho e atualização automática.";
+        }
+        else
+        {
+            _updBtn = new NiceButton("Procurar atualização", NiceButton.Kind.Secondary, Icon2.Search) { Margin = new Padding(0, 0, 8, 0) };
+            _updBtn.Click += (_, _) => { if (Installer.Pending() != null) ApplyUpdateNow(); else _ = CheckUpdatesAsync(manual: true); };
+            var autoUpd = Check("Atualizar sozinho (procura versão nova 2 vezes por dia)", _cfg.Update.Auto);
+            autoUpd.Margin = new Padding(0, 7, 0, 0);
+            autoUpd.CheckedChanged += (_, _) => { _cfg.Update.Auto = autoUpd.Checked; _saver.Request(); };
+            instBtns.Controls.Add(_updBtn); instBtns.Controls.Add(autoUpd);
+            _updState.Text = $"Instalada em {Installer.InstallDir}." +
+                             (_cfg.Update.LastCheck is DateTime lc ? $" Última procura por versão nova: {lc:dd/MM HH:mm}." : "");
+            if (Installer.Pending() is Version pv) ShowUpdateReady(pv);
+        }
+        inst.Controls.Add(instBtns);
+        inst.Controls.Add(_updState);
+        RowOf(t7, "Instalação", inst);
+
         var t8 = t7;
         var about = new Label
         {
@@ -1109,6 +1184,29 @@ public class MainForm : Form, IRemoteHost
     }
 
     string _lastTip = "";
+    IReadOnlyList<DiskHealth>? _seenDisks;
+
+    /// <summary>Avisa uma vez quando um SSD começa a se desgastar (vida útil baixa ou reserva acabando).</summary>
+    void CheckDiskHealth(IReadOnlyList<DiskHealth> disks)
+    {
+        bool changed = false;
+        foreach (var d in disks)
+        {
+            // Temperatura alta é passageira: aparece na aba Sensores, mas não gera aviso
+            int wear = d.Level == 2 ? 2 : d.LifePercent is float l && l < 25 ? 1 : 0;
+            int prev = _cfg.DiskWarned.GetValueOrDefault(d.Id);
+            if (wear == prev) continue;
+            _cfg.DiskWarned[d.Id] = wear;
+            changed = true;
+            if (wear < prev) continue;
+            string name = d.Name.Length > 40 ? d.Name[..40] : d.Name;
+            if (wear == 2)
+                ShowBalloon(12000, "SSD perto do fim: faça backup", $"{name}: {d.Reason}. Copie seus arquivos importantes para outro disco e planeje a troca.", ToolTipIcon.Warning, "Sensores");
+            else
+                ShowBalloon(10000, "Atenção com o SSD", $"{name}: {d.Reason}. Ainda funciona, mas vale acompanhar na aba Sensores e manter backup.", ToolTipIcon.Info, "Sensores");
+        }
+        if (changed) _saver.Request();
+    }
 
     /// <summary>Mostra uma leitura na tela. Não toca no hardware (isso é feito na thread de hardware).</summary>
     void RefreshUi(HardwareSnapshot snap, bool pushHistory)
@@ -1130,6 +1228,7 @@ public class MainForm : Form, IRemoteHost
             _sample["pw:gpu"] = _energy.HasGpu ? pw.Gpu : null;
             _history.Push(_sample);
             _sessions.OnSnapshot(snap, pw);
+            if (!ReferenceEquals(_hw.Disks, _seenDisks)) { _seenDisks = _hw.Disks; CheckDiskHealth(_seenDisks); }
         }
 
         string cs = c is null ? "—" : $"{c:0} °C", gs = g is null ? "—" : $"{g:0} °C";
@@ -1137,7 +1236,7 @@ public class MainForm : Form, IRemoteHost
         if (tip.Length > 127) tip = tip[..127];
         if (tip != _lastTip) { _tray.Text = tip; _lastTip = tip; }
         UpdateTrayIcon(snap);
-        if (pushHistory) _remote.Publish(snap);
+        if (pushHistory) _remote.Publish(snap, _energy.HasReading ? _energy.Now : null);
 
         int withRpm = _hw.Fans.Count(f => f.RpmSensor != null);
         if (withRpm != _fansWithRpm) { _fansWithRpm = withRpm; RebuildChartSeries(); }
@@ -1228,6 +1327,18 @@ public class MainForm : Form, IRemoteHost
         return true;
     }
 
+    string? IRemoteHost.CycleProfile()
+    {
+        // Só os perfis de verdade (o da BIOS não controla nada); a partir do ativo, o próximo da lista
+        var list = _cfg.Profiles.Select(p => p.Name).Where(n => n != AppConfig.BiosProfile).ToList();
+        if (list.Count == 0) return null;
+        int i = list.IndexOf(_cfg.ActiveProfile);
+        string next = list[(i + 1) % list.Count];
+        if (next == _cfg.ActiveProfile) return null;
+        SwitchProfile(next);
+        return next;
+    }
+
     void IRemoteHost.SetPaused(bool paused)
     {
         if (_paused != paused) SetPaused(paused);
@@ -1246,6 +1357,90 @@ public class MainForm : Form, IRemoteHost
         return true;
     }
 
+    EnergyTracker IRemoteHost.Energy => _energy;
+    History IRemoteHost.History => _history;
+    SessionController IRemoteHost.Sessions => _sessions;
+    GpuOcPage? IRemoteHost.GpuOc => _ocPage;
+    ThemeMode IRemoteHost.ThemeAtStart => _themeAtStart;
+
+    IEnumerable<(string Key, string Label, string Unit, string Group)> IRemoteHost.ChartSeries()
+    {
+        foreach (var s in _tempChart.Series) yield return (s.Key, s.Label, "°C", "temp");
+        foreach (var s in _rpmChart.Series) yield return (s.Key, s.Label, "RPM", "rpm");
+        yield return ("pw:wall", "PC na tomada", "W", "power");
+        yield return ("pw:cpu", "Processador", "W", "power");
+        if (_energy.HasGpu) yield return ("pw:gpu", "Placa de vídeo", "W", "power");
+    }
+
+    void IRemoteHost.SensorsChanged()
+    {
+        OnSensorsChanged();
+        _sensors?.ReloadFromConfig();
+    }
+
+    void IRemoteHost.FanChanged(FanChannel fan)
+    {
+        ConfigChanged();
+        _hw.RequestUpdate();
+        _panels.FirstOrDefault(p => p.Fan == fan)?.Reload();
+        RefreshVisibility();
+    }
+
+    void IRemoteHost.EnergyChanged()
+    {
+        _saver.Request();
+        _energyPage?.ReloadPrefs();
+    }
+
+    void IRemoteHost.ActivateProfile(Profile profile) => ActivateProfile(profile);
+
+    string? IRemoteHost.ApplySettings(SettingsChange c)
+    {
+        string? error = null;
+        bool plan = false, save = false, chart = false;
+        _remoteSync = true;
+        try
+        {
+            if (c.IntervalMs is int iv && iv != _cfg.IntervalMs)
+            {
+                _cfg.IntervalMs = iv; plan = chart = true;
+                if (_setInterval != null && Array.IndexOf(Intervals, iv) is int i and >= 0) _setInterval.SelectedIndex = i;
+            }
+            if (c.SafetyTemp is float st && st != _cfg.SafetyTemp)
+            {
+                _cfg.SafetyTemp = st; plan = true;
+                if (_setSafety != null) _setSafety.Value = Math.Clamp((decimal)st, _setSafety.Minimum, _setSafety.Maximum);
+            }
+            if (c.SafetyHysteresis is float sh && sh != _cfg.SafetyHysteresis)
+            {
+                _cfg.SafetyHysteresis = sh; plan = true;
+                if (_setHyst != null) _setHyst.Value = Math.Clamp((decimal)sh, _setHyst.Minimum, _setHyst.Maximum);
+            }
+            if (c.ChartMinutes is int cm && cm != _cfg.ChartMinutes)
+            {
+                _cfg.ChartMinutes = cm; save = chart = true;
+                if (_chartWin != null && Array.IndexOf(ChartWindows, cm) is int i and >= 0) _chartWin.SelectedIndex = i;
+            }
+            if (c.NotifyHighTemp is bool nh) { _cfg.NotifyHighTemp = nh; save = true; if (_setHot != null) _setHot.Checked = nh; }
+            if (c.NotifyFanStop is bool ns) { _cfg.NotifyFanStop = ns; save = true; if (_setStop != null) _setStop.Checked = ns; }
+            if (c.Theme is ThemeMode tm) { _cfg.Theme = tm; save = true; if (_setTheme != null) _setTheme.SelectedIndex = (int)tm; }
+            if (c.Autostart is bool au)
+            {
+                bool ok = au ? Autostart.Enable() : Autostart.Disable();
+                if (!ok) error = "O Windows não deixou mudar a inicialização automática.";
+                bool now = au;
+                try { now = Autostart.IsEnabled(); } catch { }
+                if (_setAuto != null) _setAuto.Checked = now;
+            }
+        }
+        finally { _remoteSync = false; }
+        // "Mostrar ocultas" passa pelo próprio evento da caixa (grava e mostra/esconde as ventoinhas)
+        if (c.ShowHidden is bool sh2 && sh2 != _showHidden.Checked) _showHidden.Checked = sh2;
+        if (plan) ConfigChanged(); else if (save) _saver.Request();
+        if (chart) UpdateChartWindow();
+        return error;
+    }
+
     // ================= Janela / saída =================
 
     void Warn(string msg) => MessageBox.Show(this, msg, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -1258,6 +1453,94 @@ public class MainForm : Form, IRemoteHost
         Activate();
         FitPanels();
         RefreshUi(_hw.Latest, pushHistory: false);
+    }
+
+    // ================= Instalação e atualização =================
+
+    static string InstallText(Version? installed) => installed != null && installed < Installer.Current
+        ? $"A Central do PC instalada neste PC é a versão {installed}. Atualizar para a {AppInfo.Version}?\n\nOs perfis e ajustes continuam os mesmos."
+        : "Instalar a Central do PC neste PC?\n\nEla vai para Arquivos de Programas, ganha atalho no Menu Iniciar e na Área de Trabalho, " +
+          "aparece em Aplicativos instalados do Windows e se atualiza sozinha. Os perfis e ajustes continuam os mesmos.";
+
+    /// <summary>Abriu o exe do zip (fora da pasta instalada): oferece instalar, ou atualizar a instalação antiga.</summary>
+    void OfferInstall()
+    {
+        if (IsDisposed || Installer.IsInstalled) return;
+        var iv = Installer.InstalledVersion();
+        if (iv != null && iv >= Installer.Current) return;   // a instalada é igual ou mais nova: não insiste
+        if (iv == null && _cfg.Update.InstallAsked) return;
+        _cfg.Update.InstallAsked = true;
+        _saver.Request();
+        if (MessageBox.Show(this, InstallText(iv), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) DoInstall();
+    }
+
+    void DoInstall()
+    {
+        try { Installer.Install(); }
+        catch (Exception ex)
+        {
+            Warn("Não consegui instalar: " + ex.Message + "\n\nSe a Central do PC instalada estiver aberta em outra conta do Windows, feche-a e tente de novo.");
+            return;
+        }
+        // Abre a instalada (com os mesmos perfis) e fecha esta
+        _saver.Flush();
+        _energy.Save();
+        try { Installer.StartInstalled(Array.Empty<string>()); }
+        catch (Exception ex) { Warn("Instalei, mas não consegui abrir a versão instalada: " + ex.Message); return; }
+        _noSave = true;
+        ExitApp();
+    }
+
+    async Task CheckUpdatesAsync(bool manual)
+    {
+        if (_updBusy || !Installer.IsInstalled) return;
+        _updBusy = true;
+        SetUpdate("Procurando versão nova…", Theme.Accent);
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+            var r = await Task.Run(() => Installer.CheckAsync(cts.Token));
+            _cfg.Update.LastCheck = DateTime.Now;
+            _saver.Request();
+            if (r == null) { SetUpdate($"Você já está na versão mais nova ({AppInfo.Version}). Procurado {DateTime.Now:dd/MM HH:mm}.", Theme.Good); return; }
+            if (Installer.Pending() != r.Version)
+            {
+                SetUpdate($"Baixando a versão {r.Version}…", Theme.Accent);
+                await Task.Run(() => Installer.DownloadAsync(r, cts.Token));
+            }
+            ShowUpdateReady(r.Version);
+            ShowBalloon(10000, "Atualização pronta", $"A versão {r.Version} da Central do PC foi baixada. Clique aqui para atualizar agora, ou ela entra sozinha da próxima vez que o PC ligar.", ToolTipIcon.Info, UpdatePage);
+        }
+        catch (Exception ex)
+        {
+            string why = ex is HttpRequestException ? "sem conexão com o GitHub" : ex is OperationCanceledException ? "o GitHub demorou demais" : ex.Message;
+            SetUpdate($"Não deu para atualizar: {why}.", Theme.Warn);
+        }
+        finally { _updBusy = false; }
+    }
+
+    void ShowUpdateReady(Version v)
+    {
+        SetUpdate($"Versão {v} baixada e pronta. Entra quando o programa reiniciar (ou clique em \"Atualizar agora\").", Theme.Good);
+        if (_updBtn != null) { _updBtn.Text = "Atualizar agora"; _updBtn.Glyph = Icon2.Play; _updBtn.Style = NiceButton.Kind.Primary; _updBtn.Invalidate(); }
+    }
+
+    void SetUpdate(string text, Color color)
+    {
+        if (_updState == null || _updState.IsDisposed) return;
+        _updState.Text = text;
+        _updState.ForeColor = color;
+    }
+
+    /// <summary>Reinicia para a versão baixada entrar (o exe troca ao abrir, antes de mexer no hardware).</summary>
+    void ApplyUpdateNow()
+    {
+        if (Installer.Pending() is not Version v) return;
+        if (_sessions.Current != null &&
+            MessageBox.Show(this, "Uma sessão está sendo gravada. Atualizar agora termina a gravação. Continuar?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        _tray.ShowBalloonTip(3000, "Atualizando", $"A Central do PC vai fechar e abrir de novo na versão {v}.", ToolTipIcon.Info);
+        Restart();
     }
 
     void Restart(bool skipSave = false)

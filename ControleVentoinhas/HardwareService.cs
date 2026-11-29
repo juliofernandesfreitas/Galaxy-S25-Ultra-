@@ -70,6 +70,16 @@ public sealed record FanReading(
     float? Rpm, float? Applied, float? ControlPercent, string Status, bool Alert,
     bool Calibrating = false, bool ZeroRpm = false);
 
+/// <summary>
+/// Saúde de um SSD/HD lida do SMART. Level: 0 = boa, 1 = atenção, 2 = crítica.
+/// LifePercent é a vida útil que resta (100 = novo); WrittenTb é o total já gravado.
+/// </summary>
+public sealed record DiskHealth(string Id, string Name, float? LifePercent, float? WrittenTb, float? Temp,
+    float? Spare, float? SpareThreshold, float? WarnTemp, int Level, string Reason)
+{
+    public string HealthText => Level switch { 2 => "Crítica", 1 => "Atenção", _ => "Boa" };
+}
+
 /// <summary>Tudo o que a interface (ou o servidor do celular) precisa mostrar, num instante. Imutável.</summary>
 public sealed class HardwareSnapshot
 {
@@ -93,6 +103,9 @@ public sealed class HardwareSnapshot
     /// <summary>Carga do processador e da placa de vídeo (%), para estimar os watts quando não há leitura.</summary>
     public float? CpuLoad { get; init; }
     public float? GpuLoad { get; init; }
+    /// <summary>Frequência média dos núcleos do processador e do núcleo da placa de vídeo (MHz).</summary>
+    public float? CpuClockMhz { get; init; }
+    public float? GpuClockMhz { get; init; }
 
     public float? ReadTemp(string id) =>
         HardwareService.Virtual(id, Cpu, Gpu, out var v) ? v : Temps.TryGetValue(id, out var t) ? t : null;
@@ -191,6 +204,13 @@ public sealed class HardwareService : IDisposable
     public ISensor? GpuPowerPct { get; private set; }
     public ISensor? CpuLoad { get; private set; }
     public ISensor? GpuLoad { get; private set; }
+    /// <summary>Frequências (para o modo jogo do celular).</summary>
+    ISensor[] _cpuClocks = Array.Empty<ISensor>();
+    ISensor? _gpuClock;
+    /// <summary>Saúde dos discos (SMART), atualizada a cada 5 minutos. Seguro de ler de qualquer thread.</summary>
+    public IReadOnlyList<DiskHealth> Disks => _disks;
+    volatile IReadOnlyList<DiskHealth> _disks = Array.Empty<DiskHealth>();
+    DateTime _lastHealth = DateTime.MinValue;
 
     /// <summary>Última leitura publicada pela thread de hardware. Seguro de ler de qualquer thread.</summary>
     public HardwareSnapshot Latest => _latest;
@@ -276,7 +296,13 @@ public sealed class HardwareService : IDisposable
                 ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Power);
         GpuPowerPct = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "GPU Board Power")
                    ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "GPU Power");
-        GpuLoad = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "GPU Core");
+        GpuLoad = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "GPU Core")
+               ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Load && s.Name == "D3D 3D");
+        _cpuClocks = cpu?.Sensors.Where(s => s.SensorType == SensorType.Clock && s.Name.StartsWith("Core #", StringComparison.Ordinal)).ToArray() ?? Array.Empty<ISensor>();
+        if (_cpuClocks.Length == 0)
+            _cpuClocks = cpu?.Sensors.Where(s => s.SensorType == SensorType.Clock && s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase)).Take(1).ToArray() ?? Array.Empty<ISensor>();
+        _gpuClock = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Clock && s.Name == "GPU Core")
+                 ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Clock);
 
         Temps.Add(new TempSource { Id = TempIds.Cpu, Label = "★ Processador (CPU)" });
         Temps.Add(new TempSource { Id = TempIds.Gpu, Label = "★ Placa de vídeo (GPU)" });
@@ -429,6 +455,13 @@ public sealed class HardwareService : IDisposable
 
             if (++_rpmLookupTick % 5 == 1 && FindMissingRpmSensors()) _usedFor = null;
 
+            // Saúde dos discos (SMART): muda devagar; uma vez logo no começo e depois a cada 5 minutos.
+            if (DateTime.UtcNow - _lastHealth >= TimeSpan.FromMinutes(5))
+            {
+                _lastHealth = DateTime.UtcNow;
+                ReadDiskHealth();
+            }
+
             float cpuT = CpuTemp?.Value ?? 0, gpuT = GpuTemp?.Value ?? 0;
             float hottest = Math.Max(cpuT, gpuT);
             bool was = _safetyActive;
@@ -511,8 +544,9 @@ public sealed class HardwareService : IDisposable
         var sensors = new List<ISensor>();
         if (CpuTemp != null) sensors.Add(CpuTemp);
         if (GpuTemp != null) sensors.Add(GpuTemp);
-        foreach (var e in new[] { CpuPower, GpuPower, GpuPowerPct, CpuLoad, GpuLoad })
+        foreach (var e in new[] { CpuPower, GpuPower, GpuPowerPct, CpuLoad, GpuLoad, _gpuClock })
             if (e != null) sensors.Add(e);
+        sensors.AddRange(_cpuClocks);
         foreach (var f in Fans)
         {
             sensors.Add(f.ControlSensor);
@@ -565,7 +599,62 @@ public sealed class HardwareService : IDisposable
             GpuPowerPct = GpuPowerPct?.Value,
             CpuLoad = CpuLoad?.Value,
             GpuLoad = GpuLoad?.Value,
+            CpuClockMhz = AvgClock(),
+            GpuClockMhz = _gpuClock?.Value is float gc && gc > 0 ? gc : null,
         };
+    }
+
+    float? AvgClock()
+    {
+        float sum = 0; int n = 0;
+        foreach (var c in _cpuClocks) if (c.Value is float v && v > 0 && !float.IsNaN(v)) { sum += v; n++; }
+        return n > 0 ? sum / n : null;
+    }
+
+    // ================= Saúde dos discos =================
+
+    /// <summary>Lê o SMART de todos os SSD/HD (dentro da trava do hardware) e monta a lista de saúde.</summary>
+    void ReadDiskHealth()
+    {
+        var list = new List<DiskHealth>();
+        foreach (var hw in _all.Where(h => h.HardwareType == HardwareType.Storage))
+        {
+            try
+            {
+                if (!_used.Contains(hw)) hw.Update();
+                list.Add(DiskHealthOf(hw));
+            }
+            catch { }
+        }
+        _disks = list;
+    }
+
+    internal static DiskHealth DiskHealthOf(IHardware hw)
+    {
+        ISensor? Find(SensorType t, params string[] names) =>
+            hw.Sensors.FirstOrDefault(s => s.SensorType == t && names.Any(n => s.Name.Equals(n, StringComparison.OrdinalIgnoreCase)))
+            ?? hw.Sensors.FirstOrDefault(s => s.SensorType == t && names.Any(n => s.Name.Contains(n, StringComparison.OrdinalIgnoreCase)));
+        static float? Ok(ISensor? s) => s?.Value is float v && !float.IsNaN(v) && !float.IsInfinity(v) ? v : null;
+
+        // NVMe: "Percentage Used" (quanto da vida já foi usado). SATA: "Remaining Life".
+        float? life = Ok(Find(SensorType.Level, "Remaining Life"));
+        if (life == null && Ok(Find(SensorType.Level, "Percentage Used")) is float used) life = Math.Max(0, 100 - used);
+        if (life is float l) life = Math.Clamp(l, 0, 100);
+        float? writtenGb = Ok(Find(SensorType.Data, "Data Written", "Total Bytes Written", "Host Writes", "Written"));
+        float? spare = Ok(Find(SensorType.Level, "Available Spare"));
+        var thrSensor = hw.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Level && s.Name.Contains("Spare Threshold", StringComparison.OrdinalIgnoreCase));
+        float? thr = Ok(thrSensor);
+        if (spare != null && thrSensor != null && Find(SensorType.Level, "Available Spare") == thrSensor) spare = null;
+        var temps = hw.Sensors.Where(s => s.SensorType == SensorType.Temperature).ToList();
+        float? warn = Ok(temps.FirstOrDefault(s => s.Name.StartsWith("Warning Temp", StringComparison.OrdinalIgnoreCase)));
+        float? temp = temps.Where(s => !SensorNames.IsLimit(hw, s)).Select(Ok).Where(v => v is > 0 and < 150).DefaultIfEmpty(null).Max();
+
+        int level = 0; string reason = "";
+        if (life is float lf && lf < 10) { level = 2; reason = $"vida útil em {lf:0}%"; }
+        else if (spare is float sp && thr is float th && th > 0 && sp < th) { level = 2; reason = $"reserva de blocos em {sp:0}% (mínimo {th:0}%)"; }
+        else if (life is float lf2 && lf2 < 25) { level = 1; reason = $"vida útil em {lf2:0}%"; }
+        else if (temp is float t && t >= (warn is float w && w > 40 ? w : 70)) { level = 1; reason = $"temperatura alta ({t:0} °C)"; }
+        return new DiskHealth(hw.Identifier.ToString(), hw.Name, life, writtenGb is float gb ? gb / 1000f : null, temp, spare, thr, warn, level, reason);
     }
 
     // ================= Temperaturas =================

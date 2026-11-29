@@ -380,6 +380,27 @@ public static class SessionStore
     {
         try { Directory.Delete(r.Dir, true); } catch { }
     }
+
+    /// <summary>Id de uma sessão para o celular: o nome da pasta dela.</summary>
+    public static string IdOf(SessionReport r) => Path.GetFileName(r.Dir);
+
+    /// <summary>Acha uma sessão terminada pelo nome da pasta (só pastas dentro de "sessoes"; nada de "..").</summary>
+    public static SessionReport? Find(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.Length > 120 || id is "." or ".." || id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+        try
+        {
+            string root = Path.GetFullPath(Folder);
+            string dir = Path.GetFullPath(Path.Combine(root, id));
+            if (!string.Equals(Path.GetDirectoryName(dir), root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)) return null;
+            string json = Path.Combine(dir, "relatorio.json");
+            if (!File.Exists(json)) return null;
+            var r = JsonSerializer.Deserialize<SessionReport>(File.ReadAllText(json));
+            if (r != null) r.Dir = Path.Combine(Folder, Path.GetFileName(dir));
+            return r;
+        }
+        catch { return null; }
+    }
 }
 
 // ------------------------------------ Análise ------------------------------------
@@ -627,6 +648,50 @@ public sealed class SessionController : IDisposable
 
     public void PrefsChanged() => _watcher.Update(_cfg.Datalog);
 
+    readonly HashSet<string> _aiBusy = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, string> _aiErrors = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Um relatório mudou (a IA respondeu, ou foi apagado): a aba Sessões recarrega.</summary>
+    public event Action<SessionReport>? ReportUpdated;
+    public bool AiBusy(SessionReport r) => _aiBusy.Contains(r.Dir);
+    /// <summary>Por que a última análise da IA desta sessão falhou (null = deu certo ou nunca pediu).</summary>
+    public string? AiError(SessionReport r) => _aiErrors.GetValueOrDefault(r.Dir);
+
+    /// <summary>Apaga a sessão (pedido do celular) e avisa a aba Sessões.</summary>
+    public void Delete(SessionReport r)
+    {
+        SessionStore.Delete(r);
+        _aiErrors.Remove(r.Dir);
+        try { ReportUpdated?.Invoke(r); } catch { }
+    }
+
+    /// <summary>Pede a análise da IA para a sessão (PC ou celular). Chamar na thread da interface. Devolve o erro (ou null).</summary>
+    public async Task<string?> AskAiAsync(SessionReport r)
+    {
+        var aiSet = AiSettings.From(_cfg);
+        if (aiSet.Missing is string miss) return miss;
+        if (!_aiBusy.Add(r.Dir)) return null;
+        _aiErrors.Remove(r.Dir);
+        try
+        {
+            string ctx = SessionAnalyzer.AiContext(r, _cfg, _hw);
+            using var cts = new CancellationTokenSource(aiSet.Provider == AiProvider.Local ? TimeSpan.FromMinutes(8) : TimeSpan.FromMinutes(2));
+            var text = await Task.Run(() => AiClient.AskTextAsync(aiSet, SessionAnalyzer.AiSystem, ctx, cts.Token));
+            r.AiText = text;
+            SessionStore.Save(r);
+            SessionPdf.GenerateQuietly(r, PdfInfo.From(_cfg, _hw));   // o PDF ganha a análise da IA
+            try { ReportUpdated?.Invoke(r); } catch { }
+            return null;
+        }
+        catch (Exception ex)
+        {
+            AiClient.LogError(ex, aiSet);
+            string err = AiClient.FriendlyError(ex, aiSet);
+            _aiErrors[r.Dir] = err;
+            return err;
+        }
+        finally { _aiBusy.Remove(r.Dir); }
+    }
+
     public void StartManual() { if (Current == null) Begin("Gravação manual", "manual", null); }
 
     void Begin(string name, string exe, int? pid)
@@ -739,6 +804,7 @@ public class SessionsPage : Panel
 
         _ctl.StateChanged += RefreshState;
         _ctl.Finished += _ => Reload();
+        _ctl.ReportUpdated += _ => { if (!IsDisposed) Reload(); };
         Disposed += (_, _) => _ctl.StateChanged -= RefreshState;
         RefreshState();
         Reload();
@@ -885,18 +951,10 @@ public class SessionsPage : Panel
                 return;
             }
             ask.Enabled = false; ai.Visible = true; ai.ForeColor = Theme.SubText; ai.Text = aiSet.Provider == AiProvider.Local ? "A IA local está analisando… (pode levar alguns minutos)" : "A IA está analisando… (10 a 30 segundos)";
-            try
-            {
-                string ctx = SessionAnalyzer.AiContext(r, _cfg, _hw);
-                using var cts = new CancellationTokenSource(aiSet.Provider == AiProvider.Local ? TimeSpan.FromMinutes(8) : TimeSpan.FromMinutes(2));
-                var text = await Task.Run(() => AiClient.AskTextAsync(aiSet, SessionAnalyzer.AiSystem, ctx, cts.Token));
-                r.AiText = text;
-                SessionStore.Save(r);
-                SessionPdf.GenerateQuietly(r, PdfInfo.From(_cfg, _hw));   // o PDF ganha a análise da IA
-                ai.ForeColor = Theme.Text; ai.Text = "IA: " + text;
-            }
-            catch (Exception ex) { AiClient.LogError(ex, aiSet); ai.ForeColor = Theme.Danger; ai.Text = AiClient.FriendlyError(ex, aiSet); }
-            finally { if (!ask.IsDisposed) ask.Enabled = true; }
+            // Deu certo: a lista recarrega sozinha (ReportUpdated) já com o texto da IA
+            var err = await _ctl.AskAiAsync(r);
+            if (err != null && !ai.IsDisposed) { ai.ForeColor = Theme.Danger; ai.Text = err; }
+            if (!ask.IsDisposed) ask.Enabled = true;
         };
         var del = new NiceButton("Apagar", NiceButton.Kind.Ghost, Icon2.Trash);
         del.Click += (_, _) =>

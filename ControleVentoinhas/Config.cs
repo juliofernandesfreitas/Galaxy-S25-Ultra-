@@ -191,6 +191,10 @@ public class AppConfig
     public GpuOcPrefs GpuOc { get; set; } = new();
     /// <summary>Medidor de consumo de energia (tarifa, estimativa do resto do PC, meta do mês).</summary>
     public EnergyPrefs Energy { get; set; } = new();
+    /// <summary>Saúde dos discos: o último nível já avisado de cada um (1 = atenção, 2 = crítica), para avisar uma vez só.</summary>
+    public Dictionary<string, int> DiskWarned { get; set; } = new();
+    /// <summary>Instalação e atualização automática.</summary>
+    public UpdatePrefs Update { get; set; } = new();
 
     // Controle pelo celular (servidor na rede local)
     public bool RemoteEnabled { get; set; }
@@ -241,6 +245,8 @@ public class AppConfig
         GpuOc.EnsureDefaults();
         Energy ??= new();
         Energy.EnsureDefaults();
+        DiskWarned ??= new();
+        Update ??= new();
         // Migração da versão 1.0
         if (Fans != null)
         {

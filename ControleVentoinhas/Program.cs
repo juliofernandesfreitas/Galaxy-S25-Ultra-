@@ -8,6 +8,16 @@ static class Program
     static void Main(string[] args)
     {
         using var mutex = new Mutex(true, @"Global\ControleVentoinhas_UnicaInstancia", out bool first);
+        // "Aplicativos instalados → Desinstalar"
+        if (args.Contains("--desinstalar"))
+        {
+            ApplicationConfiguration.Initialize();
+            if (!first)
+                MessageBox.Show("Feche a Central do PC antes de desinstalar (ícone perto do relógio → Sair).", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else
+                Installer.Uninstall();
+            return;
+        }
         if (!first)
         {
             bool acquired = false;
@@ -22,6 +32,13 @@ static class Program
                     Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
+        }
+
+        // Versão nova já baixada: entra agora, antes de mexer no hardware, e o exe novo abre no lugar deste
+        Installer.CleanupOld();
+        if (Installer.ApplyPending())
+        {
+            try { Installer.StartInstalled(args); return; } catch { }
         }
 
         var cfg = AppConfig.Load();

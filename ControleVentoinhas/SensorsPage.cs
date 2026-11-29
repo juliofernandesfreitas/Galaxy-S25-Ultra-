@@ -50,6 +50,8 @@ public class SensorsPage : Panel
         {
             var hwNames = grp.Select(t => t.Sensor!.Hardware.Name).Distinct().ToList();
             var card = new SensorCard(grp.Key.Name, string.Join(" · ", hwNames), grp.Key.Color) { Margin = new Padding(0, 0, 0, 14) };
+            var first = grp.First().Sensor!.Hardware;
+            if (first.HardwareType == HardwareType.Storage) card.DiskId = first.Identifier.ToString();
             foreach (var src in grp)
             {
                 // Limites fixos do SSD (aviso/crítico) não são leituras: vão para o título do cartão.
@@ -74,7 +76,7 @@ public class SensorsPage : Panel
         _ => Theme.Board
     };
 
-    static string GroupName(IHardware h) => h.HardwareType switch
+    internal static string GroupName(IHardware h) => h.HardwareType switch
     {
         HardwareType.Cpu => "Processador",
         HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel => "Placa de vídeo",
@@ -116,6 +118,32 @@ public class SensorsPage : Panel
         UpdateSummary(null);
     }
 
+    bool _syncing;
+
+    /// <summary>A configuração mudou por fora (celular): mostra os valores novos sem gravar de novo.</summary>
+    public void ReloadFromConfig()
+    {
+        _syncing = true;
+        try
+        {
+            foreach (var row in _rows)
+            {
+                _cfg.Sensors.TryGetValue(row.Src.Id, out var p);
+                string name = p?.Name ?? "";
+                if (row.NameBox.Box.Text != name) row.NameBox.Box.Text = name;
+                row.Chart.Checked = p?.InChart ?? _hw.DefaultChartTemps.Contains(row.Src);
+                if (p?.AlertTemp is float at) row.AlertTemp.Value = (decimal)Math.Clamp(MathF.Round(at), 40, 120);
+                row.AlertOn.Checked = p?.AlertTemp != null;
+                row.AlertTemp.Enabled = row.Full.Enabled = row.AlertOn.Checked;
+                row.Full.Checked = p?.AlertFullSpeed ?? false;
+                row.Eye.Checked = !(p?.Hidden ?? false);
+                row.SetHidden(!row.Eye.Checked);
+            }
+        }
+        finally { _syncing = false; }
+        UpdateSummary(null);
+    }
+
     SensorRow AddRow(TempSource src, Color accent)
     {
         _cfg.Sensors.TryGetValue(src.Id, out var p);
@@ -132,18 +160,20 @@ public class SensorsPage : Panel
         row.Eye.Checked = !(p?.Hidden ?? false);
         row.SetHidden(!row.Eye.Checked);
 
-        row.NameBox.Box.TextChanged += (_, _) => { Prefs(src.Id).Name = string.IsNullOrWhiteSpace(row.NameBox.Box.Text) ? null : row.NameBox.Box.Text.Trim(); Changed(false); };
-        row.Chart.CheckedChanged += (_, _) => { Prefs(src.Id).InChart = row.Chart.Checked == inChartDefault ? null : row.Chart.Checked; Changed(true); };
+        row.NameBox.Box.TextChanged += (_, _) => { if (_syncing) return; Prefs(src.Id).Name = string.IsNullOrWhiteSpace(row.NameBox.Box.Text) ? null : row.NameBox.Box.Text.Trim(); Changed(false); };
+        row.Chart.CheckedChanged += (_, _) => { if (_syncing) return; Prefs(src.Id).InChart = row.Chart.Checked == inChartDefault ? null : row.Chart.Checked; Changed(true); };
         row.AlertOn.CheckedChanged += (_, _) =>
         {
+            if (_syncing) return;
             Prefs(src.Id).AlertTemp = row.AlertOn.Checked ? (float)row.AlertTemp.Value : null;
             row.AlertTemp.Enabled = row.Full.Enabled = row.AlertOn.Checked;
             Changed(true);
         };
-        row.AlertTemp.ValueChanged += (_, _) => { if (row.AlertOn.Checked) { Prefs(src.Id).AlertTemp = (float)row.AlertTemp.Value; Changed(false); } };
-        row.Full.CheckedChanged += (_, _) => { Prefs(src.Id).AlertFullSpeed = row.Full.Checked; Changed(true); };
+        row.AlertTemp.ValueChanged += (_, _) => { if (!_syncing && row.AlertOn.Checked) { Prefs(src.Id).AlertTemp = (float)row.AlertTemp.Value; Changed(false); } };
+        row.Full.CheckedChanged += (_, _) => { if (_syncing) return; Prefs(src.Id).AlertFullSpeed = row.Full.Checked; Changed(true); };
         row.Eye.CheckedChanged += (_, _) =>
         {
+            if (_syncing) return;
             bool hidden = !row.Eye.Checked;
             Prefs(src.Id).Hidden = hidden;
             if (hidden && row.Chart.Checked) row.Chart.Checked = false;
@@ -188,8 +218,10 @@ public class SensorsPage : Panel
             row.Meter.Set(v, row.AlertOn.Checked ? (float)row.AlertTemp.Value : null, alert, hidden);
             row.SetAlert(alert);
         }
+        var disks = _hw.Disks;
         foreach (var c in _cards)
         {
+            if (c.DiskId != null) c.SetHealth(disks.FirstOrDefault(d => d.Id == c.DiskId));
             if (c.Limits.Count == 0) continue;
             var parts = c.Limits.Select(l => (Name: l.Sensor!.Name, V: snap.Temps.GetValueOrDefault(l.Id)))
                 .Where(x => x.V is float f && !float.IsNaN(f) && f > 0)
@@ -210,6 +242,10 @@ sealed class SensorCard : Card
     readonly List<SensorRow> _rows = new();
     public readonly List<TempSource> Limits = new();
     public int RowCount => _rows.Count;
+    /// <summary>Identificador do SSD/HD deste cartão (mostra a saúde lida do SMART).</summary>
+    public string? DiskId { get; set; }
+    readonly DiskHealthStrip _health = new() { Visible = false };
+    DiskHealth? _lastHealth;
 
     public SensorCard(string title, string sub, Color color)
     {
@@ -217,7 +253,18 @@ sealed class SensorCard : Card
         Stripe = color;
         _title = new HudTitle(title, sub) { Dot = color };
         Controls.Add(_title);
+        Controls.Add(_health);
         Controls.Add(_header);
+    }
+
+    /// <summary>Saúde do disco (vida útil, total gravado). Muda o tamanho do cartão na primeira vez que aparece.</summary>
+    public void SetHealth(DiskHealth? d)
+    {
+        if (ReferenceEquals(d, _lastHealth)) return;
+        _lastHealth = d;
+        bool show = d != null;
+        _health.Set(d);
+        if (_health.Visible != show) { _health.Visible = show; Fit(Width); }
     }
 
     public void AddRow(SensorRow r) { _rows.Add(r); Controls.Add(r); }
@@ -233,6 +280,7 @@ sealed class SensorCard : Card
     {
         int inner = width - Padding.Horizontal, x = Padding.Left, y = Padding.Top;
         _title.SetBounds(x, y, inner, _title.Height); y += _title.Height + 2;
+        if (_health.Visible) { _health.SetBounds(x, y, inner, DiskHealthStrip.H); y += DiskHealthStrip.H + 6; }
         _header.Visible = _rows.Count > 0;
         if (_rows.Count > 0) { _header.SetBounds(x, y, inner, 22); y += 22; }
         foreach (var r in _rows) { r.SetBounds(x, y, inner, SensorRow.H); y += SensorRow.H; }
@@ -342,5 +390,83 @@ sealed class SensorRow : Panel
                 TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         using var pen = new Pen(Theme.Alpha(Theme.HudBorder, 140));
         g.DrawLine(pen, 0, H - 1, Width, H - 1);
+    }
+}
+
+/// <summary>Faixa com a saúde do SSD: selo (boa/atenção/crítica), barra da vida útil, total gravado e reserva.</summary>
+sealed class DiskHealthStrip : Control
+{
+    public const int H = 34;
+    DiskHealth? _d;
+
+    public DiskHealthStrip()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Height = H;
+    }
+
+    public void Set(DiskHealth? d) { _d = d; Invalidate(); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Ui.ClearBg(g, this, Theme.Surface);
+        Ui.Smooth(g);
+        if (_d is not { } d || Width < 200) return;
+        var c = d.Level == 2 ? Theme.Danger : d.Level == 1 ? Theme.Warn : Theme.Good;
+        var box = new RectangleF(.5f, .5f, Width - 1.5f, Height - 1.5f);
+        using (var p = Ui.Round(box, 8))
+        {
+            using (var b = new SolidBrush(Theme.Mix(Theme.Surface2, c, .08f))) g.FillPath(b, p);
+            using (var pen = new Pen(Theme.Alpha(c, 110))) g.DrawPath(pen, p);
+        }
+        using var bf = Ui.Hud(8.5f);
+        using var lf = Ui.Mono(7.5f);
+        using var vf = Ui.Mono(9f);
+        int x = 10, cy = Height / 2;
+
+        // Selo
+        string pill = "SAÚDE " + d.HealthText.ToUpperInvariant();
+        var ps = TextRenderer.MeasureText(pill, bf);
+        var pr = new RectangleF(x, cy - 10, ps.Width + 16, 20);
+        using (var pp = Ui.Round(pr, 10))
+        {
+            using (var pb = new SolidBrush(Theme.Alpha(c, 40))) g.FillPath(pb, pp);
+            using (var pen = new Pen(c)) g.DrawPath(pen, pp);
+        }
+        TextRenderer.DrawText(g, pill, bf, Rectangle.Round(pr), c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        x = (int)pr.Right + 16;
+
+        void Item(string label, string value, Color vc)
+        {
+            var ls = TextRenderer.MeasureText(label, lf);
+            TextRenderer.DrawText(g, label, lf, new Point(x, cy - ls.Height / 2), Theme.SubText, TextFormatFlags.NoPadding);
+            x += ls.Width + 6;
+            var vs = TextRenderer.MeasureText(value, vf);
+            TextRenderer.DrawText(g, value, vf, new Point(x, cy - vs.Height / 2), vc, TextFormatFlags.NoPadding);
+            x += vs.Width + 18;
+        }
+
+        if (d.LifePercent is float life)
+        {
+            var lc = life < 10 ? Theme.Danger : life < 25 ? Theme.Warn : Theme.Good;
+            var ls = TextRenderer.MeasureText("VIDA ÚTIL", lf);
+            TextRenderer.DrawText(g, "VIDA ÚTIL", lf, new Point(x, cy - ls.Height / 2), Theme.SubText, TextFormatFlags.NoPadding);
+            x += ls.Width + 8;
+            var track = new RectangleF(x, cy - 3, 110, 6);
+            using (var tp = Ui.Round(track, 3)) using (var tb = new SolidBrush(Theme.Grid)) g.FillPath(tb, tp);
+            var fill = new RectangleF(x, cy - 3, Math.Max(6, 110 * life / 100f), 6);
+            using (var fp = Ui.Round(fill, 3)) using (var fb = new SolidBrush(lc)) g.FillPath(fb, fp);
+            x += 118;
+            var vs = TextRenderer.MeasureText($"{life:0}%", vf);
+            TextRenderer.DrawText(g, $"{life:0}%", vf, new Point(x, cy - vs.Height / 2), lc, TextFormatFlags.NoPadding);
+            x += vs.Width + 18;
+        }
+        else Item("VIDA ÚTIL", "não informada", Theme.SubText);
+        if (d.WrittenTb is float tb2) Item("GRAVADO", tb2 >= 10 ? $"{tb2:0.0} TB" : $"{tb2:0.00} TB", Theme.Text);
+        if (d.Spare is float sp) Item("RESERVA", $"{sp:0}%", sp < (d.SpareThreshold ?? 10) ? Theme.Danger : Theme.Text);
+        if (d.Level > 0 && x < Width - 60)
+            TextRenderer.DrawText(g, "· " + d.Reason, lf, new Rectangle(x, 0, Width - x - 10, Height), c,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
     }
 }

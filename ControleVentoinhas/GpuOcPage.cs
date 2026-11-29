@@ -379,9 +379,10 @@ public class GpuOcPage : Panel
         ResumeLayout();
     }
 
-    void ApplyStable(GpuOcProfile p, bool auto)
+    /// <summary>Aplica o valor estável do perfil. Devolve o erro do driver (ou null).</summary>
+    string? ApplyStable(GpuOcProfile p, bool auto)
     {
-        if (_t == null || p.Stable == null) return;
+        if (_t == null || p.Stable == null) return "sem valor estável";
         var s = GpuOc.Clamp(p.Stable, _t);
         _ours = true;
         GpuOcGuard.Mark("aplicado", p.Key, s);
@@ -391,10 +392,11 @@ public class GpuOcPage : Panel
             _t.Apply(GpuOcSettings.Stock);
             GpuOcGuard.Mark("padrao", "", GpuOcSettings.Stock);
             Notify?.Invoke("Overclock", "Não consegui aplicar: " + err);
-            return;
+            return err;
         }
         _autoKey = auto ? p.Key : null;
         if (auto) Notify?.Invoke("Overclock aplicado", $"{p.Name}: {s}. Volta ao padrão quando o jogo fechar.");
+        return null;
     }
 
     void ResetToStock(string why)
@@ -407,6 +409,39 @@ public class GpuOcPage : Panel
         _ours = false;
         if (was) Notify?.Invoke("Overclock desligado", why);
     }
+
+    // ---------------- Celular (thread da interface) ----------------
+
+    public IGpuTuner? Tuner => _t;
+    public string Why => _why;
+    public GpuOcPrefs Prefs => P;
+    public GpuOcTest? RunningTest => _test;
+    /// <summary>Perfil aplicado sozinho porque um jogo abriu (null = nenhum).</summary>
+    public string? AutoKey => _autoKey;
+
+    /// <summary>Aplica um perfil salvo pelo celular. Devolve o motivo de não aplicar (ou null).</summary>
+    public string? RemoteApply(string key)
+    {
+        if (_t == null) return string.IsNullOrEmpty(_why) ? "Esta placa de vídeo não permite overclock pelo programa." : _why;
+        if (!P.RisksAccepted) return "Libere o overclock no PC primeiro (aba Overclock, \"Entendi os riscos\").";
+        if (_test != null) return "Tem um teste de overclock rodando. Pare o teste antes.";
+        var p = P.Profiles.FirstOrDefault(x => x.Gpu == _t.Name && x.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+        if (p == null) return "Perfil de overclock não encontrado.";
+        if (p.Stable is not { IsStock: false }) return "Esse perfil ainda não tem um ajuste estável.";
+        if (p.Suspect) return "O PC travou da última vez com este ajuste. Para aplicar mesmo assim, use o PC (ele pede confirmação).";
+        var err = ApplyStable(p, auto: false);
+        return err == null ? null : "Não consegui aplicar: " + err;
+    }
+
+    /// <summary>Volta a placa ao padrão de fábrica (para o teste, se houver).</summary>
+    public void RemoteReset()
+    {
+        _test?.Stop();
+        ResetToStock("Você voltou a placa ao padrão pelo celular.");
+    }
+
+    /// <summary>Para o teste em andamento (fica o último passo que passou).</summary>
+    public void RemoteStop() => _test?.Stop();
 
     // ---------------- Chamadas do MainForm ----------------
 

@@ -60,6 +60,7 @@ public class EnergyPage : Panel
         _tipsCard.Controls.Add(aiRow);
         _tipsCard.Controls.Add(new HudTitle("Dicas para economizar", "Calculadas com o seu uso · a IA pode dar mais") { Dock = DockStyle.Top, Dot = Theme.Orange });
         _askAi.Click += async (_, _) => await AskAi();
+        _tracker.AiUpdated += OnAiUpdated;
 
         _chart.Source = history;
         _chart.Series = new()
@@ -104,6 +105,8 @@ public class EnergyPage : Panel
     readonly Label _tariffHint = new() { AutoSize = true, ForeColor = Theme.SubText, BackColor = Theme.Surface, Margin = new Padding(0, 9, 0, 0) };
     HudStepper _tariff = null!;
     bool _loadingSet;
+    /// <summary>Recolocam cada campo a partir da configuração (quando o celular muda os ajustes).</summary>
+    readonly List<Action> _reloaders = new();
 
     void BuildSettings()
     {
@@ -118,10 +121,11 @@ public class EnergyPage : Panel
             return f;
         }
         Label Hint(string text) => new() { Text = text, AutoSize = true, ForeColor = Theme.SubText, BackColor = Theme.Surface, Margin = new Padding(0, 9, 0, 0) };
-        void Row(string label, HudStepper n, string hint)
+        void Row(string label, HudStepper n, string hint, Func<float> get)
         {
             _set.Controls.Add(Caption(label));
             _set.Controls.Add(Line(n, Hint(hint)));
+            _reloaders.Add(() => n.SetSilently(Math.Clamp((decimal)Math.Round(get(), n.Decimals), n.Minimum, n.Maximum)));
         }
         HudStepper Num(decimal min, decimal max, float val, string suffix, int dec = 0, decimal inc = 1, Color? tint = null)
         {
@@ -157,32 +161,27 @@ public class EnergyPage : Panel
 
         var day = Num(1, 28, p.BillingDay, "", tint: Theme.Teal);
         day.ValueChanged += (_, _) => { p.BillingDay = (int)day.Value; _tracker.ResetWarnings(); Changed(); };
-        Row("Dia da leitura da conta", day, "o mês começa nesse dia");
+        Row("Dia da leitura da conta", day, "o mês começa nesse dia", () => p.BillingDay);
         var goal = Num(0, 10000, p.MonthlyGoal, "", 0, 5, Theme.Teal);
         goal.ValueChanged += (_, _) => { p.MonthlyGoal = (float)goal.Value; _tracker.ResetWarnings(); Changed(); };
-        Row("Meta do mês (R$)", goal, "0 = sem meta e sem aviso");
+        Row("Meta do mês (R$)", goal, "0 = sem meta e sem aviso", () => p.MonthlyGoal);
         var rest = Num(0, 300, p.RestWatts, " W", tint: Theme.Sky);
         rest.ValueChanged += (_, _) => { p.RestWatts = (float)rest.Value; Changed(); };
-        Row("Resto do PC", rest, "placa-mãe, memória, SSD, ventoinhas");
+        Row("Resto do PC", rest, "placa-mãe, memória, SSD, ventoinhas", () => p.RestWatts);
         var eff = Num(50, 98, p.PsuEfficiency, " %", tint: Theme.Sky);
         eff.ValueChanged += (_, _) => { p.PsuEfficiency = (float)eff.Value; Changed(); };
-        Row("Eficiência da fonte", eff, "sem selo ≈ 70, Bronze ≈ 85, Gold ≈ 90");
+        Row("Eficiência da fonte", eff, "sem selo ≈ 70, Bronze ≈ 85, Gold ≈ 90", () => p.PsuEfficiency);
         var mon = Num(0, 500, p.MonitorWatts, " W", tint: Theme.Sky);
         mon.ValueChanged += (_, _) => { p.MonitorWatts = (float)mon.Value; Changed(); };
-        Row("Monitor e caixas de som", mon, "0 = fora da conta");
+        Row("Monitor e caixas de som", mon, "0 = fora da conta", () => p.MonitorWatts);
         var cpuMax = Num(10, 400, p.CpuMaxWatts, " W", tint: Theme.Cpu);
         cpuMax.ValueChanged += (_, _) => { p.CpuMaxWatts = (float)cpuMax.Value; Changed(); };
-        Row("Processador no máximo", cpuMax, "só se o sensor não informar");
+        Row("Processador no máximo", cpuMax, "só se o sensor não informar", () => p.CpuMaxWatts);
         var gpuMax = Num(10, 700, p.GpuMaxWatts, " W", tint: Theme.Gpu);
         gpuMax.ValueChanged += (_, _) => { p.GpuMaxWatts = (float)gpuMax.Value; Changed(); };
-        Row("Placa de vídeo no máximo", gpuMax, "só se o sensor não informar");
+        Row("Placa de vídeo no máximo", gpuMax, "só se o sensor não informar", () => p.GpuMaxWatts);
 
-        _loadingSet = true;
-        int si = Array.FindIndex(TariffTable.States, x => x.Uf == p.State);
-        _stateBox.SelectedIndex = si + 1;
-        int fi = Array.FindIndex(TariffTable.Flags, x => x.Id == p.Flag);
-        _flagBox.SelectedIndex = p.FlagAuto ? 0 : Math.Max(0, fi) + 1;
-        _loadingSet = false;
+        SelectTariffBoxes();
 
         _stateBox.SelectedIndexChanged += (_, _) =>
         {
@@ -210,6 +209,26 @@ public class EnergyPage : Panel
         _flagCheck.Click += async (_, _) => await _tracker.CheckFlagAsync();
         _tracker.FlagUpdated += () => { if (!IsDisposed) { UpdateTariffUi(); RefreshSummary(); } };
         UpdateTariffUi();
+    }
+
+    void SelectTariffBoxes()
+    {
+        var p = _cfg.Energy;
+        _loadingSet = true;
+        int si = Array.FindIndex(TariffTable.States, x => x.Uf == p.State);
+        _stateBox.SelectedIndex = si + 1;
+        int fi = Array.FindIndex(TariffTable.Flags, x => x.Id == p.Flag);
+        _flagBox.SelectedIndex = p.FlagAuto ? 0 : Math.Max(0, fi) + 1;
+        _loadingSet = false;
+    }
+
+    /// <summary>Os ajustes mudaram por fora (celular): mostra os valores novos.</summary>
+    public void ReloadPrefs()
+    {
+        foreach (var r in _reloaders) r();
+        SelectTariffBoxes();
+        UpdateTariffUi();
+        if (Visible) { RefreshSummary(); RefreshLive(); }
     }
 
     static readonly System.Globalization.CultureInfo Br = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
@@ -339,34 +358,26 @@ public class EnergyPage : Panel
 
     async Task AskAi()
     {
-        if (_asking) return;
+        if (_tracker.AiBusy) return;
         var ai = AiSettings.From(_cfg);
         if (ai.Missing is string miss)
         {
             MessageBox.Show(this, miss, "Assistente de IA", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        _asking = true; _aiError = null;
-        _askAi.Enabled = false;
-        _aiState.Text = ai.Provider == AiProvider.Local ? "A IA local está analisando… (pode levar alguns minutos)" : "A IA está analisando… (10 a 30 segundos)";
-        try
-        {
-            string ctx = EnergyAdvisor.AiContext(_tracker, _tracker.Summary(), _cfg, _hw);
-            using var cts = new CancellationTokenSource(ai.Provider == AiProvider.Local ? TimeSpan.FromMinutes(8) : TimeSpan.FromMinutes(2));
-            var text = await Task.Run(() => AiClient.AskTextAsync(ai, EnergyAdvisor.AiSystem, ctx, cts.Token));
-            if (IsDisposed) return;
-            _tracker.SetAiTips(text.Trim());
-        }
-        catch (Exception ex)
-        {
-            AiClient.LogError(ex, ai);
-            _aiError = AiClient.FriendlyError(ex, ai);
-        }
-        finally
-        {
-            _asking = false;
-            if (!IsDisposed) { _askAi.Enabled = true; RefreshSummary(); }
-        }
+        await _tracker.AskAiAsync(_hw);   // a tela acompanha pelo evento AiUpdated (o celular também pode pedir)
+    }
+
+    /// <summary>Começou ou terminou um pedido à IA (daqui ou do celular).</summary>
+    void OnAiUpdated()
+    {
+        if (IsDisposed) return;
+        _asking = _tracker.AiBusy;
+        _aiError = _tracker.AiError;
+        _askAi.Enabled = !_asking;
+        if (_asking)
+            _aiState.Text = AiSettings.From(_cfg).Provider == AiProvider.Local ? "A IA local está analisando… (pode levar alguns minutos)" : "A IA está analisando… (10 a 30 segundos)";
+        else RefreshSummary();
     }
 
     // ---------------- Layout ----------------

@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Unicode;
@@ -23,11 +24,27 @@ namespace ControleVentoinhas;
 
 public record TempDto(string Id, string Label, float? Value);
 
+/// <summary>Role: intake, exhaust, cpu, gpu ou other (deduzido do nome; o PC não guarda a posição).</summary>
 public record FanDto(string Id, string Name, bool IsGpu, float? Rpm, float? Applied,
-    FanMode Mode, float ManualPercent, string Status, bool Alert);
+    FanMode Mode, float ManualPercent, string Status, bool Alert, string Role = "other");
+
+/// <summary>Modo jogo: uso, frequências, consumo e FPS. Qualquer campo pode ser null (sensor ou recurso indisponível).</summary>
+public record PerfDto(float? CpuLoad, float? GpuLoad, float? RamLoad, float? CpuClockMhz, float? GpuClockMhz,
+    float? CpuPowerW, float? GpuPowerW, float? PcPowerW, float? Fps, float? FrameTimeMs, string? FpsApp);
+
+/// <summary>Saúde de um SSD/HD (SMART). Health: "Boa", "Atenção" ou "Crítica".</summary>
+public record DiskDto(string Id, string Name, float? LifePercent, float? WrittenTb, float? Temp, string Health, bool Alert, string? Reason);
+
+/// <summary>Sessão (datalog) sendo gravada agora.</summary>
+public record RecordingDto(string Name, int Seconds);
+
+/// <summary>Nomes do hardware (para o gabinete e os títulos no celular). RAM: só o total ("32 GB").</summary>
+public record HardwareDto(string? Cpu, string? Gpu, string? Board, string? Ram);
 
 public record StatusDto(string App, string Version, string Name, bool SafetyActive, bool Paused,
-    string ActiveProfile, List<string> Profiles, List<TempDto> Temps, List<FanDto> Fans);
+    string ActiveProfile, List<string> Profiles, List<TempDto> Temps, List<FanDto> Fans,
+    int? IntervalMs = null, PerfDto? Perf = null, List<DiskDto>? Disks = null,
+    RecordingDto? Recording = null, HardwareDto? Hardware = null);
 
 record PairRequest(string? Code, string? Device);
 record NameRequest(string? Name);
@@ -38,16 +55,42 @@ record ModeRequest(string? Mode, float? ManualPercent);
 public interface IRemoteHost
 {
     bool SetProfile(string name);
+    /// <summary>Passa para o próximo perfil (pula o da BIOS). Devolve o nome do perfil novo.</summary>
+    string? CycleProfile();
     void SetPaused(bool paused);
     bool SetFanMode(string fanId, FanMode mode, float? manualPercent);
+
+    // ---- Tudo o que o PC tem (versão 3.5.0) ----
+    EnergyTracker Energy { get; }
+    History History { get; }
+    SessionController Sessions { get; }
+    GpuOcPage? GpuOc { get; }
+    /// <summary>Tema com que o programa abriu (o tema novo só vale depois de reiniciar).</summary>
+    ThemeMode ThemeAtStart { get; }
+    /// <summary>Séries dos gráficos do PC: chave no histórico, nome, unidade e grupo (temp, rpm, power).</summary>
+    IEnumerable<(string Key, string Label, string Unit, string Group)> ChartSeries();
+    /// <summary>As preferências de sensores mudaram (nome, gráfico, aviso, oculto).</summary>
+    void SensorsChanged();
+    /// <summary>Os ajustes de uma ventoinha mudaram (curva, nome, visível).</summary>
+    void FanChanged(FanChannel fan);
+    /// <summary>Os ajustes de energia mudaram.</summary>
+    void EnergyChanged();
+    /// <summary>Muda as configurações gerais (já validadas; null = não muda). Devolve o erro (ou null).</summary>
+    string? ApplySettings(SettingsChange change);
+    /// <summary>Cria (ou substitui) e ativa um perfil.</summary>
+    void ActivateProfile(Profile profile);
 }
+
+/// <summary>Configurações gerais pedidas pelo celular; null = não muda.</summary>
+public sealed record SettingsChange(int? IntervalMs, float? SafetyTemp, float? SafetyHysteresis, int? ChartMinutes, bool? ShowHidden,
+    bool? NotifyHighTemp, bool? NotifyFanStop, ThemeMode? Theme, bool? Autostart);
 
 /// <summary>
 /// Servidor HTTP + WebSocket na rede local para o app do celular.
 /// Toda leitura/escrita de AppConfig e HardwareService acontece na thread da interface
 /// (via SynchronizationContext); o servidor só guarda o último estado publicado.
 /// </summary>
-public sealed class RemoteServer : IDisposable
+public sealed partial class RemoteServer : IDisposable
 {
     public const string AppId = "ControleVentoinhas";
     const string FirewallRule = "Controle de Ventoinhas (celular)";
@@ -77,6 +120,11 @@ public sealed class RemoteServer : IDisposable
     volatile StatusDto? _last;
     volatile string? _lastMessage;
     volatile string _code = "";
+    PowerReading? _power;
+    readonly FpsMonitor _fps = new();
+
+    /// <summary>Processo do jogo que está sendo gravado (para o FPS quando ele não está em primeiro plano).</summary>
+    public Func<int?>? GamePid { get; set; }
 
     public static string Version => Application.ProductVersion.Split('+')[0];
     public static string PcName => Environment.MachineName;
@@ -156,6 +204,7 @@ public sealed class RemoteServer : IDisposable
         _stopping?.Cancel();
         var app = _app; _app = null;
         if (app != null) _ = app.StopAsync(new CancellationTokenSource(TimeSpan.FromSeconds(1)).Token);
+        _fps.Dispose();
     }
 
     // ================= Pareamento =================
@@ -238,29 +287,76 @@ public sealed class RemoteServer : IDisposable
         static float? Clean(float? v, int digits = 1) =>
             v is null || float.IsNaN(v.Value) || float.IsInfinity(v.Value) ? null : MathF.Round(v.Value, digits);
 
+        var pw = _power;
+        var fps = _fps.Read(GamePid?.Invoke());
+        var perf = new PerfDto(
+            Clean(snap.CpuLoad), Clean(snap.GpuLoad), Clean(SystemInfo.RamLoad()),
+            Clean(snap.CpuClockMhz, 0), Clean(snap.GpuClockMhz, 0),
+            Clean(pw?.Cpu ?? snap.CpuW), Clean(pw?.Gpu ?? snap.GpuW), Clean(pw?.Wall, 0),
+            fps?.Fps, fps?.FrameMs, fps?.App);
+        var disks = _hw.Disks.Select(d => new DiskDto(d.Id, d.Name, Clean(d.LifePercent, 0), Clean(d.WrittenTb, 2), Clean(d.Temp, 0),
+            d.HealthText, d.Level > 0, d.Level > 0 ? d.Reason : null)).ToList();
+
+        var rec = _host.Sessions.Current;
         return new StatusDto(
             AppId, Version, PcName, snap.SafetyActive, snap.Paused, _cfg.ActiveProfile,
             _cfg.Profiles.Select(p => p.Name).ToList(),
-            // Virtuais (CPU/GPU/maior/média) + sensores que a thread de hardware está lendo.
-            _hw.Temps.Where(t => t.Sensor == null || snap.Temps.ContainsKey(t.Id))
+            // Virtuais (CPU/GPU/maior/média) + sensores que a thread de hardware está lendo (sem os limites fixos do SSD).
+            _hw.Temps.Where(t => !t.IsLimit && (t.Sensor == null || snap.Temps.ContainsKey(t.Id)))
                 .Select(t => new TempDto(t.Id, t.Label.TrimStart('★', ' '), Clean(snap.ReadTemp(t.Id)))).ToList(),
             snap.Fans.Where(f => f.Visible).Select(f =>
             {
                 var s = _cfg.Settings(f.Id);
                 return new FanDto(f.Id, f.Name, f.IsGpu, Clean(f.Rpm, 0), Clean(f.Applied),
-                    s.Mode, s.ManualPercent, f.Status, f.Alert);
-            }).ToList());
+                    s.Mode, s.ManualPercent, f.Status, f.Alert, FanRole(f));
+            }).ToList(),
+            _cfg.IntervalMs, perf, disks,
+            rec == null ? null : new RecordingDto(rec.Name, (int)rec.Seconds),
+            _hardware ??= HardwareInfo());
+    }
+
+    HardwareDto? _hardware;
+
+    HardwareDto? HardwareInfo()
+    {
+        // Só guarda depois que os sensores foram abertos (antes disso os nomes ainda não existem)
+        if (_hw.CpuTemp == null && string.IsNullOrEmpty(_hw.BoardName)) return null;
+        var ram = SystemInfo.TotalRamGb();
+        return new HardwareDto(_hw.CpuTemp?.Hardware.Name, _hw.GpuTemp?.Hardware.Name,
+            string.IsNullOrEmpty(_hw.BoardName) ? null : _hw.BoardName, ram is int gb ? $"{gb} GB" : null);
+    }
+
+    /// <summary>Posição provável da ventoinha pelo nome (o usuário pode renomear) e pelo sensor da placa.</summary>
+    string FanRole(FanReading f)
+    {
+        if (f.IsGpu) return "gpu";
+        string sensor = _hw.Fans.FirstOrDefault(c => c.Id == f.Id)?.ControlSensor.Name ?? "";
+        static bool Any(string text, params string[] words) => words.Any(w => text.Contains(w, StringComparison.OrdinalIgnoreCase));
+        string n = f.Name;
+        if (Any(n, "cpu", "pump", "bomba", "aio", "water", "radiador")) return "cpu";
+        if (Any(n, "front", "frente", "frontal", "intake", "entrada", "baixo", "bottom", "inferior")) return "intake";
+        if (Any(n, "rear", "trás", "tras", "traseira", "exhaust", "saída", "saida", "top", "topo", "cima", "superior")) return "exhaust";
+        if (Any(sensor, "cpu", "pump", "aio")) return "cpu";
+        return "other";
     }
 
     /// <summary>Chamado a cada leitura (thread da interface): guarda o estado e envia pelos WebSockets.</summary>
-    public void Publish(HardwareSnapshot snap)
+    public void Publish(HardwareSnapshot snap, PowerReading? power = null)
     {
+        if (power != null) _power = power;
         if (_app == null) return;
         var status = BuildStatus(snap);
         _last = status;
         string msg = JsonSerializer.Serialize(new { type = "status", data = status }, Json);
         _lastMessage = msg;
-        foreach (var c in _clients.Keys) c.Enqueue(msg);
+        long now = Environment.TickCount64;
+        foreach (var c in _clients.Keys)
+        {
+            // setRate: o celular pode pedir menos mensagens (economia de bateria); nunca mais rápido que o PC lê.
+            if (c.MinMs > 0 && now - c.LastSent < c.MinMs - 40) continue;
+            c.LastSent = now;
+            c.Enqueue(msg);
+        }
     }
 
     // ================= HTTP =================
@@ -316,6 +412,10 @@ public sealed class RemoteServer : IDisposable
         app.MapPost("/api/profile", async (NameRequest r) =>
             await Command(() => _host.SetProfile(r.Name ?? "") ? null : "Perfil não encontrado.", 404));
 
+        // Widget: passa para o próximo perfil (pula o da BIOS)
+        app.MapPost("/api/profile/next", async () =>
+            await Command(() => _host.CycleProfile() != null ? null : "Não há outro perfil para trocar.", 409));
+
         app.MapPost("/api/pause", async (PauseRequest r) =>
             await Command(() => { _host.SetPaused(r.Paused); return null; }, 400));
 
@@ -326,6 +426,7 @@ public sealed class RemoteServer : IDisposable
                 ? null : "Ventoinha não encontrada.", 404);
         });
 
+        MapApi(app);
         app.Map("/ws", ctx => WebSocketSession(ctx, stopping));
         return app;
     }
@@ -354,6 +455,7 @@ public sealed class RemoteServer : IDisposable
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(stopping, ctx.RequestAborted);
         var client = new WsClient(ws, cts);
         _clients[client] = 0;
+        _fps.Acquire();
         _ui.Post(_ => RaiseChanged(), null);
         var sender = client.SendLoop();
         try
@@ -365,6 +467,7 @@ public sealed class RemoteServer : IDisposable
         finally
         {
             _clients.TryRemove(client, out _);
+            _fps.Release();
             client.Complete();
             try { await sender; } catch { }
             if (ws.State == WebSocketState.Open)
@@ -388,13 +491,13 @@ public sealed class RemoteServer : IDisposable
             ms.SetLength(0);
             if (r.MessageType != WebSocketMessageType.Text) continue;
 
-            string? error = await HandleWsCommand(text);
+            string? error = await HandleWsCommand(text, client);
             if (error != null)
                 client.Enqueue(JsonSerializer.Serialize(new { type = "error", message = error }, Json));
         }
     }
 
-    async Task<string?> HandleWsCommand(string text)
+    async Task<string?> HandleWsCommand(string text, WsClient client)
     {
         JsonElement root;
         try { root = JsonDocument.Parse(text).RootElement; }
@@ -415,6 +518,13 @@ public sealed class RemoteServer : IDisposable
                 if (!TryMode(Str("mode"), out var mode)) return "Modo inválido. Use Auto, Manual ou Curva.";
                 float? pct = root.TryGetProperty("manualPercent", out var m) && m.ValueKind == JsonValueKind.Number ? m.GetSingle() : null;
                 return await OnUi(() => _host.SetFanMode(id, mode, pct) ? null : "Ventoinha não encontrada.");
+            case "cycleProfile":
+                return await OnUi(() => _host.CycleProfile() != null ? null : "Não há outro perfil para trocar.");
+            case "setRate":
+                // Intervalo mínimo entre mensagens para este celular (250 ms a 10 s). Volta ao normal quando o socket fecha.
+                int ms = root.TryGetProperty("ms", out var rv) && rv.ValueKind == JsonValueKind.Number && rv.TryGetInt32(out var iv) ? iv : 0;
+                client.MinMs = ms <= 0 ? 0 : Math.Clamp(ms, 250, 10_000);
+                return null;
             case "ping":
                 return null;
             default:
@@ -429,6 +539,9 @@ public sealed class RemoteServer : IDisposable
             new BoundedChannelOptions(4) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
 
         public WebSocket Socket => socket;
+        /// <summary>Intervalo mínimo entre status (setRate); 0 = a cada leitura do PC.</summary>
+        public volatile int MinMs;
+        public long LastSent;
         public void Enqueue(string msg) => _queue.Writer.TryWrite(msg);
         public void Complete() => _queue.Writer.TryComplete();
         public void Abort() { try { cts.Cancel(); } catch { } }
@@ -501,19 +614,23 @@ public sealed class RemoteServer : IDisposable
     }
 
     /// <summary>Libera as portas no Firewall do Windows só para a rede local (o programa já roda como administrador).</summary>
+    static void Netsh(string args)
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo("netsh.exe", args)
+            { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+            p?.WaitForExit(10000);
+        }
+        catch { }
+    }
+
+    /// <summary>Tira a regra do firewall (ao desinstalar).</summary>
+    public static void CloseFirewall() => Netsh($"advfirewall firewall delete rule name=\"{FirewallRule}\"");
+
     static void OpenFirewall(int port)
     {
-        static void Netsh(string args)
-        {
-            try
-            {
-                using var p = Process.Start(new ProcessStartInfo("netsh.exe", args)
-                { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
-                p?.WaitForExit(10000);
-            }
-            catch { }
-        }
-        Netsh($"advfirewall firewall delete rule name=\"{FirewallRule}\"");
+        CloseFirewall();
         string common = $"advfirewall firewall add rule name=\"{FirewallRule}\" dir=in action=allow profile=private,domain remoteip=localsubnet program=\"{Environment.ProcessPath}\"";
         Netsh($"{common} protocol=TCP localport={port}");
         Netsh($"{common} protocol=UDP localport={port + 1}");
@@ -536,5 +653,38 @@ public sealed class RemoteServer : IDisposable
     {
         if (SynchronizationContext.Current == _ui) StateChanged?.Invoke();
         else _ui.Post(_ => StateChanged?.Invoke(), null);
+    }
+}
+
+/// <summary>Uso da memória RAM pelo Windows (sem passar pelo LibreHardwareMonitor).</summary>
+static class SystemInfo
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct MemoryStatusEx
+    {
+        public uint Length, MemoryLoad;
+        public ulong TotalPhys, AvailPhys, TotalPageFile, AvailPageFile, TotalVirtual, AvailVirtual, AvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx m);
+
+    /// <summary>Memória RAM total em GB (arredondada), ou null.</summary>
+    public static int? TotalRamGb()
+    {
+        var m = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+        if (!GlobalMemoryStatusEx(ref m) || m.TotalPhys == 0) return null;
+        // O Windows reserva um pouco para o vídeo integrado/firmware: arredonda para o tamanho comum mais próximo
+        double gb = m.TotalPhys / 1073741824.0;
+        int[] sizes = { 2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256 };
+        return sizes.FirstOrDefault(sz => sz >= gb - 0.01, (int)Math.Ceiling(gb));
+    }
+
+    /// <summary>Porcentagem da RAM em uso (com uma casa), ou null se o Windows não responder.</summary>
+    public static float? RamLoad()
+    {
+        var m = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+        if (!GlobalMemoryStatusEx(ref m) || m.TotalPhys == 0) return null;
+        return (float)(100.0 * (m.TotalPhys - m.AvailPhys) / m.TotalPhys);
     }
 }

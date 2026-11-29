@@ -31,6 +31,7 @@ O app do PC liga um servidor HTTP + WebSocket na rede local quando o usuário ma
 | `POST /api/profile` | `{"name":"Silencioso"}` | Status; `404` se o perfil não existir |
 | `POST /api/pause` | `{"paused":true}` | Status |
 | `POST /api/fans/{id}/mode` | `{"mode":"Auto\|Manual\|Curva","manualPercent":60}` | Status; `400` modo inválido; `404` ventoinha |
+| `POST /api/profile/next` | | Status; `409` se não houver outro perfil (widget) |
 
 `{id}` vai codificado com `encodeURIComponent` (os IDs têm `/`). `manualPercent` é opcional (0–100).
 A troca de modo vale para o perfil ativo e é salva na configuração. Erros têm corpo `{"error":"mensagem"}`.
@@ -51,7 +52,241 @@ A troca de modo vale para o perfil ativo e é salva na configuração. Erros tê
 ```
 
 `value`, `rpm` e `applied` podem ser `null` (sensor indisponível, ou ventoinha com a BIOS).
-Só as ventoinhas visíveis no PC aparecem.
+Só as ventoinhas visíveis no PC aparecem. Os limites fixos dos SSDs (aviso/crítico) não entram em `temps`.
+
+Desde a versão 3.5.0 o status também traz (todos opcionais; servidor antigo não manda):
+
+```json
+"intervalMs": 1000,
+"perf": { "cpuLoad": 37.5, "gpuLoad": 82.0, "ramLoad": 55.0, "cpuClockMhz": 4550, "gpuClockMhz": 1733,
+          "cpuPowerW": 65.2, "gpuPowerW": 71.0, "pcPowerW": 189, "fps": 143.2, "frameTimeMs": 6.98, "fpsApp": "cs2" },
+"disks": [{ "id": "/nvme/0", "name": "Samsung SSD 970 EVO", "lifePercent": 92, "writtenTb": 12.31,
+            "temp": 41, "health": "Boa", "alert": false, "reason": null }],
+"recording": { "name": "Counter-Strike 2", "seconds": 754 },
+"hardware": { "cpu": "AMD Ryzen 7 5700X 8-Core Processor", "gpu": "NVIDIA GeForce GTX 1050 Ti",
+              "board": "ROG STRIX B550-F GAMING WIFI II", "ram": "32 GB" }
+```
+
+E cada item de `fans` ganha `"role": "intake|exhaust|cpu|gpu|other"`.
+
+- `perf`: uso em %, frequência média dos núcleos, watts (CPU/GPU do sensor ou estimados; `pcPowerW` é a
+  estimativa do PC na tomada, a mesma da aba Energia). `fps`/`frameTimeMs`/`fpsApp`: média do último 1 s
+  do programa em primeiro plano (ou do jogo sendo gravado), medido pelo ETW (DirectX 9 a 12). `null` sem jogo,
+  com OpenGL/Vulkan sem DXGI, ou enquanto nenhum celular está conectado pelo WebSocket (o PC só mede com alguém vendo).
+- `disks`: saúde do SMART, lida a cada 5 min. `health` é "Boa", "Atenção" ou "Crítica"; `reason` explica quando não é boa.
+  `lifePercent`/`writtenTb` são `null` em HD ou disco que não informa.
+- `recording`: sessão (datalog) sendo gravada agora, ou `null`.
+- `hardware`: nomes para o gabinete e os títulos. `ram` é só o total. Pode vir `null` nos primeiros segundos.
+- `role`: o PC não guarda a posição da ventoinha; ele deduz pelo nome (que o usuário pode trocar) e pelo sensor:
+  placa de vídeo → `gpu`; CPU/pump/bomba/AIO → `cpu`; frente/frontal/entrada/baixo → `intake`;
+  traseira/topo/saída → `exhaust`; o resto → `other`.
+
+## Tudo o que o PC tem (versão 3.5.0)
+
+Mesma autenticação (`X-Token`). Respostas em JSON camelCase; datas em ISO local (`2026-11-29T20:10:00`).
+Corpos de `POST` com campos opcionais: só muda o que vier. Erros: `{"error":"mensagem"}`.
+
+### Energia
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/energy` | | Energia (abaixo) |
+| `POST /api/energy/settings` | campos de `prefs` | Energia |
+| `POST /api/energy/flag/check` | | `202`; o resultado aparece em `tariff` (`flagBusy` enquanto consulta) |
+| `POST /api/energy/ai` | | `202`; o texto aparece em `aiTips` (`aiBusy` enquanto pensa); `409` se a IA não estiver configurada no PC |
+| `GET /api/energy/states` | | `{"states":[{"uf","name","company","baseKwh","taxesPercent"}],"flags":[{"id","name","kwh"}]}` |
+
+```json
+{
+  "now":   { "wallW": 189, "cpuW": 65.2, "gpuW": 71.0, "restW": 40, "lossW": 13.0, "monitorW": 0,
+             "cpuSource": "sensor", "gpuSource": "estimado pela carga", "hasGpu": true },
+  "tariff": { "kwh": 1.18, "state": "MG", "company": "Cemig", "baseKwh": 0.903, "taxesPercent": 23.5,
+              "flag": "verde", "flagName": "Verde", "flagKwh": 0, "flagAuto": true, "flagMonth": "2026-11",
+              "flagNext": "verde", "flagChecked": "2026-11-29T15:40:00", "flagBusy": false, "flagError": null },
+  "today": { "kwh": 1.23, "cost": 1.45, "onHours": 5.2, "lightHours": 3.1, "avgW": 236, "peakW": 260 },
+  "month": { "start": "2026-11-01", "end": "2026-11-30", "kwh": 31.4, "cost": 37.05,
+             "forecastKwh": 32.5, "forecastCost": 38.35, "forecastRough": false, "goal": 0 },
+  "last30": { "kwh": 30.2, "cost": 35.6, "trackedDays": 30, "perDayKwh": 1.0, "perDayCost": 1.19,
+              "onHoursPerDay": 6.1, "lightHoursPerDay": 2.0, "lightShare": 0.31, "peakW": 280 },
+  "days": [{ "date": "2026-10-31", "kwh": 1.2, "cost": 1.42, "lightKwh": 0.4, "onHours": 4.5, "peakW": 250 }],
+  "games": [{ "name": "Counter-Strike 2", "sessions": 3, "hours": 4.2, "kwh": 0.8, "cost": 0.94, "avgW": 190 }],
+  "tips": [{ "level": 1, "title": "…", "detail": "…" }],
+  "aiTips": "texto da IA ou null", "aiTipsAt": "2026-11-29T18:00:00", "aiBusy": false, "aiError": null,
+  "prefs": { "state": "MG", "tariffKwh": 1.18, "flagAuto": true, "flag": "verde", "billingDay": 1, "monthlyGoal": 0,
+             "restWatts": 40, "psuEfficiency": 85, "monitorWatts": 0, "cpuMaxWatts": 76, "gpuMaxWatts": 75 }
+}
+```
+
+`days` tem sempre 30 itens (do mais antigo até hoje; dias sem medição vêm com `kwh` 0 e `onHours` 0).
+`now` é `null` até a primeira leitura; `gpuW`/`gpuSource` são `null` sem placa de vídeo. `tariff` também traz `stateName`.
+Em `prefs`, `state: null` (ou `""`) volta para a tarifa digitada; `tariffKwh` só é aceito sem estado (com estado é
+ignorado, porque a tarifa é calculada); `flag` só vale com `flagAuto: false`. Faixas: `tariffKwh` 0,05 a 5,
+`billingDay` 1 a 28, `monthlyGoal` 0 a 10000, `restWatts` 0 a 300, `psuEfficiency` 50 a 98, `monitorWatts` 0 a 500,
+`cpuMaxWatts` 10 a 400, `gpuMaxWatts` 10 a 700 (fora da faixa: `400` com o motivo, e nada muda).
+`POST /api/energy/flag/check` devolve `409` sem estado escolhido. Os `202` já trazem a Energia (com `flagBusy`/`aiBusy`).
+Tudo é estimativa (só CPU e GPU vêm de sensores).
+
+### Gráficos (histórico ao vivo)
+
+`GET /api/history?minutes=5&points=300` (minutos 1 a 60; pontos 30 a 600):
+
+```json
+{ "intervalMs": 1000, "stepMs": 1000, "end": "2026-11-29T20:10:00",
+  "series": [
+    { "key": "cpu", "label": "CPU", "unit": "°C", "group": "temp", "values": [52.1, null, 53.0] },
+    { "key": "t:/lpc/nct6798d/temperature/2", "label": "VRM", "unit": "°C", "group": "temp", "values": [] },
+    { "key": "rpm:/lpc/nct6798d/control/0", "label": "CPU Fan", "unit": "RPM", "group": "rpm", "values": [] },
+    { "key": "pw:wall", "label": "PC na tomada", "unit": "W", "group": "power", "values": [] } ] }
+```
+
+Valores do mais antigo para o mais novo, um a cada `stepMs`; `null` onde não houve leitura.
+São as mesmas séries dos gráficos do PC (sensores marcados para o gráfico, ventoinhas com RPM e energia).
+
+### Sessões (datalog)
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/sessions` | | Sessões (abaixo) |
+| `POST /api/sessions/record` | `{"on":true}` / `{"on":false}` | Sessões (gravar agora / parar) |
+| `GET /api/sessions/{id}/pdf` | | o PDF (`application/pdf`); gera na hora se faltar |
+| `GET /api/sessions/{id}/csv` | | o datalog (`text/csv`, separador `;`, números com vírgula) |
+| `POST /api/sessions/{id}/ai` | | `202`; o texto aparece em `aiText` (`aiBusy` enquanto pensa); `409` sem IA |
+| `DELETE /api/sessions/{id}` | | `204` |
+
+```json
+{ "recording": { "name": "Counter-Strike 2", "seconds": 754 }, "autoRecord": true,
+  "sessions": [{ "id": "20261129-120000 Counter-Strike 2", "name": "Counter-Strike 2", "exe": "cs2",
+    "start": "2026-11-29T12:00:00", "seconds": 2520, "duration": "42 min", "profile": "Equilibrado → Desempenho",
+    "level": 1, "problems": 1, "energyWh": 132.4, "avgW": 189, "peakW": 241, "cost": 0.16,
+    "stats": [{ "label": "CPU", "avg": 71, "max": 87, "unit": "°C" }],
+    "findings": [{ "level": 1, "title": "…", "detail": "…" }],
+    "aiText": null, "aiBusy": false, "aiError": null, "hasPdf": true }] }
+```
+
+`{id}` é o nome da pasta da sessão, com `encodeURIComponent`. `level`: 0 tudo certo, 1 atenção, 2 problema.
+Lista as 30 sessões mais novas. `POST /api/sessions/{id}/ai` devolve a sessão (`202`); `DELETE` dá `409` enquanto a IA
+analisa aquela sessão. Só sessões terminadas aparecem (a que está gravando vem em `recording`).
+
+### Sensores
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/sensors` | | `{"sensors":[Sensor]}` |
+| `POST /api/sensors/{id}` | `{"name":"VRM","inChart":true,"alertTemp":90,"alertFull":false,"hidden":false}` | `{"sensors":[...]}` |
+
+```json
+{ "id": "/lpc/nct6798d/temperature/2", "label": "VRM", "defaultLabel": "Placa-mãe: VRM MOS", "group": "Placa-mãe",
+  "value": 61.0, "inChart": true, "alertTemp": 90, "alertFull": false, "hidden": false, "alertActive": false }
+```
+
+`name: null` ou `""` volta ao nome automático (até 40 letras); `alertTemp: null` desliga o aviso (40 a 120 °C).
+`hidden: true` também tira do gráfico, como no PC. `value` só vem preenchido para sensores que o PC está lendo
+(os do gráfico, das curvas e dos avisos; enquanto uma sessão grava, todos).
+
+### Ventoinhas: curvas e ajustes (perfil ativo)
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/fans/{id}` | | Ventoinha (abaixo) |
+| `PUT /api/fans/{id}/settings` | o objeto `settings` inteiro | Ventoinha; `400` com o motivo se algo estiver fora da faixa |
+| `POST /api/fans/{id}/info` | `{"name":"Frontal","visible":true}` | Ventoinha |
+| `GET /api/presets` | | `{"presets":[{"name":"Silenciosa","curve":[{"temp":30,"percent":20}]}]}` |
+
+```json
+{ "id": "/lpc/nct6798d/control/0", "name": "CPU Fan", "visible": true, "isGpu": false, "profile": "Equilibrado",
+  "rpm": 1200, "applied": 45, "status": "Curva · 52 °C", "calibrated": true, "maxRpm": 1650, "stopPercent": 18, "hwMinPercent": 0,
+  "settings": { "mode": "Curva", "manualPercent": 50, "tempSource": "virtual:cpu",
+    "curve": [{ "temp": 30, "percent": 25 }, { "temp": 60, "percent": 50 }, { "temp": 80, "percent": 100 }],
+    "minPercent": 0, "maxPercent": 100, "rampUp": 8, "rampDown": 2, "hysteresis": 2, "smoothingSec": 3,
+    "extraCurves": [{ "tempSource": "virtual:gpu", "curve": [] }], "zeroRpmBelow": null },
+  "sources": [{ "id": "virtual:cpu", "label": "Processador (CPU)" }] }
+```
+
+Regras: 2 a 12 pontos por curva, temperatura 0 a 110 °C (o PC ordena; dois pontos não podem estar a menos de 1 °C),
+porcentagem 0 a 100, `minPercent` ≤ `maxPercent`, rampas 0,5 a 100 %/s, histerese 0 a 15 °C, suavização 0 a 30 s,
+até 3 curvas extras, `zeroRpmBelow` null ou 25 a 70 °C, `tempSource` precisa ser um `id` de `sources`.
+O `PUT` aceita só os campos que mudaram (o resto fica como está); se algo estiver fora da faixa, nada muda.
+`hwMinPercent`: abaixo disso a placa não deixa (o PC sobe sozinho). `stopPercent`: da calibração, a ventoinha para abaixo dele.
+Vale para o perfil ativo, igual à tela do PC.
+
+### Overclock da placa de vídeo
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/gpuoc` | | Overclock (abaixo) |
+| `POST /api/gpuoc/apply` | `{"key":"geral"}` | Overclock; `409` se o perfil não tem ajuste estável |
+| `POST /api/gpuoc/reset` | | Overclock (volta ao padrão de fábrica) |
+| `POST /api/gpuoc/stop` | | Overclock (para o teste em andamento, volta ao último estável) |
+
+```json
+{ "available": true, "why": null, "gpu": "NVIDIA GeForce GTX 1050 Ti", "driver": "566.36", "risksAccepted": true,
+  "current": { "coreMhz": 0, "memMhz": 0, "powerPercent": 100, "stock": true },
+  "phase": "padrao", "activeKey": null, "autoKey": null,
+  "testRunning": false, "testText": null, "testStep": null, "testSteps": null, "testProgress": null, "testWaitingLoad": false,
+  "limits": { "coreMin": -200, "coreMax": 200, "memMin": -500, "memMax": 1000, "powerMin": 60, "powerMax": 115 },
+  "live": { "tempC": 48, "coreMhz": 1392, "memMhz": 3504, "powerW": 22.5, "utilPct": 3 },
+  "profiles": [{ "key": "geral", "name": "Uso geral", "priority": "Equilibrado", "status": "Estável", "suspect": false,
+                 "stable": { "coreMhz": 120, "memMhz": 450, "powerPercent": 100 },
+                 "target": { "coreMhz": 150, "memMhz": 600, "powerPercent": 100 },
+                 "updated": "2026-11-28T21:00:00", "canApply": true }] }
+```
+
+Sem placa compatível: `{"available":false,"why":"...","gpu":"..."}`. `phase`: `padrao`, `testando` ou `aplicado`.
+`limits`: o que o driver deixa, já dentro dos limites fixos do programa (`null` onde o driver não deixa mexer).
+`testStep` começa em 1. `apply` devolve `409` com o motivo quando: os riscos não foram aceitos no PC, tem teste rodando,
+o perfil não tem valor estável, ou o PC travou da última vez com ele (`suspect`: só o PC aplica, com confirmação).
+Começar um teste novo e aceitar os riscos continua só no PC (alguém precisa estar olhando o jogo).
+
+### Configurações
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/settings` | | Configurações (abaixo) |
+| `POST /api/settings` | os campos que mudam | igual ao GET; `409` se o Windows não deixar mudar a inicialização |
+
+```json
+{ "intervalMs": 1000, "safetyTemp": 85, "safetyHysteresis": 5, "chartMinutes": 5, "showHidden": false,
+  "notifyHighTemp": true, "notifyFanStop": true, "theme": "Sistema", "autostart": true,
+  "aiProvider": "Gemini", "aiName": "Gemini · gemini-flash-lite-latest", "aiConfigured": true, "restartNeeded": false }
+```
+
+`intervalMs`: 250, 500, 1000, 2000 ou 3000. `safetyTemp`: 60 a 100 °C (acima disso todas as ventoinhas vão a 100%).
+`safetyHysteresis`: 2 a 20 °C. `chartMinutes`: 1, 5, 10, 30 ou 60. `theme`: `Sistema`, `Claro` ou `Escuro`; vale depois que
+o programa reinicia (`restartNeeded: true` até lá). `autostart` pode vir `null` se o Windows não responder.
+`aiProvider`, `aiName` e `aiConfigured` são só leitura (a chave da IA só se coloca no PC).
+
+### Assistente de IA
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/ai` | | Estado da IA (abaixo) |
+| `POST /api/ai/profile` | `{"use":"jogar","priority":"frio","name":"IA · Jogos"}` ou `{"activity":"texto livre","priority":"silencioso"}` | `202` + estado |
+| `POST /api/ai/profile/apply` | `{"name":"opcional"}` | Status (o perfil novo já ativo); `409` sem sugestão |
+| `POST /api/ai/ask` | `{"question":"Por que a GPU esquenta tanto?"}` | `202` + estado; a resposta vem em `text` |
+
+```json
+{ "configured": true, "aiName": "Gemini · gemini-flash-lite-latest", "missing": null,
+  "kind": "profile", "busy": false, "request": "Vou jogar jogos pesados por algumas horas.",
+  "text": "explicação ou resposta", "at": "2026-11-29T20:30:00", "error": null,
+  "suggestion": { "name": "IA · Jogos", "explanation": "…", "applied": false,
+    "fans": [{ "id": "/lpc/nct6798d/control/0", "name": "CPU Fan", "summary": "Curva seguindo Processador (CPU) + Placa de vídeo (GPU)",
+               "reason": "…", "settings": { "mode": "Curva", "curve": [] } }] } }
+```
+
+`use`: `jogar`, `trabalhar`, `renderizar` ou `noite` (ou `activity` com até 500 letras). `priority`: `silencioso`,
+`equilibrado` (padrão) ou `frio`. `name` até 40 letras (padrão "IA · Jogos" etc.); um perfil com o mesmo nome é trocado.
+Um pedido por vez: `409` se a IA ainda estiver pensando, ou se não estiver configurada no PC. Depois de uma pergunta,
+a sugestão de perfil ainda não aplicada continua em `suggestion`. Leva de 10 a 40 s (IA local: minutos).
+
+### App do celular (atualização pela rede)
+
+| Rota | Resposta |
+|---|---|
+| `GET /api/app` | `{"versionCode":4,"versionName":"2.1.0","size":17360379,"sha256":"..."}`; `404` se o PC não tiver o APK |
+| `GET /api/app/apk` | o arquivo (`application/vnd.android.package-archive`, aceita `Range`) |
+
+O PC entrega o `CentralDoPC.apk` que estiver ao lado do `CentralDoPC.exe`. `versionCode`/`versionName` vêm do
+`CentralDoPC.apk.json` ao lado (se faltar, vêm `null` e o app compara o `sha256`). `size` e `sha256` o PC calcula.
 
 ## WebSocket `GET /ws?token=...`
 
@@ -60,6 +295,9 @@ Só as ventoinhas visíveis no PC aparecem.
   - `{"type":"setProfile","name":"Desempenho"}`
   - `{"type":"setPause","paused":true}`
   - `{"type":"setFanMode","id":"/lpc/...","mode":"Manual","manualPercent":60}`
+  - `{"type":"cycleProfile"}`: próximo perfil da lista (pula "BIOS (automático)"), para o widget.
+  - `{"type":"setRate","ms":250}`: intervalo mínimo entre status para este celular (250 a 10000 ms; 0 volta ao normal).
+    O servidor nunca manda mais rápido do que o PC lê (`intervalMs`). Vale até o socket fechar.
   - `{"type":"ping"}`
 - Falhas voltam como `{"type":"error","message":"..."}`. O resultado de um comando chega no próximo `status`.
 
