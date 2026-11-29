@@ -38,11 +38,11 @@ public class SensorsPage : Panel
         foreach (var grp in groups)
         {
             var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(20, 14, 20, 12) };
-            var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 6, BackColor = Theme.Surface };
-            foreach (var w in new[] { 230, 70, 220, 90, 170, 120 }) t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, w));
+            var t = new TableLayoutPanel { AutoSize = true, ColumnCount = 7, BackColor = Theme.Surface };
+            foreach (var w in new[] { 230, 70, 220, 90, 170, 110, 80 }) t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, w));
             var title = new Label { Text = grp.Key, AutoSize = true, Font = Ui.Semi(11.5f), ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 8) };
-            t.Controls.Add(title); t.SetColumnSpan(title, 6);
-            foreach (var h in new[] { "Sensor", "Agora", "Nome que você quer ver", "No gráfico", "Avisar acima de", "Tudo em 100%" })
+            t.Controls.Add(title); t.SetColumnSpan(title, 7);
+            foreach (var h in new[] { "Sensor", "Agora", "Nome que você quer ver", "No gráfico", "Avisar acima de", "Tudo em 100%", "Ocultar" })
                 t.Controls.Add(new Label { Text = h, AutoSize = true, Font = Ui.Semi(8f), ForeColor = Theme.SubText, Margin = new Padding(0, 0, 0, 4) });
             foreach (var src in grp) AddRow(t, src);
             card.Controls.Add(t);
@@ -55,6 +55,7 @@ public class SensorsPage : Panel
         LibreHardwareMonitor.Hardware.HardwareType.Cpu => "Processador",
         LibreHardwareMonitor.Hardware.HardwareType.GpuNvidia or LibreHardwareMonitor.Hardware.HardwareType.GpuAmd or LibreHardwareMonitor.Hardware.HardwareType.GpuIntel => "Placa de vídeo",
         _ when SensorNames.IsBoard(h) => "Placa-mãe",
+        LibreHardwareMonitor.Hardware.HardwareType.Storage => SensorNames.DriveName(h),
         _ => h.Name
     };
 
@@ -67,7 +68,7 @@ public class SensorsPage : Panel
     void Changed(bool now)
     {
         // Prune entradas vazias para o config.json não crescer à toa.
-        foreach (var k in _cfg.Sensors.Where(kv => kv.Value.Name == null && kv.Value.InChart == null && kv.Value.AlertTemp == null && !kv.Value.AlertFullSpeed).Select(kv => kv.Key).ToList())
+        foreach (var k in _cfg.Sensors.Where(kv => kv.Value.Name == null && kv.Value.InChart == null && kv.Value.AlertTemp == null && !kv.Value.AlertFullSpeed && !kv.Value.Hidden).Select(kv => kv.Key).ToList())
             _cfg.Sensors.Remove(k);
         if (now) { _debounce.Stop(); _changed(); }
         else { _debounce.Stop(); _debounce.Start(); }
@@ -76,7 +77,7 @@ public class SensorsPage : Panel
     void AddRow(TableLayoutPanel t, TempSource src)
     {
         _cfg.Sensors.TryGetValue(src.Id, out var p);
-        var label = new Label { Text = src.DefaultLabel.Replace("Placa-mãe: ", "").Replace("CPU: ", "").Replace("GPU: ", ""), AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 8, 8, 4) };
+        var label = new Label { Text = src.DefaultLabel.Replace("Placa-mãe: ", "").Replace("CPU: ", "").Replace("GPU: ", "").Replace(SensorNames.DriveName(src.Sensor!.Hardware) + ": ", ""), AutoSize = true, ForeColor = Theme.Text, Margin = new Padding(0, 8, 8, 4) };
         var value = new Label { Text = "—", AutoSize = true, Font = Ui.Semi(10f), ForeColor = Theme.Text, Margin = new Padding(0, 6, 8, 4) };
         var name = new TextBox
         {
@@ -94,6 +95,9 @@ public class SensorsPage : Panel
         var alertBox = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface };
         alertBox.Controls.AddRange(new Control[] { alertOn, alertTemp, new Label { Text = "°C", AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 8, 0, 0) } });
         var full = new CheckBox { Checked = p?.AlertFullSpeed ?? false, Enabled = alertOn.Checked, AutoSize = true, Margin = new Padding(30, 8, 0, 4) };
+        var hide = new CheckBox { Checked = p?.Hidden ?? false, AutoSize = true, Margin = new Padding(18, 8, 0, 4) };
+        void Dim() { label.ForeColor = value.ForeColor = hide.Checked ? Theme.SubText : Theme.Text; }
+        Dim();
 
         name.TextChanged += (_, _) => { Prefs(src.Id).Name = string.IsNullOrWhiteSpace(name.Text) ? null : name.Text.Trim(); Changed(false); };
         chart.CheckedChanged += (_, _) => { Prefs(src.Id).InChart = chart.Checked == inChartDefault ? null : chart.Checked; Changed(true); };
@@ -105,16 +109,25 @@ public class SensorsPage : Panel
         };
         alertTemp.ValueChanged += (_, _) => { if (alertOn.Checked) { Prefs(src.Id).AlertTemp = (float)alertTemp.Value; Changed(false); } };
         full.CheckedChanged += (_, _) => { Prefs(src.Id).AlertFullSpeed = full.Checked; Changed(true); };
+        hide.CheckedChanged += (_, _) =>
+        {
+            Prefs(src.Id).Hidden = hide.Checked;
+            if (hide.Checked && chart.Checked) chart.Checked = false;
+            Dim();
+            Changed(true);
+        };
 
         var tip = new ToolTip();
         tip.SetToolTip(full, "Além de avisar, coloca todas as ventoinhas em 100% enquanto este sensor estiver acima do limite");
         tip.SetToolTip(label, src.Id);
+        tip.SetToolTip(hide, "Tira este sensor das listas, do gráfico e das análises (use para entradas sem nada ligado)");
 
-        t.Controls.AddRange(new Control[] { label, value, name, chart, alertBox, full });
+        t.Controls.AddRange(new Control[] { label, value, name, chart, alertBox, full, hide });
         _rows.Add((src, value));
     }
 
     static float DefaultAlert(TempSource s) =>
+        s.Sensor?.Hardware.HardwareType == LibreHardwareMonitor.Hardware.HardwareType.Storage ? 70 :
         s.DefaultLabel.Contains("VRM") ? 95 : s.DefaultLabel.Contains("Chipset") ? 85 : 80;
 
     public void RefreshValues(HardwareSnapshot snap)
@@ -124,7 +137,7 @@ public class SensorsPage : Panel
             var v = snap.Temps.GetValueOrDefault(src.Id);
             string txt = v is float f && !float.IsNaN(f) ? $"{f:0} °C" : "—";
             if (value.Text != txt) value.Text = txt;
-            var col = snap.AlertsActive.Contains(src.Id) ? Theme.Danger : Theme.Text;
+            var col = snap.AlertsActive.Contains(src.Id) ? Theme.Danger : _cfg.SensorHidden(src.Id) ? Theme.SubText : Theme.Text;
             if (value.ForeColor != col) value.ForeColor = col;
         }
     }

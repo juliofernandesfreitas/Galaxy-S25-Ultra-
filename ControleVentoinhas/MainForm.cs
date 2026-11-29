@@ -432,7 +432,7 @@ public class MainForm : Form, IRemoteHost
     }
 
     List<TempSource> ChartTemps() => _hw.Temps.Where(t =>
-        t.Sensor != null && (_cfg.Sensors.TryGetValue(t.Id, out var p) && p.InChart is bool b ? b : _hw.DefaultChartTemps.Contains(t))).ToList();
+        t.Sensor != null && !_cfg.SensorHidden(t.Id) && (_cfg.Sensors.TryGetValue(t.Id, out var p) && p.InChart is bool b ? b : _hw.DefaultChartTemps.Contains(t))).ToList();
 
     void RebuildChartSeries()
     {

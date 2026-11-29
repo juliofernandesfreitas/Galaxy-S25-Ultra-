@@ -121,7 +121,7 @@ public class FanPanel : Card
         _body.Controls.AddRange(new Control[] { _head, _bar, _modeRow, _manualRow, _sourcesRow, _curveRow, _curve, _advBox });
         Controls.Add(_body);
 
-        foreach (var t in hw.Temps) _source.Items.Add(t);
+        foreach (var t in hw.Temps) if (!_cfg.SensorHidden(t.Id) || t.Id == S.TempSource) _source.Items.Add(t);
         BuildPresetMenu();
         Reload();
         Wire();
@@ -307,7 +307,7 @@ public class FanPanel : Card
         var sel = _source.SelectedItem;
         _source.BeginUpdate();
         _source.Items.Clear();
-        foreach (var t in _hw.Temps) _source.Items.Add(t);
+        foreach (var t in _hw.Temps) if (!_cfg.SensorHidden(t.Id) || t == sel) _source.Items.Add(t);
         _source.SelectedItem = sel;
         _source.EndUpdate();
         _loading = false;

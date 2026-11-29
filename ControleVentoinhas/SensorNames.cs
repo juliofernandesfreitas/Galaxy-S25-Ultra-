@@ -20,13 +20,30 @@ public static class SensorNames
             HardwareType.Cpu => "CPU",
             HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel => "GPU",
             HardwareType.SuperIO or HardwareType.Motherboard or HardwareType.EmbeddedController => "Placa-mãe",
+            HardwareType.Storage => DriveName(hw),
             _ => hw.Name
         };
         return $"{prefix}: {Translate(hw, s.Name)}";
     }
 
+    /// <summary>"SSD Samsung 980" etc. Usa o nome do modelo que o Windows informa.</summary>
+    public static string DriveName(IHardware hw)
+    {
+        var n = hw.Name.Trim();
+        return n.Contains("SSD", StringComparison.OrdinalIgnoreCase) || n.Contains("NVMe", StringComparison.OrdinalIgnoreCase) ? n : "Disco " + n;
+    }
+
     static string Translate(IHardware hw, string name)
     {
+        if (hw.HardwareType == HardwareType.Storage)
+        {
+            // NVMe: "Composite Temperature" é a oficial do SSD; "Temperature #1/#2" são sensores internos.
+            if (name.StartsWith("Composite")) return "Temperatura";
+            if (name == "Temperature") return "Temperatura";
+            if (name.StartsWith("Temperature #")) return "Sensor interno " + name["Temperature #".Length..];
+            return name;
+        }
+
         // Nomes que a biblioteca já dá em inglês (placas conhecidas e controlador ASUS).
         switch (name)
         {

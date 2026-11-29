@@ -221,14 +221,14 @@ public sealed class SessionRecorder
 
     public float Seconds => _t;
 
-    public SessionRecorder(string name, string exe, int? pid, HardwareService hw)
+    public SessionRecorder(string name, string exe, int? pid, HardwareService hw, Func<string, bool> hidden)
     {
         Name = name; Exe = exe; Pid = pid;
         string safe = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim();
         if (safe.Length > 40) safe = safe[..40];
         Dir = Path.Combine(SessionStore.Folder, $"{Start:yyyyMMdd-HHmmss} {safe}");
         Directory.CreateDirectory(Dir);
-        TempCols = hw.Temps.Select(t => (t.Id, t.Label, t.DefaultLabel)).ToList();
+        TempCols = hw.Temps.Where(t => !hidden(t.Id)).Select(t => (t.Id, t.Label, t.DefaultLabel)).ToList();
         FanCols = hw.Fans.Select(f => (f.Id, f.Info.Name, f.Info.Visible, f.IsGpu)).ToList();
 
         _csv = new StreamWriter(CsvPath, false, new UTF8Encoding(true));
@@ -370,6 +370,8 @@ public static class SessionStore
 /// <summary>Regras simples que olham o datalog e dizem o que está errado e o que fazer.</summary>
 public static class SessionAnalyzer
 {
+    static bool IsDrive(string id) => id.StartsWith("/nvme", StringComparison.Ordinal) || id.StartsWith("/hdd", StringComparison.Ordinal) || id.StartsWith("/ssd", StringComparison.Ordinal) || id.StartsWith("/storage", StringComparison.Ordinal);
+
     static string Dur(float s) => s >= 120 ? $"{s / 60:0} min" : $"{s:0} s";
 
     public static SessionReport Analyze(SessionRecorder r, AppConfig cfg, HardwareService hw)
@@ -406,7 +408,7 @@ public static class SessionAnalyzer
             if (float.IsNaN(st.avg)) continue;
             string all = (c.Label + " " + c.DefaultLabel).ToLowerInvariant();
             bool named = cfg.Sensors.TryGetValue(c.Id, out var p) && p.Name != null;
-            if (named || chartIds.Contains(c.Id) || r.AlertSecs.ContainsKey(c.Id) || all.Contains("vrm") || all.Contains("chipset") || all.Contains("hot spot") || all.Contains("junction"))
+            if (named || chartIds.Contains(c.Id) || r.AlertSecs.ContainsKey(c.Id) || all.Contains("vrm") || all.Contains("chipset") || all.Contains("hot spot") || all.Contains("junction") || IsDrive(c.Id))
                 rep.Stats.Add(new SessionStat { Label = c.Label, Avg = st.avg, Max = st.max });
         }
         for (int i = 0; i < r.FanCols.Count; i++)
@@ -461,7 +463,10 @@ public static class SessionAnalyzer
             var st = Col(t => t[k]);
             if (float.IsNaN(st.max)) continue;
             string all = (c.Label + " " + c.DefaultLabel).ToLowerInvariant();
-            if (all.Contains("vrm") && st.max >= 90)
+            if (IsDrive(c.Id) && st.max >= 65)
+                F.Add(new() { Level = st.max >= 75 ? 2 : 1, Title = $"{c.Label} chegou a {st.max:0} °C",
+                    Detail = "SSDs NVMe começam a perder velocidade (throttling) por volta de 70 °C. Um dissipador no SSD (muitas placas já vêm com um, embaixo de uma tampa) ou mais ar passando na frente da placa resolvem. Se ele fica embaixo da placa de vídeo, o calor dela também aquece o SSD." });
+            else if (all.Contains("vrm") && st.max >= 90)
                 F.Add(new() { Level = st.max >= 100 ? 2 : 1, Title = $"{c.Label} chegou a {st.max:0} °C",
                     Detail = "O VRM fica em volta do soquete da CPU e esquenta com carga alta. Uma ventoinha de exaustão no topo/traseira girando mais e um cooler de CPU que sopre ar por cima da placa ajudam muito." });
             else if (all.Contains("chipset") && st.max >= 85)
@@ -601,7 +606,7 @@ public sealed class SessionController : IDisposable
 
     void Begin(string name, string exe, int? pid)
     {
-        try { Current = new SessionRecorder(name, exe, pid, _hw); }
+        try { Current = new SessionRecorder(name, exe, pid, _hw, _cfg.SensorHidden); }
         catch { Current = null; return; }
         _hw.ReadAllSensors = true;
         StateChanged?.Invoke();
