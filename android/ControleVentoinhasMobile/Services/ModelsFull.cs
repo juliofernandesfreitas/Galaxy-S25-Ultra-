@@ -419,3 +419,74 @@ public class AppUpdateDto
     [JsonIgnore] public string? Url { get; set; }
     [JsonIgnore] public string? Notes { get; set; }
 }
+
+// ---------- Servidor 3.5.1: perfis e ligar/desligar (menu do celular) ----------
+
+public class ProfileItemDto
+{
+    public string Name { get; set; } = "";
+    public string? Summary { get; set; }
+    public bool Builtin { get; set; }
+    public bool CanRename { get; set; }
+    public bool CanDelete { get; set; }
+}
+
+public class ProfileNightDto
+{
+    public string Profile { get; set; } = "";
+    public string From { get; set; } = "23:00";
+    public string To { get; set; } = "07:00";
+}
+
+public class ProfilesAutoDto
+{
+    public bool Enabled { get; set; }
+    public string? Game { get; set; }
+    public ProfileNightDto? Night { get; set; }
+    public string? Applied { get; set; }
+    /// <summary>"game" ou "night" quando a troca automática está valendo agora.</summary>
+    public string? Reason { get; set; }
+}
+
+public class ProfilesDto
+{
+    public string Active { get; set; } = "";
+    public List<ProfileItemDto> Profiles { get; set; } = new();
+    public ProfilesAutoDto? Auto { get; set; }
+}
+
+public class PowerPendingDto
+{
+    public string Action { get; set; } = "";
+    public DateTime? At { get; set; }
+    public int? SecondsLeft { get; set; }
+    public string? Reason { get; set; }
+}
+
+public class PowerScheduleDto
+{
+    public string? ShutdownAt { get; set; }
+    public bool SkipIfGame { get; set; }
+    public bool AfterIdleNetwork { get; set; }
+}
+
+public class PowerNetworkDto
+{
+    public float? DownKBps { get; set; }
+    public int? IdleSec { get; set; }
+}
+
+public class PowerDto
+{
+    public long? UptimeSec { get; set; }
+    public string? Os { get; set; }
+    public string? Name { get; set; }
+    public string? Mac { get; set; }
+    public string? Broadcast { get; set; }
+    public bool? Wired { get; set; }
+    public string? Adapter { get; set; }
+    public bool GameRunning { get; set; }
+    public PowerPendingDto? Pending { get; set; }
+    public PowerScheduleDto? Schedule { get; set; }
+    public PowerNetworkDto? Network { get; set; }
+}

@@ -71,6 +71,7 @@ public sealed class ApiClient
     /// <summary>Para rotas que respondem 202/204 sem corpo.</summary>
     public Task PostAsync(string path, object? body = null, CancellationToken ct = default) => SendAsync<Empty>(HttpMethod.Post, path, body ?? new { }, ct);
     public Task DeleteAsync(string path, CancellationToken ct = default) => SendAsync<Empty>(HttpMethod.Delete, path, null, ct);
+    public Task<T> DeleteAsync<T>(string path, CancellationToken ct = default) => SendAsync<T>(HttpMethod.Delete, path, null, ct);
 
     /// <summary>Baixa um arquivo (PDF/CSV da sessão).</summary>
     public async Task<byte[]> GetBytesAsync(string path, CancellationToken ct = default)

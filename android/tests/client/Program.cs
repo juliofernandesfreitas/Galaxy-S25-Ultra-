@@ -160,6 +160,42 @@ Check(up.VersionCode == 99 && new FileInfo(file).Length == up.Size && sha == up.
 try { await old.GetAsync<AppUpdateDto>("/api/app"); Check(false, "servidor antigo /api/app"); }
 catch (ApiException e) { Check(e.Status == HttpStatusCode.NotFound, "atualização: servidor sem APK -> 404 (o app esconde)"); }
 
+// Menu do celular (servidor 3.5.1): perfis e ligar/desligar
+var pf = await api.GetAsync<ProfilesDto>("/api/profiles");
+Check(pf.Profiles.Count >= 4 && pf.Profiles.First(p => p.Name == "Silencioso") is { Builtin: true, CanRename: false } && pf.Auto?.Enabled == false && pf.Auto.Night == null, "perfis: lista");
+pf = await api.PostAsync<ProfilesDto>("/api/profiles", new System.Text.Json.Nodes.JsonObject { ["name"] = "Noite / leve", ["copyFrom"] = "Silencioso" });
+Check(pf.Profiles.Any(p => p.Name == "Noite / leve" && p.CanRename && p.CanDelete), "perfis: criar (copia)");
+try { await api.PostAsync<ProfilesDto>("/api/profiles", new { name = "noite / LEVE" }); Check(false, "nome repetido"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.Conflict && e.Message.Contains("nome"), "perfis: nome repetido -> 409 com mensagem"); }
+pf = await api.PostAsync<ProfilesDto>("/api/profiles/rename", new { from = "Noite / leve", to = "Madrugada" });
+Check(pf.Profiles.Any(p => p.Name == "Madrugada") && pf.Profiles.All(p => p.Name != "Noite / leve"), "perfis: renomear");
+var autoBody = new System.Text.Json.Nodes.JsonObject { ["enabled"] = true, ["game"] = "Desempenho", ["night"] = new System.Text.Json.Nodes.JsonObject { ["profile"] = "Madrugada", ["from"] = "23:00", ["to"] = "07:00" } };
+pf = await api.PostAsync<ProfilesDto>("/api/profiles/auto", autoBody);
+Check(pf.Auto is { Enabled: true, Game: "Desempenho" } && pf.Auto.Night?.Profile == "Madrugada" && pf.Auto.Night.To == "07:00", "perfis: troca automática");
+pf = await api.PostAsync<ProfilesDto>("/api/profiles/auto", new System.Text.Json.Nodes.JsonObject { ["game"] = null });
+Check(pf.Auto?.Game == null && pf.Auto?.Night != null, "perfis: game:null desliga só a troca do jogo (null vai no JSON)");
+pf = await api.PostAsync<ProfilesDto>("/api/profiles/auto", new System.Text.Json.Nodes.JsonObject { ["night"] = null });
+pf = await api.DeleteAsync<ProfilesDto>("/api/profiles/" + ApiClient.Id("Madrugada"));
+Check(pf.Profiles.All(p => p.Name != "Madrugada"), "perfis: apagar (nome codificado)");
+try { await api.DeleteAsync<ProfilesDto>("/api/profiles/" + ApiClient.Id("Silencioso")); Check(false, "apagar do programa"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.Conflict, "perfis: apagar perfil do programa -> 409"); }
+var pw = await api.GetAsync<PowerDto>("/api/power");
+Check(pw.UptimeSec == 11520 && pw.Wired == true && WakeOnLan.TryParseMac(pw.Mac, out _) && pw.Pending == null && pw.Schedule?.SkipIfGame == true, "energia do PC: estado");
+pw = await api.PostAsync<PowerDto>("/api/power", new { action = "shutdown" });
+Check(pw.Pending is { Action: "shutdown", SecondsLeft: 30 } && pw.Pending.At != null, "energia do PC: desligar (202 com contagem)");
+pw = await api.PostAsync<PowerDto>("/api/power", new { action = "cancel" });
+Check(pw.Pending == null, "energia do PC: cancelar");
+pw = await api.PostAsync<PowerDto>("/api/power/schedule", new System.Text.Json.Nodes.JsonObject { ["shutdownAt"] = "01:00", ["afterIdleNetwork"] = true });
+Check(pw.Schedule is { ShutdownAt: "01:00", AfterIdleNetwork: true } && pw.Network != null && pw.Network.DownKBps == null, "energia do PC: agendar");
+pw = await api.PostAsync<PowerDto>("/api/power/schedule", new System.Text.Json.Nodes.JsonObject { ["shutdownAt"] = null });
+Check(pw.Schedule?.ShutdownAt == null && pw.Schedule.AfterIdleNetwork, "energia do PC: shutdownAt:null desliga só o horário");
+s = await api.GetStatusAsync();
+Check(s.UptimeSec == 11520 && s.Disks[0].Reason == null, "status 3.5.1: uptimeSec");
+try { await old.GetAsync<ProfilesDto>("/api/profiles"); Check(false, "servidor antigo /api/profiles"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.NotFound, "perfis: servidor antigo -> 404 (o app avisa para atualizar o PC)"); }
+var magic = WakeOnLan.MagicPacket("a8-a1-59-3c-0f-22");
+Check(magic.Length == 102 && magic.Take(6).All(x => x == 0xFF) && magic[6] == 0xA8 && magic[101] == 0x22 && !WakeOnLan.TryParseMac("A8:A1:59:3C:0F", out _) && !WakeOnLan.TryParseMac("zz:a1:59:3c:0f:22", out _), "ligar pela rede: pacote mágico");
+
 // Atualizar o app pela nuvem (Releases do GitHub): escolhe o release do celular, não o do PC
 var releases = """
 [
