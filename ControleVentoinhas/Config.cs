@@ -178,6 +178,8 @@ public class AppConfig
     public string? AiKeyProtected { get; set; }
     /// <summary>Gravação automática de datalog quando um jogo/programa abre.</summary>
     public DatalogPrefs Datalog { get; set; } = new();
+    /// <summary>Overclock da placa de vídeo guiado por IA.</summary>
+    public GpuOcPrefs GpuOc { get; set; } = new();
 
     // Controle pelo celular (servidor na rede local)
     public bool RemoteEnabled { get; set; }
@@ -223,6 +225,8 @@ public class AppConfig
         Datalog ??= new();
         Datalog.Apps ??= new();
         Datalog.Keep = Math.Clamp(Datalog.Keep, 5, 500);
+        GpuOc ??= new();
+        GpuOc.EnsureDefaults();
         // Migração da versão 1.0
         if (Fans != null)
         {

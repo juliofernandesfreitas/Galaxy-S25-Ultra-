@@ -5,7 +5,7 @@ using System.Drawing.Text;
 namespace ControleVentoinhas;
 
 /// <summary>Ícones desenhados à mão (não dependem de fonte de ícones instalada).</summary>
-public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone }
+public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone, Bolt }
 
 public static class Ui
 {
@@ -131,6 +131,10 @@ public static class Ui
                 g.DrawLine(pen, x + w * .6f, y + h * .2f, x + w * .8f, y + h * .2f);
                 g.DrawLine(pen, x + w * .88f, y + h * .45f, x + w * .88f, y + h * .6f);
                 g.DrawLine(pen, x + w * .8f, y + h * .52f, x + w * .96f, y + h * .52f);
+                break;
+            case Icon2.Bolt:
+                g.DrawLines(pen, new[] { new PointF(x + w * .58f, y + h * .06f), new PointF(x + w * .22f, y + h * .56f), new PointF(x + w * .5f, y + h * .56f),
+                                         new PointF(x + w * .42f, y + h * .94f), new PointF(x + w * .78f, y + h * .44f), new PointF(x + w * .5f, y + h * .44f), new PointF(x + w * .58f, y + h * .06f) });
                 break;
             case Icon2.Phone:
                 using (var p2 = Round(new RectangleF(x + w * .25f, y + 1, w * .5f, h - 2), 3)) g.DrawPath(pen, p2);

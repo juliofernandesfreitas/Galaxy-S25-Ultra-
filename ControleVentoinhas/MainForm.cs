@@ -42,6 +42,7 @@ public class MainForm : Form, IRemoteHost
     SensorsPage? _sensors;
     readonly SessionController _sessions;
     SessionsPage? _sessionsPage;
+    GpuOcPage? _ocPage;
     bool _balloonToSessions;
 
     public MainForm(AppConfig cfg, HardwareService hw, bool startHidden, string? startPage = null)
@@ -66,11 +67,20 @@ public class MainForm : Form, IRemoteHost
         BuildSensorsPage();
         _sessionsPage = new SessionsPage(_cfg, _hw, _sessions, () => _saver.Request());
         AddPage("Sessões", _sessionsPage);
+        _ocPage = new GpuOcPage(_cfg, _hw, () => _saver.Request(), ApplyGpuFanCurve);
+        AddPage("Overclock", _ocPage);
+        // Antes de qualquer jogo abrir: se o PC travou com overclock da última vez, volta ao padrão e registra.
+        string? ocMsg = _ocPage.CheckLastRun();
         BuildSettingsPage();
         ShowPage(startPage != null && _pages.ContainsKey(startPage) ? startPage : "Ventoinhas");
         Shown += (_, _) =>
         {
             ActiveControl = null;
+            if (ocMsg != null)
+            {
+                string m = ocMsg; ocMsg = null;
+                BeginInvoke(() => MessageBox.Show(this, m, "Overclock da placa de vídeo", MessageBoxButtons.OK, MessageBoxIcon.Warning));
+            }
             if (_hw.BoardChipMissing)
                 BeginInvoke(() => MessageBox.Show(this,
                     "Não consegui ler o chip da placa-mãe, então as ventoinhas do gabinete e os sensores da placa não aparecem.\n\n" +
@@ -83,6 +93,7 @@ public class MainForm : Form, IRemoteHost
         // Estes eventos chegam pela thread de hardware: passam para a thread da interface com BeginInvoke.
         _hw.SafetyTriggered += () => OnUi(() =>
         {
+            _ocPage?.OnSafety();
             if (_cfg.NotifyHighTemp)
                 _tray.ShowBalloonTip(5000, "Temperatura alta!", $"Passou de {_cfg.SafetyTemp:0} °C. Todas as ventoinhas foram para 100%.", ToolTipIcon.Warning);
         });
@@ -110,6 +121,7 @@ public class MainForm : Form, IRemoteHost
         _sessions.StateChanged += () =>
         {
             _hw.ReadAllSensors = _sessions.Current != null || _pages["Sensores"].page.Visible;
+            _ocPage?.OnGameChanged(_sessions.Current is { Pid: not null } cur ? cur.Exe : null);
             if (_sessions.Current is { } rec && rec.Pid != null)
                 ShowBalloon(3000, "Gravando datalog", $"{rec.Name}: as temperaturas desta sessão estão sendo gravadas.", ToolTipIcon.Info, toSessions: true);
         };
@@ -123,7 +135,9 @@ public class MainForm : Form, IRemoteHost
         _tray.BalloonTipClicked += (_, _) => { if (_balloonToSessions) { ShowWindow(); ShowPage("Sessões"); } };
         _tray.BalloonTipClosed += (_, _) => _balloonToSessions = false;
 
-        SystemEvents.SessionEnding += (_, _) => { _sessions.Dispose(); _saver.Flush(); _hw.Shutdown(); };
+        if (ocMsg != null && _startHidden) _tray.ShowBalloonTip(8000, "Overclock desligado", ocMsg, ToolTipIcon.Warning);
+        if (_ocPage != null) _ocPage.Notify += (title, text) => _tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
+        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); _sessions.Dispose(); _saver.Flush(); _hw.Shutdown(); };
         RefreshUi(_hw.Latest, pushHistory: false);
         if (_cfg.RemoteEnabled) _ = _remote.StartAsync();
     }
@@ -172,7 +186,7 @@ public class MainForm : Form, IRemoteHost
         };
 
         var nav = new FlowLayoutPanel { Dock = DockStyle.Top, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, BackColor = Theme.Sidebar, Padding = new Padding(0, 10, 0, 0) };
-        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Configurações", Icon2.Gear) })
+        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Overclock", Icon2.Bolt), ("Configurações", Icon2.Gear) })
         {
             var b = new NavItem(name, icon) { Width = 196 };
             b.Click += (_, _) => ShowPage(name);
@@ -321,6 +335,21 @@ public class MainForm : Form, IRemoteHost
         _cfg.Profiles.Add(prof);
         SwitchProfile(prof.Name);
         ShowPage("Ventoinhas");
+    }
+
+    /// <summary>Curva da ventoinha da placa de vídeo sugerida pela IA do overclock (vai para o perfil ativo).</summary>
+    void ApplyGpuFanCurve(List<CurvePoint> curve)
+    {
+        foreach (var f in _hw.Fans.Where(f => f.IsGpu))
+        {
+            var s = _cfg.Settings(f.Id);
+            s.Mode = FanMode.Curva;
+            s.TempSource = TempIds.Gpu;
+            s.Curve = FanSettings.CopyCurve(curve);
+            if (s.SmoothingSec <= 0) s.SmoothingSec = 2;
+        }
+        ConfigChanged();
+        foreach (var p in _panels) p.Reload();
     }
 
     // ================= Página: Ventoinhas =================
@@ -832,6 +861,7 @@ public class MainForm : Form, IRemoteHost
             }
             return;
         }
+        _ocPage?.Shutdown();
         if (_noSave) _saver.Cancel(); else _saver.Flush();
         _sessions.Dispose();
         _remote.Dispose();
