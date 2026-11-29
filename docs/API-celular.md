@@ -306,6 +306,18 @@ O PC entrega o `CentralDoPC.apk` que estiver ao lado do `CentralDoPC.exe`. `vers
 Envie o texto `CV_DISCOVER` em broadcast para a porta 5578. Cada PC responde
 `{"app":"ControleVentoinhas","name":"MEU-PC","port":5577,"version":"2.0.0"}` para o endereço de origem.
 
+## QR code de pareamento
+
+Com o servidor ligado, Configurações → Celular mostra um QR code com este link:
+
+```
+cventoinhas://pair?hosts=192.168.0.15,10.0.0.5&port=5577&code=123456&name=MEU-PC
+```
+
+- `hosts`: endereços IPv4 de rede local do PC (vírgula; pode vir como `%2C`). O app testa todos em paralelo com `GET /api/info` e usa o primeiro que responde.
+- `code`: o código de pareamento atual. O QR muda junto com o código (depois de cada pareamento ou em "Gerar outro código").
+- O app lê o QR pelo botão "Ler QR code do PC". Se o QR for lido pela câmera do próprio Android, o link `cventoinhas://` abre o app direto no pareamento.
+
 ## Firewall
 
 Ao ligar, o programa (que já roda como administrador) cria a regra

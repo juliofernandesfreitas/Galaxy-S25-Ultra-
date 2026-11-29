@@ -1,0 +1,164 @@
+using System.Net;
+using System.Net.WebSockets;
+using System.Text;
+using ControleVentoinhasMobile.Services;
+
+int failures = 0;
+void Check(bool ok, string what) { Console.WriteLine((ok ? "OK   " : "FALHA ") + what); if (!ok) failures++; }
+
+var found = await Discovery.FindAsync(TimeSpan.FromSeconds(2));
+Check(found.Any(p => p.Name == "MEU-PC" && p.Port == 5577), $"descoberta UDP ({found.Count} PC: {string.Join(",", found.Select(f => f.Host))})");
+Check(Discovery.TryParseAddress("192.168.0.15:5577", out var h, out var po) && h == "192.168.0.15" && po == 5577, "endereço com porta");
+Check(Discovery.TryParseAddress(" http://192.168.0.15/ ", out h, out po) && h == "192.168.0.15" && po == 5577, "endereço com http://");
+Check(!Discovery.TryParseAddress("abc:xyz", out _, out _), "endereço inválido recusado");
+
+var api = new ApiClient("127.0.0.1", 5577);
+var info = await api.GetInfoAsync();
+Check(info.App == "ControleVentoinhas" && info.PairingRequired, "GET /api/info");
+try { await api.GetStatusAsync(); Check(false, "status sem token deveria dar 401"); }
+catch (ApiException e) { Check(e.Unauthorized, "status sem token -> 401"); }
+try { await api.PairAsync("000000", "teste"); Check(false, "código errado"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.Unauthorized && e.Message == "Código errado.", "pareamento com código errado -> 401 com mensagem do PC"); }
+var pr = await api.PairAsync("123456", "Galaxy S25 Ultra");
+Check(pr.Token.Length > 0 && pr.Name == "MEU-PC", "pareamento ok");
+api.Token = pr.Token;
+var s = await api.GetStatusAsync();
+Check(s.Fans.Count == 2 && s.Fans[1].Rpm == null && s.Fans[0].Mode == "Curva" && s.Temp("virtual:gpu")?.Value == null, "status com nulls e enums");
+s = await api.SetProfileAsync("Silencioso");
+Check(s.ActiveProfile == "Silencioso", "trocar perfil");
+try { await api.SetProfileAsync("Nada"); Check(false, "perfil inexistente"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.NotFound, "perfil inexistente -> 404"); }
+s = await api.SetPauseAsync(true);
+Check(s.Paused, "pausar");
+s = await api.SetFanModeAsync("/lpc/nct6798d/control/0", "Manual", 61.4f);
+Check(s.Fans[0].Mode == "Manual" && s.Fans[0].ManualPercent == 61, "modo Manual 61% com id contendo /");
+s = await api.SetFanModeAsync("/gpu-nvidia/0/control/1", "Curva", null);
+Check(s.Fans[1].Mode == "Curva", "modo Curva sem porcentagem");
+
+// Dados novos do servidor v3.5 (perf, discos) e próximo perfil
+s = await api.GetStatusAsync();
+Check(s.Perf?.Fps == 143.2f && s.Perf.GpuClockMhz == null && s.Perf.FpsApp == "cs2" && s.IntervalMs == 1000, "status v3.5: perf");
+Check(s.Disks.Count == 1 && s.Disks[0].LifePercent == 92f && s.Disks[0].Health == "Boa", "status v3.5: discos");
+await api.SetProfileAsync("Silencioso");
+s = await api.NextProfileAsync();
+Check(s.ActiveProfile == "Equilibrado", "próximo perfil (servidor novo)");
+s = await api.NextProfileAsync(); s = await api.NextProfileAsync();
+Check(s.ActiveProfile == "Silencioso", "próximo perfil dá a volta e pula a BIOS");
+
+// Servidor antigo (sem perf e sem /api/profile/next)
+var old = new ApiClient("127.0.0.1", 5580);
+old.Token = (await old.PairAsync("123456", "teste")).Token;
+var so = await old.GetStatusAsync();
+Check(so.Perf == null && so.Disks.Count == 0, "servidor antigo: sem perf/discos, sem erro");
+await old.SetProfileAsync("Desempenho");
+so = await old.NextProfileAsync();
+Check(so.ActiveProfile == "Silencioso", "servidor antigo: próximo perfil calculado no celular");
+
+// WebSocket igual ao LiveService
+using (var ws = new ClientWebSocket())
+{
+    ws.Options.CollectHttpResponseDetails = true;
+    ws.Options.SetRequestHeader("X-Token", api.Token);
+    await ws.ConnectAsync(api.WebSocketUri, default);
+    var buf = new byte[65536];
+    var r = await ws.ReceiveAsync(buf, default);
+    var text = Encoding.UTF8.GetString(buf, 0, r.Count);
+    await ws.SendAsync(Encoding.UTF8.GetBytes("{\"type\":\"setRate\",\"ms\":250}"), WebSocketMessageType.Text, true, default);
+    Check(text.Contains("\"type\":\"status\"") && text.Contains("MEU-PC"), "WebSocket recebe status");
+}
+using (var ws = new ClientWebSocket())
+{
+    ws.Options.CollectHttpResponseDetails = true;
+    try { await ws.ConnectAsync(new Uri("ws://127.0.0.1:5577/ws?token=errado"), default); Check(false, "ws token errado"); }
+    catch { Check(ws.HttpStatusCode == HttpStatusCode.Unauthorized, $"WebSocket com token errado -> {ws.HttpStatusCode}"); }
+}
+var off = new ApiClient("127.0.0.1", 5999);
+try { await off.GetInfoAsync(); } catch (ApiException e) { Check(e.Status == null && e.Message.StartsWith("Não foi possível"), "PC desligado -> mensagem amigável"); }
+
+// QR code (formato gerado pelo RemotePanel do PC)
+Check(QrPairing.TryParse("cventoinhas://pair?hosts=192.168.0.15%2C10.0.0.5&port=5577&code=654321&name=MEU%20PC", out var qr)
+      && qr.Hosts.Count == 2 && qr.Hosts[1] == "10.0.0.5" && qr.Port == 5577 && qr.Code == "654321" && qr.Name == "MEU PC", "QR: leitura do link");
+Check(!QrPairing.TryParse("https://exemplo.com/?code=123456", out _), "QR: link de outro app recusado");
+Check(!QrPairing.TryParse("cventoinhas://pair?hosts=1.2.3.4&code=12", out _), "QR: código incompleto recusado");
+Check(!QrPairing.TryParse("cventoinhas://pair?code=123456", out _), "QR: sem endereço recusado");
+// Primeiro endereço não responde (outra placa de rede do PC); o segundo é o certo.
+QrPairing.TryParse("cventoinhas://pair?hosts=192.0.2.250,127.0.0.1&port=5577&code=123456&name=MEU-PC", out qr);
+var sw = System.Diagnostics.Stopwatch.StartNew();
+var (qhost, qres) = await QrPairing.PairAsync(qr, "Galaxy S25 Ultra");
+Check(qhost == "127.0.0.1" && qres.Token.Length > 0, $"QR: pareia pelo endereço que responde ({sw.ElapsedMilliseconds} ms)");
+try { await QrPairing.PairAsync(qr with { Hosts = new[] { "127.0.0.1" }, Port = 5999 }, "x"); Check(false, "QR: PC inalcançável"); }
+catch (ApiException e) { Check(e.Message.StartsWith("Não consegui falar com MEU-PC"), "QR: PC inalcançável -> mensagem amigável"); }
+
+// ---------- v3.5: tudo do PC (as mesmas chamadas das telas novas) ----------
+s = await api.GetStatusAsync();
+Check(s.Hardware?.Cpu?.Contains("5700X") == true && s.Fans[0].Role == "cpu" && s.Fans[1].Role == "gpu", "status: hardware e role");
+var en = await api.GetAsync<EnergyDto>("/api/energy");
+Check(en.Now.WallW == 189 && en.Tariff.Company == "Cemig" && en.Days.Count == 30 && en.Games.Count == 1 && en.Prefs.PsuEfficiency == 85 && en.Tariff.FlagChecked != null, "energia: GET");
+en = await api.PostAsync<EnergyDto>("/api/energy/settings", new { monthlyGoal = 60f });
+Check(en.Prefs.MonthlyGoal == 60 && en.Month.Goal == 60, "energia: salvar meta");
+var states = await api.GetAsync<EnergyStatesDto>("/api/energy/states");
+Check(states.States.Count == 2 && states.Flags[1].Kwh > 0, "energia: estados e bandeiras");
+await api.PostAsync("/api/energy/ai");
+Check((await api.GetAsync<EnergyDto>("/api/energy")).AiBusy, "energia: pedir dicas da IA (202 sem corpo)");
+var hist = await api.GetAsync<HistoryDto>("/api/history?minutes=5&points=150");
+Check(hist.Series.Count == 4 && hist.Series[0].Values.Count == 150 && hist.Series[0].Values[3] == null && hist.Series.Any(x => x.Group == "power"), "histórico com nulls");
+var sens = await api.GetAsync<SensorsDto>("/api/sensors");
+Check(sens.Sensors.Count == 3 && sens.Sensors[2].Value == null && sens.Sensors[1].AlertTemp == 90, "sensores: GET");
+var body = new Dictionary<string, object?> { ["name"] = "VRM novo", ["inChart"] = false, ["alertTemp"] = null, ["alertFull"] = true, ["hidden"] = false };
+sens = await api.PostAsync<SensorsDto>("/api/sensors/" + ApiClient.Id("/lpc/nct6798d/temperature/2"), body);
+var vrm = sens.Sensors[1];
+Check(vrm.Label == "VRM novo" && vrm.AlertTemp == null && vrm.AlertFull && !vrm.InChart, "sensores: salvar (alertTemp null desliga)");
+var fd = await api.GetAsync<FanDetailDto>("/api/fans/" + ApiClient.Id("/lpc/nct6798d/control/0"));
+Check(fd.Settings.Curve.Count == 3 && fd.Sources.Count == 2 && fd.Settings.ZeroRpmBelow == null && fd.StopPercent == 18 && fd.Settings.ExtraCurves.Count == 1, "ventoinha: detalhe");
+fd.Settings.Curve.Add(new CurvePointDto { Temp = 90, Percent = 100 });
+fd.Settings.RampUp = 12.5f;
+fd = await api.PutAsync<FanDetailDto>("/api/fans/" + ApiClient.Id(fd.Id) + "/settings", fd.Settings);
+Check(fd.Settings.Curve.Count == 4 && fd.Settings.RampUp == 12.5f, "ventoinha: salvar curva e rampa");
+fd.Settings.Curve = fd.Settings.Curve.Take(1).ToList();
+try { await api.PutAsync<FanDetailDto>("/api/fans/" + ApiClient.Id(fd.Id) + "/settings", fd.Settings); Check(false, "curva com 1 ponto"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.BadRequest && e.Message.Contains("2 a 12"), "ventoinha: 400 com o motivo do PC"); }
+var presets = await api.GetAsync<PresetsDto>("/api/presets");
+Check(presets.Presets.Count == 2 && presets.Presets[0].Curve.Count == 2, "predefinições");
+var ses = await api.GetAsync<SessionsDto>("/api/sessions");
+Check(ses.Sessions.Count == 1 && ses.Sessions[0].Stats[0].Max == 87 && ses.AutoRecord && ses.Recording == null, "sessões: GET");
+ses = await api.PostAsync<SessionsDto>("/api/sessions/record", new { on = true });
+Check(ses.Recording != null && (await api.GetStatusAsync()).Recording != null, "sessões: gravar agora (e status.recording)");
+ses = await api.PostAsync<SessionsDto>("/api/sessions/record", new { on = false });
+var sid = ApiClient.Id(ses.Sessions[0].Id);
+var csv = System.Text.Encoding.UTF8.GetString(await api.GetBytesAsync($"/api/sessions/{sid}/csv"));
+Check(ses.Recording == null && csv.StartsWith("Hora;CPU") && csv.Contains("70,5"), "sessões: parar e baixar o CSV (id com espaço)");
+await api.DeleteAsync($"/api/sessions/{sid}");
+Check(true, "sessões: apagar (204)");
+var oc = await api.GetAsync<GpuOcDto>("/api/gpuoc");
+Check(oc.Available && oc.Profiles[0].Stable?.CoreMhz == 120 && oc.Live?.UtilPct == 41 && oc.Limits?.PowerMax == null, "overclock: GET");
+oc = await api.PostAsync<GpuOcDto>("/api/gpuoc/apply", new { key = "geral" });
+Check(oc.ActiveKey == "geral" && !oc.Current.Stock, "overclock: aplicar");
+try { await api.PostAsync<GpuOcDto>("/api/gpuoc/apply", new { key = "jogos" }); Check(false, "409"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.Conflict && e.Message.Contains("estável"), "overclock: 409 com mensagem"); }
+oc = await api.PostAsync<GpuOcDto>("/api/gpuoc/reset");
+Check(oc.Current.Stock, "overclock: padrão de fábrica");
+var st = await api.PostAsync<PcSettingsDto>("/api/settings", new { safetyTemp = 90f });
+Check(st.SafetyTemp == 90 && st.Theme == "Escuro" && st.AiConfigured == true && st.AiName != null, "configurações: salvar");
+await api.PostAsync("/api/ai/profile", new { use = "jogar", priority = "frio" });
+var aist = await api.GetAsync<AiStateDto>("/api/ai");
+Check(aist.Busy && aist.Configured == true, "IA: gerar perfil (202) e ficar pensando");
+await Task.Delay(1600);
+aist = await api.GetAsync<AiStateDto>("/api/ai");
+Check(!aist.Busy && aist.Suggestion?.Fans.Count == 1 && aist.Suggestion.Fans[0].Reason != null, "IA: sugestão chega");
+s = await api.PostAsync<StatusDto>("/api/ai/profile/apply", new { name = aist.Suggestion!.Name });
+Check(s.ActiveProfile == "IA · Jogos", "IA: criar e ativar");
+await api.PostAsync("/api/ai/ask", new { question = "Por que a GPU esquenta?" });
+Check((await api.GetAsync<AiStateDto>("/api/ai")).Text?.Contains("GPU") == true, "IA: pergunta");
+
+// Atualizar o app pelo PC
+var up = await api.GetAsync<AppUpdateDto>("/api/app");
+var file = Path.Combine(Path.GetTempPath(), "teste-update.apk");
+double lastProgress = 0;
+await api.DownloadToFileAsync("/api/app/apk", file, up.Size, p => lastProgress = p);
+var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+Check(up.VersionCode == 99 && new FileInfo(file).Length == up.Size && sha == up.Sha256 && lastProgress == 1, "atualização: versão, download com progresso e sha256");
+try { await old.GetAsync<AppUpdateDto>("/api/app"); Check(false, "servidor antigo /api/app"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.NotFound, "atualização: servidor sem APK -> 404 (o app esconde)"); }
+
+Console.WriteLine(failures == 0 ? "TUDO OK" : $"{failures} FALHA(S)");
+return failures;

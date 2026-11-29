@@ -40,6 +40,7 @@
     <PackageReference Include="QuestPDF" Version="2026.9.1" />
     <!-- FPS dos jogos pelo ETW do Windows (modo jogo do celular). Sem as DLLs nativas: só sessão em tempo real -->
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.2.8" ExcludeAssets="build;buildTransitive" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
   </ItemGroup>
 
 </Project>

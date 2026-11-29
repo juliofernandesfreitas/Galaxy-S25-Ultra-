@@ -1,3 +1,5 @@
+using QRCoder;
+
 namespace ControleVentoinhas;
 
 /// <summary>Seção "Celular" da página Configurações: liga o servidor e mostra o código de pareamento.</summary>
@@ -12,6 +14,15 @@ public class RemotePanel : FlowLayoutPanel
     readonly Label _code = new() { AutoSize = true, Font = new Font("Consolas", 22f, FontStyle.Bold), Margin = new Padding(0, 2, 12, 0) };
     readonly Label _devices = new() { AutoSize = true, Margin = new Padding(0, 9, 8, 0) };
     readonly FlowLayoutPanel _pairRow = Row(), _devRow = Row();
+    readonly PictureBox _qr = new() { Size = new Size(184, 184), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, Margin = new Padding(0, 6, 16, 0) };
+    readonly Label _qrHint = new()
+    {
+        AutoSize = true, MaximumSize = new Size(340, 0), Margin = new Padding(0, 12, 0, 0),
+        Text = "Pareamento rápido: no app do celular toque em \"Ler QR code\" e aponte a câmera para este código. " +
+               "Ele leva o endereço do PC e o código de pareamento, então não precisa digitar nada."
+    };
+    readonly FlowLayoutPanel _qrRow = Row();
+    string? _qrPayload;
     bool _busy;
 
     static FlowLayoutPanel Row() => new() { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
@@ -38,6 +49,11 @@ public class RemotePanel : FlowLayoutPanel
         _pairRow.Controls.Add(newCode);
         newCode.Margin = new Padding(0, 8, 0, 0);
 
+        _qrHint.ForeColor = Theme.SubText;
+        _qrRow.Controls.Add(_qr);
+        _qrRow.Controls.Add(_qrHint);
+        _qr.Disposed += (_, _) => _qr.Image?.Dispose();
+
         var forget = Theme.FlatButton("Desconectar todos os celulares");
         _devRow.Controls.Add(_devices);
         _devRow.Controls.Add(forget);
@@ -45,11 +61,11 @@ public class RemotePanel : FlowLayoutPanel
         var hint = new Label
         {
             AutoSize = true, ForeColor = Theme.SubText, MaximumSize = new Size(440, 0), Margin = new Padding(0, 6, 0, 0),
-            Text = "No app do celular, escolha este PC (ou digite o endereço acima) e digite o código. " +
+            Text = "No app do celular, leia o QR code ou escolha este PC (ou digite o endereço acima) e digite o código. " +
                    "Cada código vale para um celular. Se não conectar, confira se a rede do Windows está marcada como Privada."
         };
 
-        Controls.AddRange(new Control[] { _enabled, portRow, _status, _pairRow, _devRow, hint });
+        Controls.AddRange(new Control[] { _enabled, portRow, _status, _qrRow, _pairRow, _devRow, hint });
 
         _enabled.CheckedChanged += async (_, _) =>
         {
@@ -107,6 +123,8 @@ public class RemotePanel : FlowLayoutPanel
         }
         _code.Text = _server.PairingCode;
         _pairRow.Visible = on;
+        _qrRow.Visible = on;
+        if (on) UpdateQr();
         int n = _cfg.RemoteDevices.Count;
         _devices.Text = n switch
         {
@@ -114,5 +132,33 @@ public class RemotePanel : FlowLayoutPanel
             1 => $"1 celular pareado ({_cfg.RemoteDevices[0].Name}).",
             _ => $"{n} celulares pareados."
         };
+    }
+
+    /// <summary>
+    /// QR code com tudo que o celular precisa para parear:
+    /// cventoinhas://pair?hosts=192.168.0.15,10.0.0.5&port=5577&code=123456&name=MEU-PC
+    /// </summary>
+    void UpdateQr()
+    {
+        var ips = RemoteServer.LocalAddresses();
+        string payload = "cventoinhas://pair?hosts=" + Uri.EscapeDataString(string.Join(",", ips)) +
+                         "&port=" + _server.Port +
+                         "&code=" + Uri.EscapeDataString(_server.PairingCode) +
+                         "&name=" + Uri.EscapeDataString(RemoteServer.PcName);
+        if (payload == _qrPayload) return;
+        _qrPayload = payload;
+        try
+        {
+            using var gen = new QRCodeGenerator();
+            using var data = gen.CreateQrCode(payload, QRCodeGenerator.ECCLevel.M);
+            byte[] png = new PngByteQRCode(data).GetGraphic(8);
+            var old = _qr.Image;
+            _qr.Image = Image.FromStream(new MemoryStream(png));
+            old?.Dispose();
+        }
+        catch
+        {
+            _qr.Image = null;
+        }
     }
 }
