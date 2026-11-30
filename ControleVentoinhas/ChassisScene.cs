@@ -64,6 +64,18 @@ public sealed class ChassisScene
 
     /// <summary>0 fluxo de ar, 1 mapa térmico, 2 pressão, 3 CFM.</summary>
     public int View { get; set; }
+    /// <summary>Peça destacada (clicada no simulador): "cpu", "gpu", "ssd", "psu", "fan:N".</summary>
+    public string? Selected { get; set; }
+    readonly Dictionary<string, (float x, float y, float w, float h)> _hit = new();
+
+    /// <summary>Qual peça está neste ponto (unidades da cena), ou null.</summary>
+    public string? HitTest(float x, float y)
+    {
+        string? best = null; float bestArea = float.MaxValue;
+        foreach (var (id, r) in _hit)
+            if (x >= r.x - 4 && x <= r.x + r.w + 4 && y >= r.y - 4 && y <= r.y + r.h + 4 && r.w * r.h < bestArea) { best = id; bestArea = r.w * r.h; }
+        return best;
+    }
 
     float _t;
     readonly float[] _fanAngle = new float[12];
@@ -108,6 +120,7 @@ public sealed class ChassisScene
         X0 = 26; X1 = W - 26; Y0 = 30; Y1 = h - Footer - 6;
         if (CH < 120) Y1 = Y0 + 120;
 
+        _hit.Clear();
         // Velocidades da animação
         if (air != null)
         {
@@ -137,6 +150,12 @@ public sealed class ChassisScene
             DrawLeaks(c, air, p);
             for (int i = 0; i < air.Fans.Count; i++) DrawCaseFan(c, i, air.Fans[i], air, p);
         }
+        if (Selected != null && _hit.TryGetValue(Selected, out var sel))
+        {
+            float pulse = 0.55f + 0.45f * MathF.Sin(_t * 5);
+            c.StrokeRound(sel.x - 4, sel.y - 4, sel.w + 8, sel.h + 8, 9, p.Yellow.Alpha(0.35f * pulse), 6);
+            c.StrokeRound(sel.x - 4, sel.y - 4, sel.w + 8, sel.h + 8, 9, p.Yellow, 1.6f);
+        }
         if (View == 2 && air != null) DrawPressureBig(c, air, p);
         if (View == 3 && air != null) DrawCfmBig(c, air, p);
         DrawFooter(c, h, d, air, p);
@@ -157,6 +176,7 @@ public sealed class ChassisScene
 
         // Fonte: tem o ar dela (ventoinha para baixo), fica separada
         var (px, py, pw, ph) = R(PsuBox.u0, PsuBox.v0, PsuBox.u1, PsuBox.v1);
+        _hit["psu"] = (px, py, pw, ph);
         c.FillRound(px, py, pw, ph, 6, Rgba.Mix(p.Surface2, p.Slate, 0.10f).Alpha(0.95f));
         for (float x = px + 6; x < px + pw - 4; x += 9) c.Line(x, py + ph - 3, Math.Min(x + 8, px + pw - 3), py + 3, p.Slate.Alpha(0.12f * a + 0.04f), 1);
         c.StrokeRound(px, py, pw, ph, 6, p.Slate.Alpha(0.5f * a), 1.1f);
@@ -166,6 +186,7 @@ public sealed class ChassisScene
         if (d.SsdT != null || d.SsdName != "")
         {
             var (sx, sy, sw, sh) = R(SsdBox.u0, SsdBox.v0, SsdBox.u1, SsdBox.v1);
+            _hit["ssd"] = (sx, sy, sw, sh);
             Chip(c, sx, sy, sw, sh, p.Blue, p, a, outline);
             c.Text($"SSD · {T(d.SsdT)}", sx, sy, sw, sh, p.Blue.Alpha(a), 9.5f, HudFont.MonoBold, 0);
         }
@@ -173,6 +194,7 @@ public sealed class ChassisScene
         if (d.HasGpu)
         {
             var (gx, gy, gw, gh) = R(GpuBox.u0, GpuBox.v0, GpuBox.u1, GpuBox.v1);
+            _hit["gpu"] = (gx, gy, gw, gh);
             Chip(c, gx, gy, gw, gh, p.Orange, p, a, outline);
             float rr = Math.Min(gh * 0.34f, 9);
             Rotor(c, gx + 6 + rr, gy + gh / 2, rr, p.Orange.Alpha(a), _gpuAngle, d.GpuRpm is >= 1, p);
@@ -182,6 +204,7 @@ public sealed class ChassisScene
         }
 
         var (cx, cy, cw, chh) = R(CpuBox.u0, CpuBox.v0, CpuBox.u1, CpuBox.v1);
+        _hit["cpu"] = (cx, cy, cw, chh);
         Chip(c, cx, cy, cw, chh, p.Sky, p, a, outline);
         float cr = Math.Min(chh * 0.26f, 11);
         Rotor(c, cx + 7 + cr, cy + chh / 2, cr, p.Sky.Alpha(a), _cpuAngle, d.CpuRpm is >= 1, p);
@@ -257,10 +280,13 @@ public sealed class ChassisScene
         bool vertical = nx != 0;
         float bx = vertical ? cx - th / 2 : cx - len / 2, by = vertical ? cy - len / 2 : cy - th / 2;
         float bw = vertical ? th : len, bh = vertical ? len : th;
+        _hit["fan:" + i] = (bx - 4, by - 4, bw + 8, bh + 8);
         c.FillRound(bx, by, bw, bh, th / 2, Rgba.Mix(p.Surface2, color, 0.18f));
         c.StrokeRound(bx, by, bw, bh, th / 2, color.Alpha(0.85f), 1.5f);
         if (f.Filter)
         {
+            if (vertical) _hit["filtro"] = (cx - nx * 10 - 4, cy - len / 2 - 6, 8, len + 12);
+            else _hit["filtro"] = (cx - len / 2 - 6, cy - ny * 10 - 4, len + 12, 8);
             // Filtro de poeira por fora da ventoinha
             float fx = cx - nx * 10, fy = cy - ny * 10;
             if (vertical) c.Line(fx, cy - len / 2 - 6, fx, cy + len / 2 + 6, p.SubText.Alpha(0.8f), 2, new[] { 1.5f, 2f });
@@ -495,7 +521,20 @@ public sealed class ChassisScene
                     c.FillCircle(x + j, y - j, 1.8f, p.Yellow.Alpha(0.9f * fade));
                 }
             }
-        // Poeira parando no filtro da frente
+        // Poeira passando direto pelas entradas sem filtro
+        foreach (var ff in air.Fans.Where(f => f.Fan.Intake && !f.Fan.Filter && f.Cfm > 1))
+        {
+            var (cx, cy, nx, ny, len) = FanGeo(ff.Fan);
+            for (int k = 0; k < 8; k++)
+            {
+                float tt = (_t * 0.5f + k / 8f) % 1f;
+                float along = ((k * 37) % 100) / 100f - 0.5f;
+                float dist = 24 - tt * 70;   // de fora para dentro
+                float x = cx - nx * dist - ny * along * len * 0.8f, y = cy - ny * dist + nx * along * len * 0.8f;
+                c.FillCircle(x, y, 1.8f, p.Yellow.Alpha(0.9f * (1 - tt)));
+            }
+        }
+        // Poeira parando no filtro das entradas com filtro
         foreach (var ff in air.Fans.Where(f => f.Fan.Intake && f.Fan.Filter))
         {
             var (cx, cy, nx, ny, len) = FanGeo(ff.Fan);
@@ -665,7 +704,7 @@ public sealed class ChassisScene
                 c.Text("−10 Pa", x, by - 2, 32, 12, p.Sky, 8, HudFont.Mono, 1);
                 c.Text("+10 Pa", bx + bw + 2, by - 2, 34, 12, p.Lime, 8, HudFont.Mono, -1);
                 c.Text("negativa: poeira entra pelas frestas", bx, by + 10, bw / 2, 11, p.Sky.Alpha(0.85f), 7.5f, HudFont.Body, -1);
-                c.Text("positiva: só pelo filtro", bx + bw / 2, by + 10, bw / 2, 11, p.Lime.Alpha(0.85f), 7.5f, HudFont.Body, 1);
+                c.Text("positiva: o ar sobra e sai", bx + bw / 2, by + 10, bw / 2, 11, p.Lime.Alpha(0.85f), 7.5f, HudFont.Body, 1);
                 if (air.Tip != null) c.Text(air.Tip, x, by + 22, w, 24, p.Text, 8.5f, HudFont.Body, 0, wrap: true);
                 break;
             }

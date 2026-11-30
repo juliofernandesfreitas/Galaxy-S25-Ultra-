@@ -26,6 +26,10 @@ public sealed class CaseFan
     /// <summary>Parte do nome da ventoinha lida pelo programa (ex.: "industrial"). Vazio = ligada direto no 12 V, sempre no máximo.</summary>
     public string? Match { get; set; }
     public int SizeMm { get; set; } = 120;
+    /// <summary>Ruído na rotação máxima (dBA).</summary>
+    public float NoiseDb { get; set; } = 28;
+
+    public CaseFan Clone() => (CaseFan)MemberwiseClone();
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Fixed => string.IsNullOrWhiteSpace(Match);
@@ -41,23 +45,32 @@ public sealed class CaseSetup
     public float LeakCm2 { get; set; } = 60;
     /// <summary>Volume interno do gabinete (litros), para as trocas de ar por minuto.</summary>
     public float VolumeL { get; set; } = 45;
-    /// <summary>Quanto o filtro de poeira da frente segura do fluxo da ventoinha (0,15 = 15%).</summary>
-    public float FilterLoss { get; set; } = 0.15f;
+    /// <summary>Quanto o filtro de poeira segura do fluxo das ventoinhas que ficam atrás dele (0,18 = 18%).</summary>
+    public float FilterLoss { get; set; } = 0.18f;
     /// <summary>Calor do resto (placa-mãe, memória, SSD, ventoinhas) em watts. A fonte puxa ar de fora (virada para baixo).</summary>
     public float OtherWatts { get; set; } = 30;
 
-    /// <summary>O gabinete do Júlio (informado em 29/11/2026): 1 RGB de entrada na frente atrás do filtro,
-    /// 2 RGB de saída no topo (50 CFM cada, no 12 V) e a Delta AFB1212HHE de saída atrás (120 CFM, 2900 RPM, 9 mmH₂O).</summary>
+    /// <summary>O gabinete do Júlio (informado em 29/11/2026): 1 RGB Rise Mode de entrada na frente, sem filtro;
+    /// 2 RGB de saída no topo, embaixo do filtro magnético (50 CFM cada, no 12 V); e a Delta AFB1212HHE de saída atrás
+    /// (120 CFM, 2900 RPM, 9 mmH₂O). A fonte puxa ar por baixo.</summary>
     public static CaseSetup Default() => new()
     {
         Fans =
         {
-            new CaseFan { Name = "Frente RGB", Side = CaseSide.Frente, Pos = 0.45f, Intake = true, Cfm = 50, MaxRpm = 1200, PressureMm = 1.2f, Filter = true },
-            new CaseFan { Name = "Topo RGB 1", Side = CaseSide.Topo, Pos = 0.36f, Cfm = 50, MaxRpm = 1200, PressureMm = 1.2f },
-            new CaseFan { Name = "Topo RGB 2", Side = CaseSide.Topo, Pos = 0.67f, Cfm = 50, MaxRpm = 1200, PressureMm = 1.2f },
-            new CaseFan { Name = "Delta", Side = CaseSide.Tras, Pos = 0.2f, Cfm = 120.07f, MaxRpm = 2900, PressureMm = 9.0f, Match = "industrial", SizeMm = 120 },
+            new CaseFan { Name = "Frente RGB", Side = CaseSide.Frente, Pos = 0.45f, Intake = true, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f },
+            new CaseFan { Name = "Topo RGB 1", Side = CaseSide.Topo, Pos = 0.36f, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f, Filter = true },
+            new CaseFan { Name = "Topo RGB 2", Side = CaseSide.Topo, Pos = 0.67f, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f, Filter = true },
+            new CaseFan { Name = "Delta", Side = CaseSide.Tras, Pos = 0.2f, Cfm = 120.07f, MaxRpm = 2900, PressureMm = 9.0f, Match = "industrial", SizeMm = 120, NoiseDb = 47 },
         }
     };
+
+    /// <summary>Cópia independente (para simular sem mexer no gabinete de verdade).</summary>
+    public CaseSetup Clone()
+    {
+        var c = (CaseSetup)MemberwiseClone();
+        c.Fans = Fans.Select(f => (CaseFan)f.Clone()).ToList();
+        return c;
+    }
 }
 
 /// <summary>Fluxo calculado de uma ventoinha do gabinete.</summary>
@@ -99,6 +112,10 @@ public sealed class AirflowResult
     public float AirChangesPerMin { get; init; }
     /// <summary>"NEGATIVA", "POSITIVA" ou "EQUILIBRADA".</summary>
     public string Kind => Math.Abs(PressurePa) < 0.4f ? "EQUILIBRADA" : PressurePa < 0 ? "NEGATIVA" : "POSITIVA";
+    /// <summary>Ruído estimado das ventoinhas do gabinete (dBA).</summary>
+    public float NoiseDb { get; init; }
+    /// <summary>Temperatura média do ar dentro do gabinete (°C).</summary>
+    public float InteriorC => AmbientC + (ExhaustC - AmbientC) * 0.8f;
     /// <summary>Uma frase explicando o que fazer (ou null).</summary>
     public string? Tip { get; init; }
 }
@@ -116,14 +133,16 @@ public static class AirflowModel
     const float AirCp = 1005f;        // J/(kg·K)
 
     /// <param name="fans">Ventoinhas lidas pelo programa: nome, rotação e se é da CPU/GPU (essas não entram no gabinete).</param>
-    public static AirflowResult Compute(CaseSetup setup, IEnumerable<(string Name, float? Rpm, bool CpuOrGpu)> fans, float? cpuW, float? gpuW)
+    public static AirflowResult Compute(CaseSetup setup, IEnumerable<(string Name, float? Rpm, bool CpuOrGpu)> fans, float? cpuW, float? gpuW,
+        Func<int, float?>? rpmOverride = null)
     {
         var read = fans.ToList();
         var used = new HashSet<int>();
         var flows = new List<FanFlow>();
         // 1º as que têm nome combinado, depois a 1ª ventoinha livre que gira
-        foreach (var cf in setup.Fans)
+        for (int fi = 0; fi < setup.Fans.Count; fi++)
         {
+            var cf = setup.Fans[fi];
             float? rpm = null;
             bool guessed = false;
             if (!cf.Fixed)
@@ -137,6 +156,7 @@ public static class AirflowModel
                 if (rpm == null) guessed = true;
             }
             float rpmUsed = cf.Fixed ? cf.MaxRpm : rpm ?? cf.MaxRpm * 0.5f;
+            if (rpmOverride?.Invoke(fi) is float ov) { rpmUsed = Math.Max(0, ov); rpm = rpmUsed; guessed = false; }
             float s = cf.MaxRpm > 0 ? Math.Clamp(rpmUsed / cf.MaxRpm, 0, 1.15f) : 0;
             flows.Add(new FanFlow { Fan = cf, Rpm = rpm, RpmUsed = rpmUsed, FreeCfm = cf.Cfm * s, Guessed = guessed });
         }
@@ -180,6 +200,14 @@ public static class AirflowModel
         float enters = inF + Math.Max(0, leak);
         float through = Math.Max(enters, outF + Math.Max(0, -leak));
 
+        double noise = 0;
+        foreach (var f in flows)
+        {
+            float s = f.Fan.MaxRpm > 0 ? f.RpmUsed / f.Fan.MaxRpm : 0;
+            if (s < 0.05f) continue;
+            noise += Math.Pow(10, (f.Fan.NoiseDb + 50 * Math.Log10(s)) / 10);
+        }
+
         float watts = (cpuW ?? 0) + (gpuW ?? 0) + setup.OtherWatts;
         float q = through / CfmPerM3s;
         float dT = q > 1e-4f ? Math.Min(40, watts / (AirDensity * AirCp * q)) : 40;
@@ -196,24 +224,28 @@ public static class AirflowModel
             Watts = watts,
             ExhaustC = setup.AmbientC + dT,
             AirChangesPerMin = setup.VolumeL > 0 ? through * 28.3168f / setup.VolumeL : 0,
+            NoiseDb = noise > 0 ? (float)(10 * Math.Log10(noise)) : 0,
             Tip = MakeTip(setup, flows, pIn),
         };
     }
 
     static string? MakeTip(CaseSetup setup, List<FanFlow> flows, float p)
     {
-        if (p >= -0.4f) return p > 0.4f ? "Pressão positiva: o ar sobra e sai pelas frestas, então a poeira só entra pelo filtro." : null;
-        // O que as ventoinhas fixas de saída tiram sozinhas, contra o que entra pelo filtro
-        float inMax = flows.Where(f => f.Fan.Intake).Sum(f => f.Fan.Cfm * (f.Fan.Filter ? 1 - setup.FilterLoss : 1));
-        float outFixed = flows.Where(f => !f.Fan.Intake && f.Fan.Fixed).Sum(f => f.Fan.Cfm);
+        bool intakeFiltered = flows.Any(f => f.Fan.Intake) && flows.Where(f => f.Fan.Intake).All(f => f.Fan.Filter);
+        if (p > 0.4f)
+            return intakeFiltered ? "Pressão positiva: o ar sobra e sai pelas frestas, então a poeira só entra pelo filtro."
+                : "Pressão positiva: o ar sobra e sai pelas frestas. A entrada não tem filtro, então a poeira entra por ela.";
+        if (p >= -0.4f) return null;
+        float inMax = flows.Where(f => f.Fan.Intake).Sum(f => f.FreeCfm * (f.Fan.Filter ? 1 - setup.FilterLoss : 1));
+        float outFixed = flows.Where(f => !f.Fan.Intake && f.Fan.Fixed).Sum(f => f.FreeCfm * (f.Fan.Filter ? 1 - setup.FilterLoss : 1));
         var ctrl = flows.Where(f => !f.Fan.Intake && !f.Fan.Fixed).OrderByDescending(f => f.Fan.Cfm).FirstOrDefault();
         if (outFixed >= inMax)
-            return $"Só as de saída fixas tiram {outFixed:0} CFM e a frente põe {inMax:0} CFM. Para a pressão ficar positiva, coloque mais ventoinhas de entrada na frente, atrás do filtro.";
+            return $"Sai mais ar do que entra: o que falta entra pelas frestas, sem filtro. Só as de saída fixas tiram {outFixed:0} CFM e a frente põe {inMax:0} CFM: veja o cenário com 2 entradas.";
         if (ctrl != null && ctrl.Fan.Cfm > 0)
         {
             float pct = Math.Clamp((inMax - outFixed) / ctrl.Fan.Cfm * 100, 0, 100);
-            return $"Deixe a {ctrl.Fan.Name} abaixo de {pct:0}% da rotação para a pressão ficar positiva.";
+            return $"Sai mais ar do que entra. Deixe a {ctrl.Fan.Name} abaixo de {pct:0}% da rotação para a pressão ficar positiva.";
         }
-        return "Entra menos ar pelo filtro do que sai: a poeira entra pelas frestas.";
+        return "Sai mais ar do que entra: o que falta entra pelas frestas, sem filtro.";
     }
 }

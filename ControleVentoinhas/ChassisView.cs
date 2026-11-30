@@ -11,7 +11,7 @@ namespace ControleVentoinhas;
 public class ChassisView : Control
 {
     readonly ChassisScene _scene = new();
-    readonly ChassisData _data = new();
+    ChassisData _data = new();
     readonly GdiHudCanvas _canvas = new();
     Func<float, bool>? _anim;
     float _frameAcc;
@@ -39,16 +39,46 @@ public class ChassisView : Control
         return name.Trim();
     }
 
+    /// <summary>Peça clicada ("cpu", "gpu", "ssd", "psu", "filtro", "fan:N") ou null (fundo).</summary>
+    public event Action<string?>? PartClicked;
+    /// <summary>Destaca uma peça (simulador).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string? Selected { get => _scene.Selected; set { _scene.Selected = value; Invalidate(); } }
+    float _k = 1, _ox;
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        if (PartClicked == null) return;
+        PartClicked(_scene.HitTest((e.X - _ox) / _k, e.Y / _k));
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (PartClicked == null) return;
+        var c = _scene.HitTest((e.X - _ox) / _k, e.Y / _k) != null ? Cursors.Hand : Cursors.Default;
+        if (Cursor != c) Cursor = c;
+    }
+
     /// <summary>Atualiza com a leitura mais recente (thread da interface).</summary>
     public void Update(HardwareSnapshot snap, HardwareService hw, AppConfig cfg)
     {
-        var d = _data;
+        var d = Read(snap, hw, cfg, out var read);
+        d.Air = AirflowModel.Compute(cfg.Case ?? CaseSetup.Default(), read, snap.CpuW, snap.GpuW);
+        Show(d);
+    }
+
+    /// <summary>Leituras para o desenho (sem a conta do ar) e as ventoinhas lidas, para o modelo.</summary>
+    public static ChassisData Read(HardwareSnapshot snap, HardwareService hw, AppConfig cfg, out List<(string Name, float? Rpm, bool CpuOrGpu)> read)
+    {
+        var d = new ChassisData();
         d.CpuT = snap.Cpu; d.GpuT = snap.Gpu;
         d.CpuW = snap.CpuW; d.GpuW = snap.GpuW;
         d.CpuName = Short(hw.CpuTemp?.Hardware.Name, "CPU");
         d.GpuName = Short(hw.GpuTemp?.Hardware.Name, "GPU");
         d.CpuRpm = d.GpuRpm = null;
-        var read = new List<(string Name, float? Rpm, bool CpuOrGpu)>();
+        read = new List<(string Name, float? Rpm, bool CpuOrGpu)>();
         foreach (var f in hw.Fans)
         {
             if (f.Index >= snap.Fans.Length) continue;
@@ -71,8 +101,13 @@ public class ChassisView : Control
             }
             else if (SensorNames.IsBoard(t.Sensor.Hardware) && (d.BoardT == null || dv > d.BoardT)) d.BoardT = dv;
         }
-        d.Air = AirflowModel.Compute(cfg.Case ?? CaseSetup.Default(), read, snap.CpuW, snap.GpuW);
+        return d;
+    }
 
+    /// <summary>Mostra estes dados (o simulador monta os seus) e mantém a animação andando.</summary>
+    public void Show(ChassisData d)
+    {
+        _data = d;
         // Ar, poeira e ventoinhas andam continuamente (redesenha ~30 vezes por segundo enquanto está na tela)
         Anim.Run(_anim ??= dt =>
         {
@@ -95,7 +130,8 @@ public class ChassisView : Control
         float k = Width / ChassisScene.W;
         float h = Math.Clamp(Height / k, 340, 560);
         if (h * k > Height) k = Height / h;
-        _canvas.Begin(g, k, (Width - ChassisScene.W * k) / 2, 0);
+        _k = k; _ox = (Width - ChassisScene.W * k) / 2;
+        _canvas.Begin(g, k, _ox, 0);
         _scene.Draw(_canvas, h, _data, Palette());
         _canvas.End();
     }
