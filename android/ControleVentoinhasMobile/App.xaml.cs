@@ -14,6 +14,8 @@ public partial class App : Application
         Resources["Bar"] = Views.Ui.Bar;
         Resources["Surface"] = Views.Ui.Surface;
         Resources["Surface2"] = Views.Ui.Surface2;
+        // Trocou sozinho de PC ou de sistema (Windows/Linux no mesmo PC): aviso curto, sem travar a tela
+        LiveService.Instance.Switched += msg => Views.Ui.Snack(msg);
     }
 
     protected override Window CreateWindow(IActivationState? activationState)
@@ -79,13 +81,26 @@ public partial class App : Application
         _ = nav.PushAsync(new QrScanPage(qr));
     }
 
-    /// <summary>Token recusado: pede o código de novo para o mesmo PC.</summary>
+    /// <summary>Token recusado: pede o código para quem está respondendo no endereço (o mesmo PC ou o outro sistema dele).</summary>
     public static void ShowPairing(string? reason)
     {
         if (Current?.Windows.FirstOrDefault()?.Page is NavigationPage) return; // já está no fluxo de conexão
+        var live = LiveService.Instance;
+        var (host, port, name) = live.PairTarget ?? (ConnectionStore.Host, ConnectionStore.Port, ConnectionStore.Name);
+        live.Stop();
+        var nav = new NavigationPage(new ConnectPage());
+        SetRoot(nav);
+        _ = nav.PushAsync(new PairPage(host, port, name, reason));
+    }
+
+    /// <summary>Parear com um PC achado na rede (ex.: o outro sistema do PC, que ainda não conhece este celular).</summary>
+    public static void ShowPairFor(FoundPc pc)
+    {
         LiveService.Instance.Stop();
         var nav = new NavigationPage(new ConnectPage());
         SetRoot(nav);
-        _ = nav.PushAsync(new PairPage(ConnectionStore.Host, ConnectionStore.Port, ConnectionStore.Name, reason));
+        string who = pc.Info.Os is { Length: > 0 } os ? $"{pc.Info.Name} ({os})" : pc.Info.Name;
+        _ = nav.PushAsync(new PairPage(pc.Host, pc.Port, pc.Info.Name,
+            $"{who} ainda não conhece este celular. Pareie uma vez: depois o app troca sozinho para o sistema que estiver ligado."));
     }
 }

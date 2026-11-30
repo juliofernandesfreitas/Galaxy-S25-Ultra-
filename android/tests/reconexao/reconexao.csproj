@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Testa a reconexão do app (LiveService + ConnectionStore + PcFinder de verdade, com o MAUI simulado)
+       contra o serviço de verdade do programa do PC, ligando e desligando dois "sistemas" na mesma porta. -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><NoWarn>CS8602;CS8604</NoWarn></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../ControleVentoinhasMobile/Services/Models.cs" />
+    <Compile Include="../../../ControleVentoinhas/Airflow.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/ModelsFull.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/ApiClient.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/Discovery.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/QrPairing.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/PcFinder.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/ConnectionStore.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/LiveService.cs" />
+  </ItemGroup>
+</Project>

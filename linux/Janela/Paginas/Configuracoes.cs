@@ -345,7 +345,9 @@ public sealed class PaginaConfiguracoes : Pagina
             _aparelhos.Children.Add(Hud.Row(8, new Icone(Icone.Tipo.Celular, Hud.Accent) { Width = 14, Height = 14 }, Hud.T(d.S("name") ?? "Celular", 12.5), Hud.T(when, 11, Hud.SubText, font: Hud.Mono)));
         }
         string name = info.S("name") ?? Environment.MachineName;
-        string payload = $"cventoinhas://pair?hosts={string.Join(",", addrs)}&port={r.N("port"):0}&code={code}&name={Uri.EscapeDataString(name)}";
+        // id: identidade deste sistema (o celular guarda um pareamento para o Linux e outro para o Windows do mesmo PC)
+        string id = r.S("id") is { Length: > 0 } rid ? $"&id={Uri.EscapeDataString(rid)}&os=Linux" : "";
+        string payload = $"cventoinhas://pair?hosts={string.Join(",", addrs)}&port={r.N("port"):0}&code={code}&name={Uri.EscapeDataString(name)}{id}";
         if (on && code.Length > 0 && payload != _qrPayload)
         {
             _qrPayload = payload;

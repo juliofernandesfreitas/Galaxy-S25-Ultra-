@@ -1,13 +1,23 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json;
 
 namespace ControleVentoinhasMobile.Services;
+
+/// <summary>Por que o PC não respondeu (None = respondeu, com erro).</summary>
+public enum NetFailure { None, Timeout, Refused, Unreachable, Other }
 
 public sealed class ApiException(HttpStatusCode? status, string message) : Exception(message)
 {
     public HttpStatusCode? Status { get; } = status;
     public bool Unauthorized => Status == HttpStatusCode.Unauthorized;
+    /// <summary>Identidade do sistema que respondeu (cabeçalho X-CV-Id, programa 3.10+). No 401 mostra se é o outro sistema do PC.</summary>
+    public string? ServerId { get; init; }
+    public string? ServerOs { get; init; }
+    /// <summary>Falha de rede: o PC não respondeu nada.</summary>
+    public NetFailure Failure { get; init; }
+    public bool Offline => Failure != NetFailure.None;
 }
 
 /// <summary>Cliente HTTP da API do PC.</summary>
@@ -22,6 +32,18 @@ public sealed class ApiClient
     public ApiClient(string host, int port, string? token = null)
     {
         Host = host; Port = port; Token = token;
+    }
+
+    /// <summary>Identidade do sistema que aceitou o token na última resposta (cabeçalho X-CV-Id; null em PC antigo).</summary>
+    public string? ServerId { get; private set; }
+    public string? ServerOs { get; private set; }
+
+    /// <summary>O PC aceitou o token por outro caminho (WebSocket): guarda quem ele é.</summary>
+    public void Accepted(string? id, string? os)
+    {
+        if (id == null) return;
+        ServerId = id;
+        ServerOs = os;
     }
 
     public string BaseUrl => $"http://{FormatHost(Host)}:{Port}";
@@ -145,15 +167,25 @@ public sealed class ApiClient
         HttpResponseMessage res;
         try { res = await Http.SendAsync(req, ct); }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
-        { throw new ApiException(null, "O PC não respondeu a tempo."); }
-        catch (HttpRequestException)
-        { throw new ApiException(null, "Não foi possível conectar ao PC. Verifique se o programa está aberto e se estão no mesmo Wi‑Fi."); }
+        { throw new ApiException(null, NetMessage(NetFailure.Timeout)) { Failure = NetFailure.Timeout }; }
+        catch (HttpRequestException ex)
+        {
+            var f = Classify(ex);
+            throw new ApiException(null, NetMessage(f)) { Failure = f };
+        }
 
         using (res)
         {
+            string? id = Header(res, "X-CV-Id"), os = Header(res, "X-CV-Os");
             string text = await res.Content.ReadAsStringAsync(ct);
             if (!res.IsSuccessStatusCode)
-                throw new ApiException(res.StatusCode, ErrorMessage(res.StatusCode, text));
+                throw new ApiException(res.StatusCode, ErrorMessage(res.StatusCode, text)) { ServerId = id, ServerOs = os };
+            // Só vale como "dono do token" se a rota exigiu o token (info e pareamento são abertas)
+            if (id != null && !string.IsNullOrEmpty(Token) && path is not ("/api/info" or "/api/pair"))
+            {
+                ServerId = id;
+                ServerOs = os;
+            }
             if (typeof(T) == typeof(Empty)) return (T)(object)new Empty();
             try
             {
@@ -166,6 +198,47 @@ public sealed class ApiClient
             }
         }
     }
+
+    static string? Header(HttpResponseMessage res, string name) =>
+        res.Headers.TryGetValues(name, out var v) && v.FirstOrDefault() is { Length: > 0 and <= 64 } s ? s : null;
+
+    /// <summary>
+    /// Tipo da falha de rede. No Android o HttpClient é o do Java (ConnectException com "ECONNREFUSED",
+    /// "EHOSTUNREACH"...) e o WebSocket usa sockets do .NET (SocketException): olha os dois.
+    /// </summary>
+    public static NetFailure Classify(Exception? ex)
+    {
+        for (var e = ex; e != null; e = e.InnerException)
+        {
+            if (e is SocketException se)
+                switch (se.SocketErrorCode)
+                {
+                    case SocketError.ConnectionRefused: return NetFailure.Refused;
+                    case SocketError.TimedOut: return NetFailure.Timeout;
+                    case SocketError.HostUnreachable or SocketError.NetworkUnreachable or SocketError.HostDown
+                        or SocketError.NetworkDown or SocketError.AddressNotAvailable: return NetFailure.Unreachable;
+                }
+            if (e is TimeoutException or TaskCanceledException) return NetFailure.Timeout;
+            string m = e.Message ?? "";
+            string t = e.GetType().Name;
+            if (m.Contains("ECONNREFUSED", StringComparison.Ordinal) || m.Contains("refused", StringComparison.OrdinalIgnoreCase)) return NetFailure.Refused;
+            if (m.Contains("EHOSTUNREACH", StringComparison.Ordinal) || m.Contains("ENETUNREACH", StringComparison.Ordinal)
+                || m.Contains("No route to host", StringComparison.OrdinalIgnoreCase) || m.Contains("unreachable", StringComparison.OrdinalIgnoreCase)
+                || t.Contains("NoRouteToHost", StringComparison.Ordinal)) return NetFailure.Unreachable;
+            if (m.Contains("ETIMEDOUT", StringComparison.Ordinal) || m.Contains("timed out", StringComparison.OrdinalIgnoreCase)
+                || m.Contains("timeout", StringComparison.OrdinalIgnoreCase) || t.Contains("Timeout", StringComparison.Ordinal)) return NetFailure.Timeout;
+        }
+        return NetFailure.Other;
+    }
+
+    /// <summary>Texto para a tela, sem o erro técnico em inglês.</summary>
+    public static string NetMessage(NetFailure f) => f switch
+    {
+        NetFailure.Timeout => "O PC não respondeu a tempo (desligado, reiniciando ou fora do Wi‑Fi).",
+        NetFailure.Refused => "O PC está na rede, mas a Central do PC não atendeu (programa fechado, ainda abrindo, ou \"Permitir controlar pelo celular\" desligado).",
+        NetFailure.Unreachable => "O PC não está na rede agora (desligado, reiniciando ou em outro Wi‑Fi).",
+        _ => "Não foi possível conectar ao PC. Confira se o programa está aberto e se o celular está no mesmo Wi‑Fi.",
+    };
 
     static string ErrorMessage(HttpStatusCode code, string body)
     {

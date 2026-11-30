@@ -69,8 +69,8 @@ public class PcWidgetProvider : AppWidgetProvider
             try
             {
                 if (!ConnectionStore.HasPc) return;
-                var api = new ApiClient(ConnectionStore.Host, ConnectionStore.Port, await ConnectionStore.GetTokenAsync());
-                var s = profile != null ? await api.SetProfileAsync(profile) : await api.GetStatusAsync();
+                // Acha o PC se ele mudou de IP ou se está no outro sistema (Windows/Linux)
+                var s = await LiveService.CallAnyAsync((api, ct) => profile != null ? api.SetProfileAsync(profile, ct) : api.GetStatusAsync(ct));
                 WidgetBridge.Save(s);
                 Preferences.Set("widget_offline", false);
             }

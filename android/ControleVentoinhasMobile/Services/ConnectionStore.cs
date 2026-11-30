@@ -2,46 +2,127 @@ using System.Text.Json;
 
 namespace ControleVentoinhasMobile.Services;
 
-/// <summary>Um PC pareado (o token fica no SecureStorage, por endereço).</summary>
+/// <summary>
+/// Um PC pareado. Desde o programa 3.10 cada sistema tem uma identidade (Id): o Windows e o Linux do mesmo PC
+/// ficam como dois pareamentos, mesmo com o mesmo endereço, e o PC é achado pela identidade se o IP mudar.
+/// O token fica no SecureStorage ("pc_token_" + Key).
+/// </summary>
 public sealed class SavedPc
 {
     public string Host { get; set; } = "";
     public int Port { get; set; }
     public string Name { get; set; } = "";
+    /// <summary>Identidade do sistema do PC (null nos pareamentos antigos, que valem por endereço).</summary>
+    public string? Id { get; set; }
+    /// <summary>"Windows" ou "Linux".</summary>
+    public string? Os { get; set; }
+    /// <summary>Outros endereços em que este PC já respondeu (cabo e Wi‑Fi, IP antigo), o mais novo primeiro.</summary>
+    public List<string>? Hosts { get; set; }
     public string? Mac { get; set; }
     public string? Broadcast { get; set; }
     public bool? Wired { get; set; }
     public string? Adapter { get; set; }
     public DateTime LastSeen { get; set; }
-    public string Key => $"{Host}:{Port}";
+    [System.Text.Json.Serialization.JsonIgnore] public string Key => KeyOf(Id, Host, Port);
+    /// <summary>"MEU-PC · Linux" (o sistema só aparece quando o PC informa).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public string Title => Os is { Length: > 0 } os ? $"{Name} · {os}" : Name;
+
+    public static string KeyOf(string? id, string host, int port) => id is { Length: > 0 } ? "id:" + id : $"{host}:{port}";
+
+    public PairedPc ToPaired() => new(Key, Id, Host, Port, Hosts ?? new List<string>(), LastSeen);
 }
 
-/// <summary>Guarda o PC pareado (endereço em Preferences, token em SecureStorage).</summary>
+/// <summary>Guarda os PCs pareados (endereços em Preferences, tokens em SecureStorage) e qual está em uso.</summary>
 public static class ConnectionStore
 {
-    const string KHost = "pc_host", KPort = "pc_port", KName = "pc_name", KToken = "pc_token";
+    const string KHost = "pc_host", KPort = "pc_port", KName = "pc_name", KToken = "pc_token", KId = "pc_id", KOs = "pc_os";
+    static readonly SemaphoreSlim Gate = new(1, 1);
 
     public static bool HasPc => Preferences.ContainsKey(KHost);
     public static string Host => Preferences.Get(KHost, "");
     public static int Port => Preferences.Get(KPort, Discovery.DefaultPort);
     public static string Name => Preferences.Get(KName, "PC");
+    /// <summary>Identidade do sistema em uso (null em pareamento antigo).</summary>
+    public static string? CurrentId => Preferences.Get(KId, (string?)null) is { Length: > 0 } id ? id : null;
+    public static string? CurrentOs => Preferences.Get(KOs, (string?)null) is { Length: > 0 } os ? os : null;
+    public static string CurrentKey => SavedPc.KeyOf(CurrentId, Host, Port);
+    /// <summary>"MEU-PC · Linux".</summary>
+    public static string Title => CurrentOs is { } os ? $"{Name} · {os}" : Name;
 
-    public static async Task SaveAsync(string host, int port, string name, string? token)
+    /// <summary>Passa a usar este PC (ou sistema) e guarda o pareamento dele.</summary>
+    public static async Task SaveAsync(string host, int port, string name, string? token, string? id = null, string? os = null)
     {
-        Preferences.Set(KHost, host);
-        Preferences.Set(KPort, port);
-        Preferences.Set(KName, name);
-        try { await SecureStorage.SetAsync(KToken, token ?? ""); }
-        catch { Preferences.Set(KToken, token ?? ""); }
-        // Lista de PCs pareados (para trocar sem parear de novo)
-        var list = SavedPcs();
-        var pc = list.FirstOrDefault(p => p.Host == host && p.Port == port) ?? new SavedPc { Host = host, Port = port };
-        pc.Name = name;
-        pc.LastSeen = DateTime.Now;
-        if (!list.Contains(pc)) list.Add(pc);
-        SaveList(list);
-        try { await SecureStorage.SetAsync("pc_token_" + pc.Key, token ?? ""); }
-        catch { Preferences.Set("pc_token_" + pc.Key, token ?? ""); }
+        await Gate.WaitAsync();
+        try
+        {
+            var list = SavedPcs();
+            SavedPc? pc = id != null
+                ? list.FirstOrDefault(p => p.Id == id)
+                : list.FirstOrDefault(p => p.Id == null && p.Host == host && p.Port == port);
+            if (pc == null)
+            {
+                pc = new SavedPc { Id = id, Host = host, Port = port };
+                list.Add(pc);
+            }
+            RememberHost(pc, host);
+            pc.Host = host;
+            pc.Port = port;
+            if (name.Length > 0) pc.Name = name;
+            if (os != null) pc.Os = os;
+            pc.LastSeen = DateTime.Now;
+            SaveList(list);
+            await SetSecretAsync("pc_token_" + pc.Key, token ?? "");
+
+            Preferences.Set(KHost, host);
+            Preferences.Set(KPort, port);
+            Preferences.Set(KName, pc.Name);
+            if (pc.Id != null) Preferences.Set(KId, pc.Id); else Preferences.Remove(KId);
+            if (pc.Os != null) Preferences.Set(KOs, pc.Os); else Preferences.Remove(KOs);
+            await SetSecretAsync(KToken, token ?? "");
+        }
+        finally { Gate.Release(); }
+    }
+
+    /// <summary>
+    /// Pareamento antigo (por endereço) que o PC acabou de aceitar e que agora mandou a identidade dele:
+    /// passa a valer pela identidade (assim o outro sistema do mesmo PC não toma o lugar dele).
+    /// </summary>
+    public static async Task AttachIdAsync(string host, int port, string id, string? os, string? token)
+    {
+        if (string.IsNullOrEmpty(token)) return;
+        await Gate.WaitAsync();
+        try
+        {
+            var list = SavedPcs();
+            var legacy = list.FirstOrDefault(p => p.Id == null && p.Host == host && p.Port == port);
+            var pc = list.FirstOrDefault(p => p.Id == id);
+            if (pc == null && legacy == null) return;
+            if (pc == null) { pc = legacy!; pc.Id = id; }
+            else if (legacy != null) list.Remove(legacy);
+            if (legacy != null) RemoveSecret("pc_token_" + SavedPc.KeyOf(null, host, port));
+            if (os != null) pc.Os = os;
+            pc.Host = host; pc.Port = port;
+            pc.LastSeen = DateTime.Now;
+            SaveList(list);
+            await SetSecretAsync("pc_token_" + pc.Key, token);
+            if (Host == host && Port == port)
+            {
+                Preferences.Set(KId, id);
+                if (pc.Os != null) Preferences.Set(KOs, pc.Os);
+            }
+        }
+        finally { Gate.Release(); }
+    }
+
+    static void RememberHost(SavedPc pc, string newHost)
+    {
+        if (pc.Host.Length == 0 || pc.Host == newHost) return;
+        var hosts = pc.Hosts ?? new List<string>();
+        hosts.Remove(newHost);
+        hosts.Remove(pc.Host);
+        hosts.Insert(0, pc.Host);
+        if (hosts.Count > 4) hosts.RemoveRange(4, hosts.Count - 4);
+        pc.Hosts = hosts;
     }
 
     // ---------- Vários PCs ----------
@@ -52,8 +133,8 @@ public static class ConnectionStore
         {
             var list = JsonSerializer.Deserialize<List<SavedPc>>(Preferences.Get("pcs", "[]"), Json.Options) ?? new();
             // Instalações antigas: o PC atual ainda não está na lista
-            if (HasPc && !list.Any(p => p.Host == Host && p.Port == Port))
-                list.Insert(0, new SavedPc { Host = Host, Port = Port, Name = Name, LastSeen = DateTime.Now });
+            if (HasPc && !list.Any(p => p.Key == CurrentKey))
+                list.Insert(0, new SavedPc { Host = Host, Port = Port, Name = Name, Id = CurrentId, Os = CurrentOs, LastSeen = DateTime.Now });
             return list;
         }
         catch { return new(); }
@@ -61,58 +142,86 @@ public static class ConnectionStore
 
     static void SaveList(List<SavedPc> list) => Preferences.Set("pcs", JsonSerializer.Serialize(list, Json.Options));
 
-    public static SavedPc? Current => SavedPcs().FirstOrDefault(p => p.Host == Host && p.Port == Port);
+    public static SavedPc? Current => SavedPcs().FirstOrDefault(p => p.Key == CurrentKey);
+
+    public static bool IsCurrent(SavedPc pc) => HasPc && pc.Key == CurrentKey;
+
+    public static SavedPc? FindById(string id) => SavedPcs().FirstOrDefault(p => p.Id == id);
+
+    public static SavedPc? FindByKey(string key) => SavedPcs().FirstOrDefault(p => p.Key == key);
+
+    /// <summary>Todos os pareamentos, para o <see cref="PcFinder"/>.</summary>
+    public static List<PairedPc> Paired() => SavedPcs().Select(p => p.ToPaired()).ToList();
 
     /// <summary>Guarda dados do PC atual (MAC para ligar pela rede).</summary>
     public static void UpdateCurrent(Action<SavedPc> change)
     {
         var list = SavedPcs();
-        var pc = list.FirstOrDefault(p => p.Host == Host && p.Port == Port);
+        var pc = list.FirstOrDefault(p => p.Key == CurrentKey);
         if (pc == null) return;
         change(pc);
         SaveList(list);
     }
 
-    /// <summary>Passa a usar outro PC já pareado. false se o token dele sumiu.</summary>
-    public static async Task<bool> SwitchToAsync(SavedPc pc)
+    /// <summary>Token guardado para este PC (null se o pareamento se perdeu).</summary>
+    public static async Task<string?> TokenForAsync(SavedPc pc)
     {
-        string? token = null;
-        try { token = await SecureStorage.GetAsync("pc_token_" + pc.Key); } catch { }
-        token ??= Preferences.Get("pc_token_" + pc.Key, (string?)null);
-        if (string.IsNullOrEmpty(token) && !(pc.Host == Host && pc.Port == Port)) return false;
-        if (string.IsNullOrEmpty(token)) token = await GetTokenAsync();
-        await SaveAsync(pc.Host, pc.Port, pc.Name, token);
+        string? token = await GetSecretAsync("pc_token_" + pc.Key);
+        if (string.IsNullOrEmpty(token) && IsCurrent(pc)) token = await GetTokenAsync();
+        return string.IsNullOrEmpty(token) ? null : token;
+    }
+
+    /// <summary>Passa a usar outro PC já pareado (em outro endereço, se ele mudou de IP). false se o token dele sumiu.</summary>
+    public static async Task<bool> SwitchToAsync(SavedPc pc, string? host = null, int? port = null)
+    {
+        string? token = await TokenForAsync(pc);
+        if (token == null) return false;
+        await SaveAsync(host ?? pc.Host, port ?? pc.Port, pc.Name, token, pc.Id, pc.Os);
         return true;
     }
 
     /// <summary>Esquece um PC da lista (se for o atual, desconecta).</summary>
     public static void Remove(SavedPc pc)
     {
-        var list = SavedPcs().Where(p => p.Key != pc.Key).ToList();
-        SaveList(list);
-        Preferences.Remove("pc_token_" + pc.Key);
-        try { SecureStorage.Remove("pc_token_" + pc.Key); } catch { }
-        if (pc.Host == Host && pc.Port == Port) Forget();
+        bool current = IsCurrent(pc);
+        SaveList(SavedPcs().Where(p => p.Key != pc.Key).ToList());
+        RemoveSecret("pc_token_" + pc.Key);
+        if (current) Forget();
     }
 
-    public static async Task<string?> GetTokenAsync()
-    {
-        try { var t = await SecureStorage.GetAsync(KToken); if (t != null) return t; }
-        catch { }
-        return Preferences.Get(KToken, (string?)null);
-    }
+    public static async Task<string?> GetTokenAsync() => await GetSecretAsync(KToken);
 
     public static void Forget()
     {
         if (HasPc)
         {
-            var key = $"{Host}:{Port}";
+            var key = CurrentKey;
             SaveList(SavedPcs().Where(p => p.Key != key).ToList());
-            Preferences.Remove("pc_token_" + key);
-            try { SecureStorage.Remove("pc_token_" + key); } catch { }
+            RemoveSecret("pc_token_" + key);
         }
-        Preferences.Remove(KHost); Preferences.Remove(KPort); Preferences.Remove(KName); Preferences.Remove(KToken);
-        try { SecureStorage.Remove(KToken); } catch { }
+        Preferences.Remove(KHost); Preferences.Remove(KPort); Preferences.Remove(KName); Preferences.Remove(KId); Preferences.Remove(KOs);
+        RemoveSecret(KToken);
+    }
+
+    // ---------- Tokens (SecureStorage; Preferences se o cofre do Android falhar) ----------
+
+    static async Task SetSecretAsync(string key, string value)
+    {
+        try { await SecureStorage.SetAsync(key, value); Preferences.Remove(key); }
+        catch { Preferences.Set(key, value); }
+    }
+
+    static async Task<string?> GetSecretAsync(string key)
+    {
+        try { if (await SecureStorage.GetAsync(key) is { } t) return t; }
+        catch { }
+        return Preferences.Get(key, (string?)null);
+    }
+
+    static void RemoveSecret(string key)
+    {
+        Preferences.Remove(key);
+        try { SecureStorage.Remove(key); } catch { }
     }
 
     /// <summary>Nome do celular mostrado na lista de aparelhos pareados do PC.</summary>

@@ -11,6 +11,9 @@ public static class Discovery
 {
     public const int DefaultPort = 5577;
 
+    /// <summary>Endereços a mais para perguntar (só nos testes: a máquina de teste não tem broadcast numa rede privada).</summary>
+    public static IReadOnlyList<IPAddress> ExtraTargets { get; set; } = Array.Empty<IPAddress>();
+
     public static async Task<List<DiscoveredPc>> FindAsync(TimeSpan duration, Action<DiscoveredPc>? onFound = null,
         CancellationToken ct = default)
     {
@@ -20,7 +23,7 @@ public static class Discovery
         {
             using var udp = new UdpClient(new IPEndPoint(IPAddress.Any, 0)) { EnableBroadcast = true };
             byte[] msg = Encoding.ASCII.GetBytes("CV_DISCOVER");
-            var targets = BroadcastAddresses().Append(IPAddress.Broadcast).Distinct().ToList();
+            var targets = BroadcastAddresses().Append(IPAddress.Broadcast).Concat(ExtraTargets).Distinct().ToList();
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(duration);

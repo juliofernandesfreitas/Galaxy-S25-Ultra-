@@ -64,8 +64,8 @@ public class ChartWidgetProvider : AppWidgetProvider
             try
             {
                 if (!ConnectionStore.HasPc) return;
-                var api = new ApiClient(ConnectionStore.Host, ConnectionStore.Port, await ConnectionStore.GetTokenAsync());
-                var h = await api.GetAsync<HistoryDto>("/api/history?minutes=60&points=120");
+                // Acha o PC se ele mudou de IP ou se está no outro sistema (Windows/Linux)
+                var h = await LiveService.CallAnyAsync((api, ct) => api.GetAsync<HistoryDto>("/api/history?minutes=60&points=120", ct));
                 var cpu = Pick(h, "t:virtual:cpu");
                 var gpu = Pick(h, "t:virtual:gpu");
                 Preferences.Set(KData, JsonSerializer.Serialize(new[] { cpu, gpu }));

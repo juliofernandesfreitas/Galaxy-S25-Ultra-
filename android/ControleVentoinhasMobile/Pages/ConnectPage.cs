@@ -111,10 +111,15 @@ public sealed class ConnectPage : ContentPage
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
             Content = new Label { Text = "🖥", FontSize = 20, HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center }
         };
+        bool paired = pc.Id != null && ConnectionStore.FindById(pc.Id) != null;
         var texts = new VerticalStackLayout
         {
             VerticalOptions = LayoutOptions.Center,
-            Children = { Ui.Bold(pc.Name), Ui.Sub($"{pc.Host} · versão {pc.Version}", 12.5) }
+            Children =
+            {
+                Ui.Bold(pc.Os is { Length: > 0 } os ? $"{pc.Name} · {os}" : pc.Name),
+                Ui.Sub($"{pc.Host} · versão {pc.Version}" + (paired ? " · já pareado" : ""), 12.5),
+            }
         };
         var grid = new Grid { ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 14 };
         grid.Add(icon, 0, 0);
@@ -154,9 +159,21 @@ public sealed class ConnectPage : ContentPage
             }
             if (!info.PairingRequired)
             {
-                await ConnectionStore.SaveAsync(host, port, info.Name, null);
+                await ConnectionStore.SaveAsync(host, port, info.Name, null, info.Id, info.Os);
                 App.ShowMain();
                 return;
+            }
+            // Já pareado com este sistema (ex.: o PC mudou de IP ou voltou para o Windows): usa o pareamento guardado
+            if (info.Id != null && ConnectionStore.FindById(info.Id) is { } saved && await ConnectionStore.TokenForAsync(saved) is { } token)
+            {
+                try
+                {
+                    await new ApiClient(host, port, token).GetStatusAsync();
+                    await ConnectionStore.SwitchToAsync(saved, host, port);
+                    App.ShowMain();
+                    return;
+                }
+                catch (ApiException ex) when (ex.Unauthorized) { /* o PC esqueceu este celular: pareia de novo */ }
             }
             await Navigation.PushAsync(new PairPage(host, port, info.Name, null));
         }

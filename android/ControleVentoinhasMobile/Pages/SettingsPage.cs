@@ -119,7 +119,7 @@ public sealed class SettingsPage : LivePage
 
     protected override void Render(StatusDto s)
     {
-        _pcName.Text = s.Name;
+        _pcName.Text = ConnectionStore.CurrentOs is { } os ? $"{s.Name} · {os}" : s.Name;
         _pcInfo.Text = $"{ConnectionStore.Host}:{ConnectionStore.Port} · programa versão {s.Version}\n" +
                        (s.Hardware?.Cpu is { } cpu ? $"{cpu}\n" : "") +
                        $"Atualizado às {LiveService.Instance.LastUpdate:HH:mm:ss}";
@@ -127,7 +127,7 @@ public sealed class SettingsPage : LivePage
 
     protected override void OnAppearing()
     {
-        _pcName.Text = ConnectionStore.Name;
+        _pcName.Text = ConnectionStore.Title;
         _pcInfo.Text = $"{ConnectionStore.Host}:{ConnectionStore.Port}";
         base.OnAppearing();
     }
