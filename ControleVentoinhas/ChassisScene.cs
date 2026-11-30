@@ -43,6 +43,38 @@ public interface IHudCanvas
     {
         for (int k = 4; k >= 1; k--) { float f = k / 4f; FillCircle(cx, cy, Math.Max(rx, ry) * f, Rgba.Mix(inner, outer, f).Alpha(inner.A / 255f * 0.35f)); }
     }
+
+    // ---- Caminhos rápidos (o gabinete 3D desenha centenas de peças por quadro). Quem não tiver usa o jeito simples. ----
+
+    /// <summary>Pixels da tela por unidade da cena (o "filme" do ar sai nesta resolução).</summary>
+    float PixelScale => 2;
+    /// <summary>Polígono sem precisar de um array novo.</summary>
+    void FillPoly(ReadOnlySpan<float> xy, Rgba c) => FillPolygon(xy.ToArray(), c);
+    /// <summary>Polígono com degradê linear, sem array novo.</summary>
+    void FillPolyLinear(ReadOnlySpan<float> xy, float x1, float y1, Rgba c1, float x2, float y2, Rgba c2) => FillPolygonLinear(xy.ToArray(), x1, y1, c1, x2, y2, c2);
+    /// <summary>Linha com vários pontos (closed = volta ao primeiro: contorno de polígono).</summary>
+    void Polyline(ReadOnlySpan<float> xy, Rgba c, float width, bool closed)
+    {
+        if (xy.Length < 4) return;
+        if (!closed) { StrokePolyline(xy.ToArray(), c, width); return; }
+        var a = new float[xy.Length + 2];
+        xy.CopyTo(a); a[^2] = xy[0]; a[^1] = xy[1];
+        StrokePolyline(a, c, width);
+    }
+    /// <summary>Vários segmentos soltos (x0, y0, x1, y1, ...) de uma vez, mesma cor e largura.</summary>
+    void Lines(ReadOnlySpan<float> segs, Rgba c, float width)
+    {
+        for (int i = 0; i + 3 < segs.Length; i += 4) Line(segs[i], segs[i + 1], segs[i + 2], segs[i + 3], c, width);
+    }
+    /// <summary>Vários círculos cheios (x, y, r, x, y, r, ...) da mesma cor de uma vez.</summary>
+    void Circles(ReadOnlySpan<float> xyr, Rgba c)
+    {
+        for (int i = 0; i + 2 < xyr.Length; i += 3) FillCircle(xyr[i], xyr[i + 1], xyr[i + 2], c);
+    }
+    /// <summary>Imagem pronta (o ar desenhado pelo <see cref="AirRaster"/>), esticada em (x, y, w, h) da cena.</summary>
+    void DrawImage(AirImage img, float x, float y, float w, float h) { }
+    /// <summary>Formato dos pixels que o <see cref="DrawImage"/> quer: cor já multiplicada pelo alfa? R e B trocados (Android)?</summary>
+    (bool premultiplied, bool swapRB) ImageFormat => (false, false);
 }
 
 /// <summary>Cores do tema (cada lado preenche com as suas).</summary>

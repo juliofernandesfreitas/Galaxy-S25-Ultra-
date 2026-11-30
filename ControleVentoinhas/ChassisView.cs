@@ -17,7 +17,12 @@ public class ChassisView : Control
     public bool Is3D
     {
         get => _scene3 != null;
-        set { _scene3 = value ? _scene3 ?? new ChassisScene3D() : null; Invalidate(); }
+        set
+        {
+            if (value) _scene3 ??= NewScene();
+            else { _scene3?.Dispose(); _scene3 = null; }
+            Invalidate();
+        }
     }
     /// <summary>Camadas ligadas no 3D.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -27,11 +32,26 @@ public class ChassisView : Control
         set { if (_scene3 != null) { _scene3.Layers = value; Invalidate(); } }
     }
     public ChassisScene3D? Scene3D => _scene3;
+
+    /// <summary>
+    /// No PC o ar sai na resolução da tela (1:1 é o caminho rápido do GDI+) e a imagem é montada com até
+    /// 4 núcleos; os mapas da bandeja também saem 1:1 (ampliar imagem no GDI+ é lento).
+    /// </summary>
+    static ChassisScene3D NewScene() => new()
+    {
+        AirResolution = 1,
+        MaxAirScale = 4,
+        TrayResolution = 1,
+        AirThreads = Math.Clamp(Environment.ProcessorCount / 4, 1, 4),
+    };
     Point _down; bool _dragging, _dragged;
     ChassisData _data = new();
     readonly GdiHudCanvas _canvas = new();
     Func<float, bool>? _anim;
     float _frameAcc;
+    // Tempo médio de desenho (ms): se o PC não der conta de ~60 quadros/s, cai para 30 (estável, sem tropeços)
+    float _paintMs;
+    readonly System.Diagnostics.Stopwatch _paintClock = new();
 
     public ChassisView()
     {
@@ -152,13 +172,15 @@ public class ChassisView : Control
     public void Show(ChassisData d)
     {
         _data = d;
-        // Ar, poeira e ventoinhas andam continuamente (redesenha ~30 vezes por segundo enquanto está na tela)
+        // Ar, poeira e ventoinhas andam continuamente: redesenha a cada passo do relógio (~60 por segundo)
+        // enquanto está na tela; se o desenho estiver pesado demais para isso, um passo sim, um não (30)
         Anim.Run(_anim ??= dt =>
         {
             if (IsDisposed || !Anim.OnScreen(this)) return false;
             if (_scene3 != null) _scene3.Step(dt); else _scene.Step(dt);
             _frameAcc += dt;
-            if (_frameAcc >= 1 / 30f) { _frameAcc = 0; Invalidate(); }
+            float every = _paintMs > 12 ? 1 / 31f : 1 / 120f;
+            if (_frameAcc >= every) { _frameAcc = 0; Invalidate(); }
             return true;
         });
         Invalidate();
@@ -175,11 +197,15 @@ public class ChassisView : Control
         float h = _scene3 != null ? Math.Clamp(Height / k, 300, 900) : Math.Clamp(Height / k, 340, 560);
         if (h * k > Height) k = Height / h;
         _k = k; _ox = (Width - ChassisScene.W * k) / 2;
+        _paintClock.Restart();
         _canvas.Begin(g, k, _ox, 0);
         if (_scene3 != null) _scene3.Draw(_canvas, h, _data, Palette());
         else _scene.Draw(_canvas, h, _data, Palette());
         _canvas.End();
+        float ms = (float)_paintClock.Elapsed.TotalMilliseconds;
+        _paintMs = _paintMs == 0 ? ms : _paintMs + (ms - _paintMs) * 0.1f;
     }
+
 
     static Rgba C(Color c) => new(c.R, c.G, c.B, c.A);
 
@@ -193,7 +219,12 @@ public class ChassisView : Control
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _canvas.Dispose();
+        if (disposing)
+        {
+            _scene3?.Dispose();
+            _scene3 = null;
+            _canvas.Dispose();
+        }
         base.Dispose(disposing);
     }
 }
@@ -381,14 +412,18 @@ sealed class GdiHudCanvas : IHudCanvas, IDisposable
     static Bitmap MakeGlow(Rgba c)
     {
         const int n = 48;
-        var bmp = new Bitmap(n, n, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var px = new int[n * n];
         for (int y = 0; y < n; y++)
             for (int x = 0; x < n; x++)
             {
                 float dx = (x + 0.5f) / n * 2 - 1, dy = (y + 0.5f) / n * 2 - 1, d = MathF.Sqrt(dx * dx + dy * dy);
                 int a = (int)(c.A * Math.Clamp(1 - d, 0, 1));
-                bmp.SetPixel(x, y, Color.FromArgb(a, c.R, c.G, c.B));
+                px[y * n + x] = a << 24 | c.R << 16 | c.G << 8 | c.B;
             }
+        var bmp = new Bitmap(n, n, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var data = bmp.LockBits(new Rectangle(0, 0, n, n), System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        for (int y = 0; y < n; y++) System.Runtime.InteropServices.Marshal.Copy(px, y * n, data.Scan0 + y * data.Stride, n);
+        bmp.UnlockBits(data);
         return bmp;
     }
 
@@ -442,6 +477,123 @@ sealed class GdiHudCanvas : IHudCanvas, IDisposable
         TextRenderer.DrawText(_g, s, FontFor(font, size), r, color, flags);
     }
 
+    // ---- Caminhos rápidos do gabinete 3D ----
+
+    public float PixelScale => _k;
+    // GDI+ desenha mais rápido com a cor já multiplicada pelo alfa (Format32bppPArgb)
+    public (bool premultiplied, bool swapRB) ImageFormat => (true, false);
+
+    // Pontos reaproveitados: um array por tamanho (o GDI+ não aceita "só os n primeiros")
+    readonly PointF[]?[] _ptsBy = new PointF[129][];
+    PointF[] Pts(ReadOnlySpan<float> xy, bool close = false)
+    {
+        int n = xy.Length / 2, m = close ? n + 1 : n;
+        var a = m < _ptsBy.Length ? (_ptsBy[m] ??= new PointF[m]) : new PointF[m];
+        for (int i = 0; i < n; i++) a[i] = new PointF(_ox + xy[2 * i] * _k, _oy + xy[2 * i + 1] * _k);
+        if (close) a[n] = a[0];
+        return a;
+    }
+
+    Pen CachedPen(Rgba c, float width)
+    {
+        int key = (int)MathF.Round(width * _k * 4);
+        if (!_pens.TryGetValue((c, key), out var pen))
+            _pens[(c, key)] = pen = new Pen(Col(c), Math.Max(0.6f, key / 4f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        return pen;
+    }
+
+    public void FillPoly(ReadOnlySpan<float> xy, Rgba c)
+    {
+        if (xy.Length < 6) return;
+        _g.FillPolygon(Brush(c), Pts(xy));
+    }
+
+    public void FillPolyLinear(ReadOnlySpan<float> xy, float x1, float y1, Rgba c1, float x2, float y2, Rgba c2)
+    {
+        if (xy.Length < 6) return;
+        var pts = Pts(xy);
+        var p1 = new PointF(X(x1), Y(y1)); var p2 = new PointF(X(x2), Y(y2));
+        if (Math.Abs(p1.X - p2.X) + Math.Abs(p1.Y - p2.Y) < 0.5f) { _g.FillPolygon(Brush(Rgba.Mix(c1, c2, 0.5f)), pts); return; }
+        using var b = new LinearGradientBrush(p1, p2, Col(c1), Col(c2)) { WrapMode = WrapMode.TileFlipXY };
+        _g.FillPolygon(b, pts);
+    }
+
+    public void Polyline(ReadOnlySpan<float> xy, Rgba c, float width, bool closed)
+    {
+        if (xy.Length < 4) return;
+        _g.DrawLines(CachedPen(c, width), Pts(xy, closed));
+    }
+
+    // Winding: círculos da mesma leva que se sobrepõem continuam cheios (Alternate abriria buracos)
+    readonly GraphicsPath _batch = new(FillMode.Winding);
+
+    public void Lines(ReadOnlySpan<float> segs, Rgba c, float width)
+    {
+        _batch.Reset();
+        for (int i = 0; i + 3 < segs.Length; i += 4)
+        {
+            _batch.StartFigure();
+            _batch.AddLine(X(segs[i]), Y(segs[i + 1]), X(segs[i + 2]), Y(segs[i + 3]));
+        }
+        _g.DrawPath(CachedPen(c, width), _batch);
+    }
+
+    public void Circles(ReadOnlySpan<float> xyr, Rgba c)
+    {
+        _batch.Reset();
+        for (int i = 0; i + 2 < xyr.Length; i += 3)
+        {
+            float r = xyr[i + 2];
+            _batch.AddEllipse(X(xyr[i] - r), Y(xyr[i + 1] - r), 2 * r * _k, 2 * r * _k);
+        }
+        _g.FillPath(Brush(c), _batch);
+    }
+
+    /// <summary>
+    /// Imagem do ar/mapa: os pixels vão para um Bitmap guardado na própria imagem (só a parte que mudou) e
+    /// só a parte que tem algo é desenhada. Na escala 1:1 usa o vizinho mais próximo (o caminho rápido do GDI+).
+    /// </summary>
+    public void DrawImage(AirImage img, float x, float y, float w, float h)
+    {
+        if (img.W <= 0 || img.H <= 0 || img.Px.Length < img.W * img.H) return;
+        if (img.Native is not Bitmap bmp || bmp.Width != img.W || bmp.Height != img.H)
+        {
+            (img.Native as IDisposable)?.Dispose();
+            img.Native = bmp = new Bitmap(img.W, img.H, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            img.NativeVersion = -1;
+        }
+        if (img.NativeVersion != img.Version)
+        {
+            var rc = img.NativeVersion == img.Version - 1
+                ? Rectangle.FromLTRB(Math.Max(0, img.DX0), Math.Max(0, img.DY0), Math.Min(img.W, img.DX1), Math.Min(img.H, img.DY1))
+                : new Rectangle(0, 0, img.W, img.H);
+            if (rc.Width > 0 && rc.Height > 0)
+            {
+                var data = bmp.LockBits(rc, System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                try
+                {
+                    for (int row = 0; row < rc.Height; row++)
+                        System.Runtime.InteropServices.Marshal.Copy(img.Px, (rc.Y + row) * img.W + rc.X, data.Scan0 + row * data.Stride, rc.Width);
+                }
+                finally { bmp.UnlockBits(data); }
+            }
+            img.NativeVersion = img.Version;
+        }
+        int cx0 = img.CX0, cy0 = img.CY0, cx1 = img.CX1, cy1 = img.CY1;
+        if (cx1 <= cx0 || cy1 <= cy0) { cx0 = 0; cy0 = 0; cx1 = img.W; cy1 = img.H; }
+        float ux = w / img.W, uy = h / img.H;   // unidades da cena por pixel da imagem
+        var dest = new RectangleF(X(x + cx0 * ux), Y(y + cy0 * uy), (cx1 - cx0) * ux * _k, (cy1 - cy0) * uy * _k);
+        var src = new RectangleF(cx0, cy0, cx1 - cx0, cy1 - cy0);
+        bool oneToOne = Math.Abs(dest.Width - src.Width) < 0.75f && Math.Abs(dest.Height - src.Height) < 0.75f;
+        var oldI = _g.InterpolationMode; var oldP = _g.PixelOffsetMode; var oldQ = _g.CompositingQuality;
+        _g.InterpolationMode = oneToOne ? InterpolationMode.NearestNeighbor : InterpolationMode.Bilinear;
+        _g.PixelOffsetMode = PixelOffsetMode.Half;
+        _g.CompositingQuality = CompositingQuality.HighSpeed;
+        if (oneToOne) dest = new RectangleF(MathF.Round(dest.X), MathF.Round(dest.Y), src.Width, src.Height);
+        _g.DrawImage(bmp, dest, src, GraphicsUnit.Pixel);
+        _g.InterpolationMode = oldI; _g.PixelOffsetMode = oldP; _g.CompositingQuality = oldQ;
+    }
+
     public void Dispose()
     {
         foreach (var b in _brushes.Values) b.Dispose();
@@ -449,6 +601,7 @@ sealed class GdiHudCanvas : IHudCanvas, IDisposable
         foreach (var p in _pens.Values) p.Dispose();
         foreach (var g in _glows.Values) g.Dispose();
         _brushes.Clear(); _fonts.Clear(); _pens.Clear(); _glows.Clear();
+        _batch.Dispose();
     }
 }
 

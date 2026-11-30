@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 
 namespace ControleVentoinhas;
@@ -14,7 +15,13 @@ public enum CaseLayer { Nenhuma = 0, Fluxo = 1, Termico = 2, Pressao = 4, Cfm = 
 /// Fluxo de ar, mapa térmico, pressão e CFM são camadas (<see cref="Layers"/>). Os números vêm do <see cref="AirflowModel"/>.
 /// Projeção feita à mão (perspectiva + ordem de profundidade), então funciona com qualquer <see cref="IHudCanvas"/>.
 /// </summary>
-public sealed class ChassisScene3D
+/// <remarks>
+/// Para não travar: a física do ar roda numa linha separada (ChassisScene3D.Sim.cs) e o ar inteiro vira uma imagem só,
+/// montada em outra linha enquanto esta desenha as peças (ChassisScene3D.Air.cs + AirRaster.cs). Aqui fica o gabinete:
+/// uma lista de desenho em ordem de profundidade sem alocar nada por quadro, e linhas/pontos iguais seguidos saem
+/// numa chamada só do pincel.
+/// </remarks>
+public sealed partial class ChassisScene3D : IDisposable
 {
     public const float W = ChassisScene.W;
     public static readonly (CaseLayer Layer, string Name, string Short)[] LayerInfo =
@@ -32,6 +39,10 @@ public sealed class ChassisScene3D
     bool On(CaseLayer l) => (Layers & l) != 0;
     /// <summary>Peça destacada: "cpu", "gpu", "ssd", "psu", "hdd", "filtro", "fan:N".</summary>
     public string? Selected { get; set; }
+    /// <summary>Nomes das peças nas etiquetas (processador, placa de vídeo, posição das ventoinhas...).</summary>
+    public bool ShowNames { get; set; } = true;
+    /// <summary>Rotação (RPM) das ventoinhas nas etiquetas.</summary>
+    public bool ShowFanSpeeds { get; set; } = true;
     readonly Dictionary<string, (float x, float y, float w, float h)> _hit = new();
 
     public string? HitTest(float x, float y)
@@ -70,6 +81,7 @@ public sealed class ChassisScene3D
         _idle = 0;
     }
 
+    /// <summary>Anda a animação (ventoinhas, câmera). A física do ar anda sozinha na linha dela.</summary>
     public void Step(float dt)
     {
         dt = Math.Clamp(dt, 0, 0.1f);
@@ -83,326 +95,27 @@ public sealed class ChassisScene3D
         for (int i = 0; i < _fanRpm.Length && i < _fanAngle.Length; i++) _fanAngle[i] = (_fanAngle[i] + Spin(_fanRpm[i]) * dt) % 360f;
         _cpuAngle = (_cpuAngle + Spin(_cpuRpm) * dt) % 360f;
         for (int i = 0; i < _phase.Length; i++) _phase[i] = (_phase[i] + _speed[i] * dt) % 100000f;
-        if (_fluid is { Ready: true } fl)
-        {
-            float simDt = Math.Min(dt * Slow, 0.006f);
-            fl.Step(simDt);
-            StepSmoke(fl, simDt);
-        }
+        if (Synchronous && Physics) SyncPump(dt);
         if (float.IsNaN(_gauge)) _gauge = _gaugeTarget; else _gauge += (_gaugeTarget - _gauge) * Math.Min(1, dt * 4);
+    }
+
+    /// <summary>Sem linha separada (<see cref="Synchronous"/>): monta ou anda a física aqui mesmo.</summary>
+    void SyncPump(float realDt)
+    {
+        var r = _req;
+        if (r != null && r != _applied) Apply(r);
+        else if (realDt > 0) Advance(realDt);
+        else return;
+        Publish();
     }
 
     // ---------- Simulação de fluidos ----------
     /// <summary>Câmera lenta da física (0,1 = o ar anda a 1/10 da velocidade real para dar para ver).</summary>
     public const float Slow = 0.1f;
-    /// <summary>Tamanho da célula da grade (mm). Menor = mais preciso e mais pesado (celular usa 20).</summary>
+    /// <summary>Tamanho da célula da grade (mm). Menor = mais preciso e mais pesado (celular usa 25).</summary>
     public float CellMm { get; init; } = 20;
     /// <summary>Liga a simulação de fluidos (se desligada, usa os caminhos fixos).</summary>
     public bool Physics { get; set; } = true;
-    CaseFluid? _fluid;
-    public CaseFluid? Fluid => _fluid;
-    // ---------- Túnel de vento: fumaça volumétrica ----------
-    // Lufadas de fumaça (partículas grandes e translúcidas que se somam numa nuvem):
-    //  • fora, antes de entrar: escoamento de sumidouro (potencial) em direção às frestas da frente: v = Q / (2π r²);
-    //  • dentro: levadas pelo vento calculado (Navier-Stokes); a cor é a temperatura do ar onde estão;
-    //  • fora, depois de sair: jato livre turbulento (a velocidade cai aos poucos, flutua ~25% e o ar quente sobe),
-    //    então a fumaça abre numa nuvem como no túnel de vento.
-    struct Puff
-    {
-        public Vector3 Pos, Vel, Dir;
-        public float Age, Temp, Radius, Out, Speed0;
-        public short Nozzle;
-        public int Seq;             // ordem de saída do bico (lufadas seguidas viram um fio contínuo)
-        public byte Phase;          // 0 = chegando por fora, 1 = dentro, 2 = saiu
-        public bool Leak, Alive;
-    }
-    sealed class SmokeSource
-    {
-        public Vector3 Center, Inward, U, V;   // centro da abertura (na chapa), normal para dentro e eixos do disco
-        public float Radius, Flux; public bool Leak;
-        public List<Vector3> Faces = new();    // pontos da abertura na grade
-    }
-    /// <summary>Bico de fumaça: solta lufadas sempre do mesmo ponto (vira um "tubo" de fumaça, como no túnel de vento).</summary>
-    sealed class Nozzle
-    {
-        public SmokeSource Src = null!;
-        public Vector3 Start, Target, Entry;
-        public float Rate, Acc, Flux;
-        public int Seq;
-    }
-    /// <summary>Máximo de lufadas de fumaça (PC 2400; no celular dá para baixar).</summary>
-    public int PuffMax { get; init; } = 2800;
-    Puff[] _puffs = Array.Empty<Puff>();
-    int _free;
-    readonly List<SmokeSource> _sources = new();
-    readonly List<Nozzle> _nozzles = new();
-    string _smokeKey = "";
-    readonly Random _rnd = new(7);
-    readonly List<(Vector3 at, Vector3 axis, float strength)> _vortices = new();
-    float _vortexAge = 99, _simT;
-    const float PuffLife = 2.6f;           // segundos de tempo simulado (dentro)
-    float Rnd() => (float)_rnd.NextDouble();
-    Vector3 RndDir() { float z = Rnd() * 2 - 1, a = Rnd() * MathF.Tau, r = MathF.Sqrt(1 - z * z); return new(r * MathF.Cos(a), r * MathF.Sin(a), z); }
-
-    // Turbulência sintética de Kraichnan (soma de ondas com divergência zero e espectro de Kolmogorov):
-    // é o que dá as "couves-flor" da nuvem que sai do gabinete. Dentro, os redemoinhos vêm da própria simulação.
-    static readonly (Vector3 k, Vector3 a, float w, float ph)[] Modes = BuildModes();
-    static (Vector3, Vector3, float, float)[] BuildModes()
-    {
-        var r = new Random(11);
-        var l = new List<(Vector3, Vector3, float, float)>();
-        float sum = 0;
-        for (int m = 0; m < 12; m++)
-        {
-            float lambda = 40 + 200 * MathF.Pow(m / 11f, 1.3f);                  // 40 a 240 mm
-            float z = (float)r.NextDouble() * 2 - 1, an = (float)r.NextDouble() * MathF.Tau, rr = MathF.Sqrt(1 - z * z);
-            var kd = new Vector3(rr * MathF.Cos(an), rr * MathF.Sin(an), z);
-            var t = Vector3.Normalize(Vector3.Cross(kd, Math.Abs(kd.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX));
-            float rot = (float)r.NextDouble() * MathF.Tau;
-            var aDir = t * MathF.Cos(rot) + Vector3.Cross(kd, t) * MathF.Sin(rot);    // perpendicular a k: divergência zero
-            float amp = MathF.Pow(lambda, 1f / 3f);                                    // Kolmogorov: u(λ) ∝ λ^(1/3)
-            sum += amp * amp / 2;
-            l.Add((kd * (MathF.Tau / lambda), aDir * amp, MathF.Tau * 160 / lambda, (float)r.NextDouble() * MathF.Tau));
-        }
-        float norm = 1 / MathF.Sqrt(sum / 3);   // RMS por componente ≈ 1
-        return l.Select(q => (q.Item1, q.Item2 * norm, q.Item3, q.Item4)).ToArray();
-    }
-    static Vector3 Turb(Vector3 p, float t)
-    {
-        var v = Vector3.Zero;
-        foreach (var (k, a, w, ph) in Modes) v += a * MathF.Cos(Vector3.Dot(k, p) + w * t + ph);
-        return v;
-    }
-
-    void BuildSources(CaseFluid fl)
-    {
-        _sources.Clear(); _nozzles.Clear();
-        foreach (var grp in fl.Inlets.GroupBy(i => (i.leak, side: Side(i.pos), cell: (int)(i.pos.X / 150) * 1000 + (int)(i.pos.Y / 150) * 10 + (int)(i.pos.Z / 150))))
-        {
-            var l = grp.ToList();
-            float flux = l.Sum(q => q.flux);
-            if (flux < 1e5f) continue;
-            var c = l.Aggregate(Vector3.Zero, (acc, q) => acc + q.pos) / l.Count;
-            var n = grp.Key.side switch { 0 => Vector3.UnitX, 1 => -Vector3.UnitX, 2 => Vector3.UnitY, _ => -Vector3.UnitY };
-            var (u, v) = Basis(n);
-            float r = Math.Max(14, l.Max(q => Vector3.Distance(q.pos, c)));
-            _sources.Add(new SmokeSource { Center = c, Inward = n, U = u, V = v, Radius = r, Flux = flux, Leak = grp.Key.leak, Faces = l.Select(q => q.pos).ToList() });
-        }
-        for (int i = 0; i < _sources.Count; i++)
-            for (int j = _sources.Count - 1; j > i; j--)
-                if (_sources[i].Leak == _sources[j].Leak && _sources[i].Inward == _sources[j].Inward && Vector3.Distance(_sources[i].Center, _sources[j].Center) < 130)
-                {
-                    var a = _sources[i]; var b = _sources[j];
-                    a.Faces.AddRange(b.Faces);
-                    a.Center = (a.Center * a.Flux + b.Center * b.Flux) / (a.Flux + b.Flux);
-                    a.Flux += b.Flux;
-                    a.Radius = Math.Max(14, a.Faces.Max(q => Vector3.Distance(q, a.Center)));
-                    _sources.RemoveAt(j);
-                }
-        // Bicos: na frente fechada do Hayom o ar entra pelas fendas dos dois lados do painel (mais pela do vidro, que dá para ver)
-        var rr = new Random(5);
-        foreach (var src in _sources)
-        {
-            Vector3 Face(Vector3 near) => src.Faces.OrderBy(f => Vector3.DistanceSquared(f, near)).First();
-            if (!src.Leak && src.Inward.X < -0.5f)
-            {
-                foreach (var (glass, count) in new[] { (true, 9), (false, 3) })
-                {
-                    var outward = Vector3.Normalize(new Vector3(1, -0.08f, glass ? 0.6f : -0.6f));
-                    for (int k = 0; k < count; k++)
-                    {
-                        float f = count == 1 ? 0.5f : k / (count - 1f);
-                        float y = src.Center.Y + (f - 0.5f) * 1.6f * src.Radius;
-                        var target = V(CX + 8, y, glass ? CZ + 4 : -4);
-                        var (u, v) = Basis(outward);
-                        float dist = 230 + (float)rr.NextDouble() * 50;
-                        var start = target + outward * dist + v * ((f - 0.5f) * dist * 0.55f) + u * (((float)rr.NextDouble() - 0.5f) * dist * 0.25f);
-                        var entry = Face(V(CaseFluid.LX, y, glass ? src.Center.Z + src.Radius * 0.55f : src.Center.Z - src.Radius * 0.55f));
-                        _nozzles.Add(new Nozzle { Src = src, Start = start, Target = target, Entry = entry, Flux = src.Flux * (glass ? 0.5f : 0.5f) / count });
-                    }
-                }
-            }
-            else
-            {
-                int count = src.Leak ? 1 : 8;
-                var outward = -src.Inward;
-                for (int k = 0; k < count; k++)
-                {
-                    float an = k * MathF.Tau / count;
-                    var off = (src.U * MathF.Cos(an) + src.V * MathF.Sin(an)) * (count == 1 ? 0 : src.Radius * 0.6f);
-                    var target = src.Center + off;
-                    float dist = (src.Leak ? 70 : 220) + (float)rr.NextDouble() * 40;
-                    var start = target + outward * dist + off * 1.2f;
-                    _nozzles.Add(new Nozzle { Src = src, Start = start, Target = target, Entry = Face(target), Flux = src.Flux / count });
-                }
-            }
-        }
-        // Lufadas por segundo (simulado) de cada bico: cada tubo de fumaça fica contínuo
-        foreach (var nz in _nozzles) nz.Rate = nz.Src.Leak ? 60 : 105;
-        static int Side(Vector3 q) => q.X < 1 ? 0 : q.X > CaseFluid.LX - 1 ? 1 : q.Y < 1 ? 2 : 3;
-    }
-
-    void SpawnPuff(int nzId, CaseFluid fl)
-    {
-        int slot = -1;
-        for (int n = 0; n < _puffs.Length; n++) { int i = (_free + n) % _puffs.Length; if (!_puffs[i].Alive) { slot = i; break; } }
-        if (slot < 0) return;
-        _free = slot + 1;
-        var nz = _nozzles[nzId];
-        var jitter = RndDir() * 1.5f;
-        _puffs[slot] = new Puff
-        {
-            Pos = nz.Start + jitter, Nozzle = (short)nzId, Seq = nz.Seq++, Phase = 0, Leak = nz.Src.Leak, Alive = true,
-            Age = 0, Temp = fl.Ambient, Radius = 6, Out = 0,
-        };
-    }
-
-    void StepSmoke(CaseFluid fl, float dt)
-    {
-        if (_puffs.Length != PuffMax) _puffs = new Puff[PuffMax];
-        string key = $"{fl.Inlets.Count}:{(fl.Inlets.Count > 0 ? fl.Inlets[0].pos : Vector3.Zero)}:{fl.Inlets.Sum(i => i.flux):0}";
-        if (key != _smokeKey) { _smokeKey = key; BuildSources(fl); }
-        if (dt <= 0) return;
-        _simT += dt;
-        float amb = fl.Ambient, beta = 1f / (273.15f + amb);
-        var lo = new Vector3(1); var hi = new Vector3(CaseFluid.LX - 1, CaseFluid.LY - 1, CaseFluid.LZ - 1);
-        for (int i = 0; i < _puffs.Length; i++)
-        {
-            ref var q = ref _puffs[i];
-            if (!q.Alive) continue;
-            q.Age += dt;
-            var nz = _nozzles[Math.Min(q.Nozzle, _nozzles.Count - 1)];
-            switch (q.Phase)
-            {
-                case 0:
-                {
-                    // Sumidouro em linha (fresta de comprimento L): v = Q / (π·r·L) — o ar acelera chegando na fresta
-                    var d = nz.Target - q.Pos; float r = d.Length();
-                    float len = Math.Max(20, 2 * nz.Src.Radius);
-                    float sp = Math.Min(nz.Src.Flux * 0.5f / (MathF.PI * Math.Max(r, 10) * len), 2400);
-                    q.Vel = r > 0.01f ? d / r * sp : Vector3.Zero;
-                    q.Pos += q.Vel * dt;
-                    // O tubo afina chegando (o ar converge) e treme um pouco
-                    q.Radius = (q.Leak ? 7 : 3) + Math.Min(r, 280) * 0.045f;
-                    q.Pos += Turb(q.Pos * 1.3f, _simT * 1.5f) * (dt * (q.Leak ? 4 : 12 + Math.Min(r, 200) * 0.14f));
-                    if (r < Math.Max(5, sp * dt * 1.5f)) { q.Phase = 1; q.Pos = nz.Entry + nz.Src.Inward * 3 + RndDir() * 3; q.Radius = 7; }
-                    break;
-                }
-                case 1:
-                {
-                    var v1 = fl.Velocity(q.Pos);
-                    var v2 = fl.Velocity(q.Pos + v1 * (dt * 0.5f));
-                    var np = q.Pos + v2 * dt;
-                    q.Vel = v2;
-                    q.Temp = fl.Temperature(q.Pos);
-                    q.Radius = Math.Min(12, q.Radius + dt * (40 / q.Radius + 0.015f * v2.Length()));
-                    if (v2.LengthSquared() < 3600) q.Age += dt * 3;    // ar parado: a fumaça se dilui mais rápido (não acumula)
-                    bool outside = np.X < 0 || np.Y < 0 || np.Z < 0 || np.X > CaseFluid.LX || np.Y > CaseFluid.LY || np.Z > CaseFluid.LZ;
-                    if (outside)
-                    {
-                        // Saiu por uma abertura de saída: vira jato livre
-                        var n = new Vector3(np.X < 0 ? -1 : np.X > CaseFluid.LX ? 1 : 0, np.Y < 0 ? -1 : np.Y > CaseFluid.LY ? 1 : 0, np.Z < 0 ? -1 : np.Z > CaseFluid.LZ ? 1 : 0);
-                        float vn = Vector3.Dot(v2, n);
-                        if (vn > 30)
-                        {
-                            q.Phase = 2; q.Pos = np; q.Out = 0;
-                            q.Speed0 = Math.Max(vn, 200);
-                            q.Dir = Vector3.Normalize(n * 0.9f + (v2 / v2.Length()) * 0.1f);
-                        }
-                        else q.Pos = Vector3.Clamp(np, lo, hi);
-                    }
-                    else if (!fl.IsSolidAt(np)) q.Pos = np;
-                    else
-                    {
-                        // Encostou numa peça: escorrega pela superfície (anda só nas direções livres)
-                        var tp = q.Pos;
-                        var cx = new Vector3(np.X, tp.Y, tp.Z); if (!fl.IsSolidAt(cx)) tp = cx;
-                        var cy = new Vector3(tp.X, np.Y, tp.Z); if (!fl.IsSolidAt(cy)) tp = cy;
-                        var cz = new Vector3(tp.X, tp.Y, np.Z); if (!fl.IsSolidAt(cz)) tp = cz;
-                        if (Vector3.DistanceSquared(tp, q.Pos) < 0.01f) q.Age += dt * 8;
-                        q.Pos = tp;
-                    }
-                    if (q.Age > PuffLife * 2.4f) q.Alive = false;
-                    break;
-                }
-                default:
-                {
-                    // Jato livre turbulento: velocidade média cai com a distância (u ∝ 1/(1 + x/x0)),
-                    // turbulência ~30% (Kraichnan, com redemoinhos coerentes) e empuxo do ar quente
-                    float um = q.Speed0 / (1 + q.Out / 160);
-                    var vel = q.Dir * um + Turb(q.Pos * 0.8f, _simT * 1.4f) * (0.32f * um + 40);
-                    vel.Y += 9810f * beta * (q.Temp - amb) * 0.05f;
-                    q.Pos += vel * dt;
-                    q.Vel = vel;
-                    q.Out += vel.Length() * dt;
-                    q.Radius += (q.Out < 60 ? 0.04f : 0.085f) * vel.Length() * dt + dt * 30 / q.Radius;
-                    q.Temp += (amb - q.Temp) * Math.Min(1, dt * 1.5f);
-                    if (q.Out > 380 || q.Age > PuffLife * 3f) q.Alive = false;
-                    break;
-                }
-            }
-        }
-        // Solta fumaça nova em cada bico
-        for (int n = 0; n < _nozzles.Count; n++)
-        {
-            var nz = _nozzles[n];
-            nz.Acc += nz.Rate * dt;
-            while (nz.Acc >= 1) { nz.Acc -= 1; SpawnPuff(n, fl); }
-        }
-        _vortexAge += dt / Slow;
-        if (_vortexAge > 0.5f) { _vortexAge = 0; FindVortices(fl); }
-    }
-
-    internal string SmokeStats()
-    {
-        int[] n = new int[3]; int leak = 0;
-        foreach (var q in _puffs) if (q.Alive) { n[q.Phase]++; if (q.Leak) leak++; }
-        var top = _puffs.Where(q => q.Alive && q.Phase == 1).GroupBy(q => ((int)(q.Pos.X / 20), (int)(q.Pos.Y / 20), (int)(q.Pos.Z / 20))).OrderByDescending(g => g.Count()).Take(4)
-            .Select(g => $"{g.Key}x{g.Count()} v{g.Average(q => q.Vel.Length()):0} r{g.Average(q => q.Radius):0} age{g.Average(q => q.Age):0.0}");
-        return $"puffs fora-chegando {n[0]} dentro {n[1]} saindo {n[2]} (frestas {leak}) bicos {_nozzles.Count} fontes {_sources.Count} | " + string.Join("; ", top);
-    }
-
-    /// <summary>Enche a fumaça de uma vez (para não começar vazio).</summary>
-    void PrimeSmoke(CaseFluid fl)
-    {
-        if (_puffs.Length == PuffMax && _puffs.Any(q => q.Alive)) return;
-        for (int n = 0; n < (int)(PuffLife * 1.5f / 0.006f); n++) StepSmoke(fl, 0.006f);
-    }
-
-    /// <summary>
-    /// Acha os redemoinhos (critério Q: onde a rotação do ar vence a deformação, Q = ½(|Ω|² − |S|²) &gt; 0)
-    /// e guarda os mais fortes para desenhar.
-    /// </summary>
-    void FindVortices(CaseFluid fl)
-    {
-        var cand = new List<(Vector3 at, Vector3 w, float q)>();
-        const float e = 8;
-        for (int k = 1; k < fl.NZ - 1; k++)
-            for (int j = 1; j < fl.NY - 1; j++)
-                for (int i = 1; i < fl.NX - 1; i++)
-                {
-                    if (fl.IsSolid(i, j, k)) continue;
-                    var p = new Vector3((i + 0.5f) * fl.HX, (j + 0.5f) * fl.HY, (k + 0.5f) * fl.HZ);
-                    var gx = (fl.Velocity(p + new Vector3(e, 0, 0)) - fl.Velocity(p - new Vector3(e, 0, 0))) / (2 * e);
-                    var gy = (fl.Velocity(p + new Vector3(0, e, 0)) - fl.Velocity(p - new Vector3(0, e, 0))) / (2 * e);
-                    var gz = (fl.Velocity(p + new Vector3(0, 0, e)) - fl.Velocity(p - new Vector3(0, 0, e))) / (2 * e);
-                    // gx = ∂v/∂x (as 3 componentes), etc.
-                    var w = new Vector3(gy.Z - gz.Y, gz.X - gx.Z, gx.Y - gy.X);
-                    float sxx = gx.X, syy = gy.Y, szz = gz.Z;
-                    float sxy = 0.5f * (gy.X + gx.Y), sxz = 0.5f * (gz.X + gx.Z), syz = 0.5f * (gz.Y + gy.Z);
-                    float s2 = sxx * sxx + syy * syy + szz * szz + 2 * (sxy * sxy + sxz * sxz + syz * syz);
-                    float o2 = 0.5f * w.LengthSquared();
-                    float q = 0.5f * (o2 - s2);
-                    if (q > 0 && w.Length() > 12) cand.Add((p, w, q));
-                }
-        _vortices.Clear();
-        foreach (var c in cand.OrderByDescending(c => c.w.Length()))
-        {
-            if (_vortices.Count >= 5) break;
-            if (_vortices.Any(v => Vector3.Distance(v.at, c.at) < 80)) continue;
-            _vortices.Add((c.at, Vector3.Normalize(c.w), c.w.Length()));
-        }
-    }
 
     static float Spin(float rpm) => rpm / 1000f * 1.2f * 360f;
 
@@ -443,63 +156,281 @@ public sealed class ChassisScene3D
     }
 
     // ---------- Lista de desenho (ordem de profundidade) ----------
-    readonly List<(float z, int n, Action<IHudCanvas> draw)> _items = new();
-    void Add(float z, Action<IHudCanvas> a)
+    // Cada coisa a desenhar vira um item (struct, sem closure); os pontos ficam num vetor só (_pool).
+    // A ordem sai de uma chave de 64 bits: profundidade em cima, ordem de pedido embaixo (empate = ordem pedida).
+    enum Op : byte { Fill, Line, Strip, Circle, Glow, Text, Image }
+
+    struct Item
     {
-        if (_grp is float g) z = g + _grpN++ * 0.0005f;
-        _items.Add((z, _items.Count, a));
+        public Op Op;
+        public bool Grad, Closed;
+        public HudFont Font;
+        public int Off, Cnt;            // pontos (x, y, x, y, ...) no _pool
+        public Rgba C, C2, Edge;
+        public float Wd, EdgeW, Size;
+        public float A, B, Cc, D;       // linha/degradê: x1 y1 x2 y2 · círculo: x y r · brilho: x y rx ry · texto/imagem: x y w h
+        public string? S;
+        public AirImage? Img;
     }
+
+    Item[] _items = new Item[2048];
+    ulong[] _keys = new ulong[2048];
+    int _nItems;
+    float[] _pool = new float[16384];
+    int _nPool;
+    float[] _batch = new float[512];
+
     // Grupo: tudo de uma peça sai junto, na profundidade do centro dela (na ordem em que foi pedido)
     float? _grp; int _grpN;
     void Group(Vector3 center) { _grp = Cam(center).Z; _grpN = 0; }
     void EndGroup() => _grp = null;
     const float Back = -100000;   // fundo: desenhado antes de tudo
 
+    ref Item Add(float z)
+    {
+        if (_grp is float g) z = g + _grpN++ * 0.0005f;
+        if (_nItems == _items.Length) { Array.Resize(ref _items, _nItems * 2); Array.Resize(ref _keys, _nItems * 2); }
+        int n = _nItems++;
+        _keys[n] = (ulong)SortKey(z) << 32 | (uint)n;
+        ref var it = ref _items[n];
+        it = default;
+        return ref it;
+    }
+
+    /// <summary>Bits do float numa ordem que dá para comparar como inteiro sem sinal.</summary>
+    static uint SortKey(float z)
+    {
+        if (float.IsNaN(z)) z = 0;
+        uint b = BitConverter.SingleToUInt32Bits(z);
+        return (b & 0x80000000u) != 0 ? ~b : b | 0x80000000u;
+    }
+
+    int Reserve(int floats)
+    {
+        if (_nPool + floats > _pool.Length) Array.Resize(ref _pool, Math.Max(_pool.Length * 2, _nPool + floats));
+        int o = _nPool;
+        _nPool += floats;
+        return o;
+    }
+
+    /// <summary>Desenha a lista na ordem de profundidade.</summary>
+    void Flush(IHudCanvas c)
+    {
+        int n = _nItems;
+        Array.Sort(_keys, 0, n);
+        var items = _items;
+        for (int k = 0; k < n; k++)
+        {
+            ref var it = ref items[(int)(uint)_keys[k]];
+            switch (it.Op)
+            {
+                case Op.Fill:
+                {
+                    var xy = new ReadOnlySpan<float>(_pool, it.Off, it.Cnt);
+                    if (it.Grad) c.FillPolyLinear(xy, it.A, it.B, it.C, it.Cc, it.D, it.C2);
+                    else c.FillPoly(xy, it.C);
+                    if (it.Edge.A > 0) c.Polyline(xy, it.Edge, it.EdgeW, true);
+                    break;
+                }
+                case Op.Line:
+                {
+                    // Linhas seguidas com a mesma cor e largura saem numa chamada só
+                    int m = 1;
+                    while (k + m < n)
+                    {
+                        ref var nx = ref items[(int)(uint)_keys[k + m]];
+                        if (nx.Op != Op.Line || nx.C != it.C || nx.Wd != it.Wd) break;
+                        m++;
+                    }
+                    if (m == 1) c.Line(it.A, it.B, it.Cc, it.D, it.C, it.Wd);
+                    else
+                    {
+                        if (_batch.Length < m * 4) _batch = new float[m * 8];
+                        for (int q = 0; q < m; q++)
+                        {
+                            ref var li = ref items[(int)(uint)_keys[k + q]];
+                            int o = q * 4;
+                            _batch[o] = li.A; _batch[o + 1] = li.B; _batch[o + 2] = li.Cc; _batch[o + 3] = li.D;
+                        }
+                        c.Lines(new ReadOnlySpan<float>(_batch, 0, m * 4), it.C, it.Wd);
+                    }
+                    k += m - 1;
+                    break;
+                }
+                case Op.Strip:
+                    c.Polyline(new ReadOnlySpan<float>(_pool, it.Off, it.Cnt), it.C, it.Wd, it.Closed);
+                    break;
+                case Op.Circle:
+                {
+                    int m = 1;
+                    while (k + m < n)
+                    {
+                        ref var nx = ref items[(int)(uint)_keys[k + m]];
+                        if (nx.Op != Op.Circle || nx.C != it.C) break;
+                        m++;
+                    }
+                    if (m == 1) c.FillCircle(it.A, it.B, it.Cc, it.C);
+                    else
+                    {
+                        if (_batch.Length < m * 3) _batch = new float[m * 6];
+                        for (int q = 0; q < m; q++)
+                        {
+                            ref var ci = ref items[(int)(uint)_keys[k + q]];
+                            _batch[q * 3] = ci.A; _batch[q * 3 + 1] = ci.B; _batch[q * 3 + 2] = ci.Cc;
+                        }
+                        c.Circles(new ReadOnlySpan<float>(_batch, 0, m * 3), it.C);
+                    }
+                    k += m - 1;
+                    break;
+                }
+                case Op.Glow:
+                    c.FillGlow(it.A, it.B, it.Cc, it.D, it.C, it.C2);
+                    break;
+                case Op.Text:
+                    c.Text(it.S!, it.A, it.B, it.Cc, it.D, it.C, it.Size, it.Font, 0);
+                    break;
+                case Op.Image:
+                {
+                    // Sem imagem = a do ar (a pronta na hora de desenhar)
+                    var img = it.Img ?? (_airShow >= 0 ? _air[_airShow] : null);
+                    if (img != null && img.W > 0 && img.Scale > 0) c.DrawImage(img, it.A, it.B, img.W / img.Scale, img.H / img.Scale);
+                    break;
+                }
+            }
+        }
+    }
+
+    // ---------- Profundidade das peças (para o ar que passa atrás delas sumir) ----------
+    bool _capture;      // este quadro tem a imagem do ar
+    int _noDepth;       // > 0: não guarda (fundo do gabinete, ventoinhas vazadas)
+    float[] _depX = new float[4096], _depY = new float[4096], _depW = new float[4096];
+    int[] _depOff = new int[512], _depCnt = new int[512];
+    int _depN, _depLen;
+
     static Rgba Mul(Rgba c, float f) => new((byte)Math.Clamp(c.R * f, 0, 255), (byte)Math.Clamp(c.G * f, 0, 255), (byte)Math.Clamp(c.B * f, 0, 255), c.A);
 
     /// <summary>Polígono 3D. grad &gt; 0 = degradê de cima (mais claro) para baixo (mais escuro), como metal/plástico iluminado de cima.</summary>
-    void Poly(Vector3[] pts, Rgba col, float bias = 0, Rgba? edge = null, float edgeW = 1, float? fixedZ = null, float grad = 0)
+    void Poly(ReadOnlySpan<Vector3> pts, Rgba col, float bias = 0, Rgba? edge = null, float edgeW = 1, float? fixedZ = null, float grad = 0)
     {
-        var xy = new float[pts.Length * 2]; float z = 0;
-        float ymin = float.MaxValue, ymax = float.MinValue, xmid = 0;
-        for (int i = 0; i < pts.Length; i++)
+        int n = pts.Length;
+        if (n < 3) return;
+        int off = Reserve(2 * n);
+        var xy = _pool.AsSpan(off, 2 * n);
+        bool dep = _capture && _noDepth == 0 && col.A >= 200 && n <= 64;
+        int d0 = 0;
+        if (dep)
         {
-            var q = Pr(pts[i]); xy[2 * i] = q.x; xy[2 * i + 1] = q.y; z += q.z;
-            ymin = Math.Min(ymin, q.y); ymax = Math.Max(ymax, q.y); xmid += q.x;
+            if (_depN == _depOff.Length) { Array.Resize(ref _depOff, _depN * 2); Array.Resize(ref _depCnt, _depN * 2); }
+            if (_depLen + n > _depX.Length)
+            {
+                int cap = Math.Max(_depX.Length * 2, _depLen + n);
+                Array.Resize(ref _depX, cap); Array.Resize(ref _depY, cap); Array.Resize(ref _depW, cap);
+            }
+            d0 = _depLen;
+            _depOff[_depN] = d0; _depCnt[_depN] = n; _depN++; _depLen += n;
         }
-        z /= pts.Length; xmid /= pts.Length;
-        Add(fixedZ ?? z + bias, c =>
+        float z = 0, ymin = float.MaxValue, ymax = float.MinValue, xmid = 0;
+        for (int i = 0; i < n; i++)
         {
-            if (grad > 0 && ymax - ymin > 2) c.FillPolygonLinear(xy, xmid, ymin, Mul(col, 1 + grad), xmid, ymax, Mul(col, 1 - grad * 0.7f));
-            else c.FillPolygon(xy, col);
-            if (edge is Rgba e)
-                for (int i = 0; i < pts.Length; i++)
-                {
-                    int j = (i + 1) % pts.Length;
-                    c.Line(xy[2 * i], xy[2 * i + 1], xy[2 * j], xy[2 * j + 1], e, edgeW);
-                }
-        });
+            var q = Pr(pts[i]);
+            xy[2 * i] = q.x; xy[2 * i + 1] = q.y; z += q.z;
+            if (q.y < ymin) ymin = q.y;
+            if (q.y > ymax) ymax = q.y;
+            xmid += q.x;
+            if (dep) { _depX[d0 + i] = q.x; _depY[d0 + i] = q.y; _depW[d0 + i] = 1 / (Dist - q.z); }
+        }
+        z /= n; xmid /= n;
+        ref var it = ref Add(fixedZ ?? z + bias);
+        it.Op = Op.Fill; it.Off = off; it.Cnt = 2 * n; it.C = col;
+        if (grad > 0 && ymax - ymin > 2)
+        {
+            it.Grad = true;
+            it.A = xmid; it.B = ymin; it.C = Mul(col, 1 + grad);
+            it.Cc = xmid; it.D = ymax; it.C2 = Mul(col, 1 - grad * 0.7f);
+        }
+        if (edge is Rgba e) { it.Edge = e; it.EdgeW = edgeW; }
     }
+
+    void QuadZ(float z, float x0, float y0, float x1, float y1, Rgba col, float bias = 0, Rgba? edge = null, float? fixedZ = null, float grad = 0)
+        => Poly([V(x0, y0, z), V(x1, y0, z), V(x1, y1, z), V(x0, y1, z)], col, bias, edge, 1, fixedZ, grad);
+    void QuadX(float x, float y0, float y1, float z0, float z1, Rgba col, float bias = 0, Rgba? edge = null, float? fixedZ = null, float grad = 0)
+        => Poly([V(x, y0, z0), V(x, y1, z0), V(x, y1, z1), V(x, y0, z1)], col, bias, edge, 1, fixedZ, grad);
+    void QuadY(float y, float x0, float z0, float x1, float z1, Rgba col, float bias = 0, Rgba? edge = null, float? fixedZ = null, float grad = 0)
+        => Poly([V(x0, y, z0), V(x1, y, z0), V(x1, y, z1), V(x0, y, z1)], col, bias, edge, 1, fixedZ, grad);
 
     void Line3(Vector3 a, Vector3 b, Rgba col, float w, float bias = 0, float? fixedZ = null)
     {
         var p = Pr(a); var q = Pr(b);
-        Add(fixedZ ?? (p.z + q.z) / 2 + bias, c => c.Line(p.x, p.y, q.x, q.y, col, w));
+        ref var it = ref Add(fixedZ ?? (p.z + q.z) / 2 + bias);
+        it.Op = Op.Line; it.A = p.x; it.B = p.y; it.Cc = q.x; it.D = q.y; it.C = col; it.Wd = w;
     }
 
-    /// <summary>Cabo: tubo grosso escuro com um brilho fino por cima (passa por vários pontos).</summary>
-    void Cable(Rgba col, float w, params Vector3[] pts)
+    /// <summary>Linha com vários pontos já na tela, numa profundidade só.</summary>
+    void Strip(ReadOnlySpan<float> xy, float z, Rgba col, float w, bool closed = false)
     {
-        var path = Smooth(pts, 6);
-        for (int i = 1; i < path.Count; i++)
-        {
-            Line3(path[i - 1], path[i], Mul(col, 0.55f), w);
-            Line3(path[i - 1], path[i], col, w * 0.6f, 0.01f);
-            Line3(path[i - 1] + V(0, 0.6f, 0.6f), path[i] + V(0, 0.6f, 0.6f), Mul(col, 1.5f).Alpha(0.6f), w * 0.18f, 0.02f);
-        }
+        if (xy.Length < 4) return;
+        int off = Reserve(xy.Length);
+        xy.CopyTo(_pool.AsSpan(off, xy.Length));
+        ref var it = ref Add(z);
+        it.Op = Op.Strip; it.Off = off; it.Cnt = xy.Length; it.C = col; it.Wd = w; it.Closed = closed;
     }
 
-    static List<Vector3> Smooth(Vector3[] ctl, int per)
+    void Circle(float x, float y, float r, Rgba col, float z)
+    {
+        ref var it = ref Add(z);
+        it.Op = Op.Circle; it.A = x; it.B = y; it.Cc = r; it.C = col;
+    }
+
+    void Dot3(Vector3 at, float r, Rgba col, float glow = 0, float bias = 0)
+    {
+        var p = Pr(at);
+        float rr = Math.Max(0.6f, r * p.s);
+        if (glow > 0) Circle(p.x, p.y, rr * 2.6f, col.Alpha(glow * col.A / 255f), p.z + bias);
+        Circle(p.x, p.y, rr, col, p.z + bias);
+    }
+
+    /// <summary>Brilho de luz (degradê redondo) num ponto 3D. r em mm.</summary>
+    void Glow3(Vector3 at, float r, Rgba col, float bias = 0, float? fixedZ = null, float squash = 1)
+    {
+        var p = Pr(at);
+        float rr = r * p.s;
+        ref var it = ref Add(fixedZ ?? p.z + bias);
+        it.Op = Op.Glow; it.A = p.x; it.B = p.y; it.Cc = rr; it.D = rr * squash; it.C = col; it.C2 = col.Alpha(0);
+    }
+
+    void Text3(string s, Vector3 at, Rgba col, float size, HudFont font, float bias = 1, float? fixedZ = null)
+    {
+        var p = Pr(at);
+        float sz = size * Math.Clamp(p.s / _k, 0.85f, 1.15f), w = s.Length * sz * 0.66f + 6;
+        ref var it = ref Add(fixedZ ?? p.z + bias);
+        it.Op = Op.Text; it.S = s; it.A = p.x - w / 2; it.B = p.y - sz; it.Cc = w; it.D = sz * 2; it.C = col; it.Size = sz; it.Font = font;
+    }
+
+    // ---------- Cabos: caminhos fixos, arredondados uma vez só ----------
+    sealed record CableDef(Rgba Col, float W, Vector3[] Path);
+    static readonly CableDef[] Cables = BuildCables();
+
+    static CableDef[] BuildCables()
+    {
+        var yellow = new Rgba(235, 190, 40); var blk = new Rgba(34, 35, 38); var red = new Rgba(210, 50, 40);
+        var l = new List<CableDef>();
+        void Add(Rgba col, float w, params Vector3[] ctl) => l.Add(new CableDef(col, w, Smooth(ctl, 6)));
+        for (int w = 0; w < 6; w++)
+        {
+            float o = w * 2.4f;
+            Add(w % 2 == 0 ? yellow : blk, 2.2f, V(150, 89, 128 + o), V(176, 104, 122 + o), V(222, 116 + o * 0.5f, 96), V(262, 124, 50), V(286, 150, 8));
+        }
+        Add(blk, 7, V(272, 326, 10), V(282, 326, 14), V(298, 330, 4));                 // 24 pinos até o furo
+        Add(red, 2.4f, V(317, 16, 142), V(340, 32, 140), V(344, 120, 110), V(330, 190, 40), V(300, 206, 4));   // SATA
+        Add(yellow, 2, V(317, 22, 124), V(346, 60, 124), V(346, 130, 90), V(302, 220, 4));
+        Add(new Rgba(60, 120, 220), 1.6f, V(10, 292, 104), V(34, 270, 80), V(70, 252, 30), V(96, 250, 3));     // cabo da Delta (azul)
+        Add(blk, 1.6f, V(186, 270, 40), V(196, 262, 20), V(240, 262, 3));                                       // cabo da ventoinha do cooler
+        Add(blk, 5, V(37, 420, 10), V(30, 430, 6), V(16, 436, 2));                                               // 8 pinos da CPU
+        Add(red, 1.4f, V(262, 118, 4), V(300, 110, 10), V(380, 96, 30));                                         // painel frontal
+        return l.ToArray();
+    }
+
+    static Vector3[] Smooth(Vector3[] ctl, int per)
     {
         var l = new List<Vector3>();
         for (int i = 0; i < ctl.Length - 1; i++)
@@ -512,33 +443,34 @@ public sealed class ChassisScene3D
             }
         }
         l.Add(ctl[^1]);
-        return l;
+        return l.ToArray();
     }
 
-    void Dot3(Vector3 at, float r, Rgba col, float glow = 0, float bias = 0)
+    /// <summary>Cabos: tubo grosso escuro com um brilho fino por cima, em pedaços (cada pedaço na sua profundidade).</summary>
+    void DrawCables()
     {
-        var p = Pr(at);
-        float rr = Math.Max(0.6f, r * p.s);
-        Add(p.z + bias, c =>
+        const int per = 6;
+        Span<float> a = stackalloc float[2 * (per + 1)], hl = stackalloc float[2 * (per + 1)];
+        var up = V(0, 0.6f, 0.6f);
+        foreach (var cb in Cables)
         {
-            if (glow > 0) c.FillCircle(p.x, p.y, rr * 2.6f, col.Alpha(glow * col.A / 255f));
-            c.FillCircle(p.x, p.y, rr, col);
-        });
-    }
-
-    /// <summary>Brilho de luz (degradê redondo) num ponto 3D. r em mm.</summary>
-    void Glow3(Vector3 at, float r, Rgba col, float bias = 0, float? fixedZ = null, float squash = 1)
-    {
-        var p = Pr(at);
-        float rr = r * p.s;
-        Add(fixedZ ?? p.z + bias, c => c.FillGlow(p.x, p.y, rr, rr * squash, col, col.Alpha(0)));
-    }
-
-    void Text3(string s, Vector3 at, Rgba col, float size, HudFont font, float bias = 1, float? fixedZ = null)
-    {
-        var p = Pr(at);
-        float sz = size * Math.Clamp(p.s / _k, 0.85f, 1.15f), w = s.Length * sz * 0.66f + 6;
-        Add(fixedZ ?? p.z + bias, c => c.Text(s, p.x - w / 2, p.y - sz, w, sz * 2, col, sz, font, 0));
+            var path = cb.Path;
+            var dark = Mul(cb.Col, 0.55f); var light = Mul(cb.Col, 1.5f).Alpha(0.6f);
+            for (int s0 = 0; s0 < path.Length - 1; s0 += per)
+            {
+                int m = Math.Min(path.Length - 1, s0 + per) - s0 + 1;
+                float z = 0;
+                for (int i = 0; i < m; i++)
+                {
+                    var p = Pr(path[s0 + i]); a[2 * i] = p.x; a[2 * i + 1] = p.y; z += p.z;
+                    var q = Pr(path[s0 + i] + up); hl[2 * i] = q.x; hl[2 * i + 1] = q.y;
+                }
+                z /= m;
+                Strip(a[..(2 * m)], z, dark, cb.W);
+                Strip(a[..(2 * m)], z + 0.01f, cb.Col, cb.W * 0.6f);
+                Strip(hl[..(2 * m)], z + 0.02f, light, cb.W * 0.18f);
+            }
+        }
     }
 
     static readonly (int a, int b, int c, int d, Vector3 n)[] Faces =
@@ -556,7 +488,7 @@ public sealed class ChassisScene3D
         {
             var cen = (v[f.a] + v[f.b] + v[f.c] + v[f.d]) / 4;
             if (!Facing(cen, f.n)) continue;
-            Poly(new[] { v[f.a], v[f.b], v[f.c], v[f.d] }, Shade(col, f.n, amb), bias, edge, 0.8f, fixedZ, f.n.Y != 0 ? grad * 0.4f : grad);
+            Poly([v[f.a], v[f.b], v[f.c], v[f.d]], Shade(col, f.n, amb), bias, edge, 0.8f, fixedZ, f.n.Y != 0 ? grad * 0.4f : grad);
         }
         if (hit != null) HitBox(hit, a, b);
     }
@@ -572,31 +504,41 @@ public sealed class ChassisScene3D
         _hit[hit] = (x0, y0, x1 - x0, y1 - y0);
     }
 
-    /// <summary>Peça com perfil qualquer (x,y) puxado no z (placa de vídeo, tampas inclinadas). decoZ: desenho na face da frente (z1).</summary>
-    void Prism((float x, float y)[] prof, float z0, float z1, Rgba col, string? hit = null, Rgba? edge = null, float grad = 0.3f)
+    /// <summary>Peça com perfil qualquer (x,y) puxado no z (placa de vídeo, tampas inclinadas).</summary>
+    void Prism(ReadOnlySpan<(float x, float y)> prof0, float z0, float z1, Rgba col, string? hit = null, Rgba? edge = null, float grad = 0.3f)
     {
+        int n = prof0.Length;
+        if (n < 3 || n > 16) return;
+        Span<(float x, float y)> prof = stackalloc (float x, float y)[n];
+        prof0.CopyTo(prof);
         float area = 0;
-        for (int i = 0; i < prof.Length; i++) { var a = prof[i]; var b = prof[(i + 1) % prof.Length]; area += a.x * b.y - b.x * a.y; }
-        if (area < 0) prof = prof.Reverse().ToArray();
+        for (int i = 0; i < n; i++) { var a = prof[i]; var b = prof[(i + 1) % n]; area += a.x * b.y - b.x * a.y; }
+        if (area < 0) prof.Reverse();
         // Laterais
-        for (int i = 0; i < prof.Length; i++)
+        for (int i = 0; i < n; i++)
         {
-            var a = prof[i]; var b = prof[(i + 1) % prof.Length];
-            var n = Vector3.Normalize(new Vector3(b.y - a.y, -(b.x - a.x), 0));
-            var pts = new[] { V(a.x, a.y, z0), V(b.x, b.y, z0), V(b.x, b.y, z1), V(a.x, a.y, z1) };
-            if (Facing((pts[0] + pts[2]) / 2, n)) Poly(pts, Shade(col, n), 0, edge, 0.8f, null, n.Y != 0 ? grad * 0.4f : grad);
+            var a = prof[i]; var b = prof[(i + 1) % n];
+            var nn = Vector3.Normalize(new Vector3(b.y - a.y, -(b.x - a.x), 0));
+            var p0 = V(a.x, a.y, z0); var p2 = V(b.x, b.y, z1);
+            if (Facing((p0 + p2) / 2, nn)) Poly([p0, V(b.x, b.y, z0), p2, V(a.x, a.y, z1)], Shade(col, nn), 0, edge, 0.8f, null, nn.Y != 0 ? grad * 0.4f : grad);
         }
         // Tampas
-        var front = prof.Select(q => V(q.x, q.y, z1)).ToArray();
-        var cf = front.Aggregate(Vector3.Zero, (s, q) => s + q) / front.Length;
-        if (Facing(cf, Vector3.UnitZ)) Poly(front, Shade(col, Vector3.UnitZ), 0, edge, 0.8f, null, grad);
+        Span<Vector3> cap = stackalloc Vector3[n];
+        var cf = Vector3.Zero;
+        for (int i = 0; i < n; i++) { cap[i] = V(prof[i].x, prof[i].y, z1); cf += cap[i]; }
+        cf /= n;
+        if (Facing(cf, Vector3.UnitZ)) Poly(cap, Shade(col, Vector3.UnitZ), 0, edge, 0.8f, null, grad);
         else
         {
-            var back = prof.Select(q => V(q.x, q.y, z0)).Reverse().ToArray();
-            Poly(back, Shade(col, -Vector3.UnitZ), 0, edge, 0.8f, null, grad);
+            for (int i = 0; i < n; i++) cap[i] = V(prof[n - 1 - i].x, prof[n - 1 - i].y, z0);
+            Poly(cap, Shade(col, -Vector3.UnitZ), 0, edge, 0.8f, null, grad);
         }
         if (hit != null)
-            HitBox(hit, V(prof.Min(q => q.x), prof.Min(q => q.y), z0), V(prof.Max(q => q.x), prof.Max(q => q.y), z1));
+        {
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            foreach (var q in prof) { x0 = Math.Min(x0, q.x); y0 = Math.Min(y0, q.y); x1 = Math.Max(x1, q.x); y1 = Math.Max(y1, q.y); }
+            HitBox(hit, V(x0, y0, z0), V(x1, y1, z1));
+        }
     }
 
     static (Vector3 u, Vector3 v) Basis(Vector3 n)
@@ -605,16 +547,17 @@ public sealed class ChassisScene3D
         return (u, Vector3.Cross(n, u));
     }
 
-    /// <summary>Anel (círculo em 3D). color(k) = cor do pedaço k de n.</summary>
-    void Ring3(Vector3 c0, Vector3 n, float r, Func<int, Rgba> color, float w, int seg = 28, float bias = 0, float glow = 0)
+    /// <summary>Anel (círculo em 3D) de uma cor só.</summary>
+    void Ring3(Vector3 c0, Vector3 n, float r, Rgba col, float w, int seg = 28, float bias = 0)
     {
         var (u, v) = Basis(n);
-        Vector3 P(int k) { float a = k * MathF.Tau / seg; return c0 + (u * MathF.Cos(a) + v * MathF.Sin(a)) * r; }
-        for (int k = 0; k < seg; k++)
+        var prev = c0 + u * r;
+        for (int k = 1; k <= seg; k++)
         {
-            var col = color(k);
-            if (glow > 0) Line3(P(k), P(k + 1), col.Alpha(glow), w * 3.2f, bias - 0.01f);
-            Line3(P(k), P(k + 1), col, w, bias);
+            float a = k * MathF.Tau / seg;
+            var cur = c0 + (u * MathF.Cos(a) + v * MathF.Sin(a)) * r;
+            Line3(prev, cur, col, w, bias);
+            prev = cur;
         }
     }
 
@@ -622,21 +565,25 @@ public sealed class ChassisScene3D
     void Disc3(Vector3 c0, Vector3 n, float r, Rgba col, int seg = 20, float bias = 0, float grad = 0)
     {
         var (u, v) = Basis(n);
-        var pts = new Vector3[seg];
+        seg = Math.Clamp(seg, 3, 48);
+        Span<Vector3> pts = stackalloc Vector3[seg];
         for (int k = 0; k < seg; k++) { float a = k * MathF.Tau / seg; pts[k] = c0 + (u * MathF.Cos(a) + v * MathF.Sin(a)) * r; }
         Poly(pts, col, bias, null, 1, null, grad);
     }
 
-    /// <summary>Faixa de LED em anel (coroa) com brilho: cada pedaço com a sua cor.</summary>
-    void LedRing(Vector3 c0, Vector3 n, float r0, float r1, Func<int, Rgba> color, int seg = 32, float bias = 0)
+    /// <summary>Faixa de LED em anel (coroa): cada pedaço com a sua cor do arco-íris, andando com o tempo.</summary>
+    void LedRing(Vector3 c0, Vector3 n, float r0, float r1, float shift, float dim, int seg = 32, float bias = 0)
     {
         var (u, v) = Basis(n);
-        Vector3 P(float r, int k) { float a = k * MathF.Tau / seg; return c0 + (u * MathF.Cos(a) + v * MathF.Sin(a)) * r; }
+        float rm = (r0 + r1) / 2;
+        var white = new Rgba(255, 255, 255);
         for (int k = 0; k < seg; k++)
         {
-            var col = color(k);
-            Poly(new[] { P(r0, k), P(r1, k), P(r1, k + 1), P(r0, k + 1) }, Mul(col, 0.9f), bias);
-            Line3(P((r0 + r1) / 2, k), P((r0 + r1) / 2, k + 1), Rgba.Mix(col, new Rgba(255, 255, 255), 0.55f), 1.1f, bias + 0.01f);
+            float a0 = k * MathF.Tau / seg, a1 = (k + 1) * MathF.Tau / seg;
+            var d0 = u * MathF.Cos(a0) + v * MathF.Sin(a0); var d1 = u * MathF.Cos(a1) + v * MathF.Sin(a1);
+            var col = Mul(ChassisScene.RgbAt(k / (float)seg + shift), dim);
+            Poly([c0 + d0 * r0, c0 + d0 * r1, c0 + d1 * r1, c0 + d1 * r0], Mul(col, 0.9f), bias);
+            if (dim >= 1) Line3(c0 + d0 * rm, c0 + d1 * rm, Rgba.Mix(col, white, 0.55f), 1.1f, bias + 0.01f);
         }
     }
 
@@ -655,30 +602,31 @@ public sealed class ChassisScene3D
         var near = Facing(f1, axis) ? f1 : f2;   // face virada para a câmera (com perspectiva)
         var far = near == f1 ? f2 : f1;
         var nAx = near == f1 ? axis : -axis;
-        Rgba Led(int k) => ChassisScene.RgbAt(k / 32f + _t * 0.22f + colorShift);
+        float shift = _t * 0.22f + colorShift;
         var frameCol = kind == FanKind.Delta ? new Rgba(22, 24, 28) : new Rgba(26, 28, 34);
+        _noDepth++;     // ventoinha é vazada: o ar que passa por ela continua aparecendo
         Group(c0);
-        if (rgb) LedRing(far, nAx, R * 0.9f, R, k => Mul(Led(k), 0.6f));
+        if (rgb) LedRing(far, nAx, R * 0.9f, R, shift, 0.6f, 24);
         // Moldura (plástico preto, um pouco translúcida para o anel de trás aparecer)
         Box(c0 - half, c0 + half, frameCol.Alpha(rgb ? 0.78f : 0.97f), hit, new Rgba(60, 64, 72, 150), 0, 0.6f, null, 0.35f);
         var (u, v) = Basis(axis);
         // Abertura redonda e furos dos parafusos
         Disc3(near, nAx, R * 0.98f, (rgb ? new Rgba(10, 12, 16) : new Rgba(8, 9, 11)).Alpha(rgb ? 0.55f : 0.9f), 28);
-        foreach (var (su, sv) in new[] { (1, 1), (1, -1), (-1, 1), (-1, -1) })
+        foreach (var (su, sv) in Corners)
             Disc3(near + (u * su + v * sv) * size * 0.415f, nAx, size * 0.03f, new Rgba(4, 5, 7), 8, 0.02f);
         // Pás: translúcidas (RGB) ou pretas grossas (Delta). Rápido = borrão em disco
         int nb = kind == FanKind.Delta ? 7 : 9;
         float blur = Math.Clamp((rpm - 600) / 1800f, 0, 0.8f);
         if (blur > 0.05f) Disc3(near, nAx, R * 0.92f, (rgb ? new Rgba(200, 210, 225) : new Rgba(40, 44, 50)).Alpha(0.10f + blur * 0.12f), 28, 0.03f);
+        Span<Vector3> pts = stackalloc Vector3[10];
+        float r0 = R * 0.33f, r1 = R * 0.93f, sweep = kind == FanKind.Delta ? 0.55f : 0.7f, back = kind == FanKind.Delta ? 1.25f : 1;
         for (int b = 0; b < nb; b++)
         {
             float a0 = (angle + b * 360f / nb) * MathF.PI / 180;
-            var pts = new List<Vector3>();
-            float r0 = R * 0.33f, r1 = R * 0.93f, sweep = kind == FanKind.Delta ? 0.55f : 0.7f;
-            for (int q = 0; q <= 4; q++) { float t = q / 4f, rr = r0 + (r1 - r0) * t, a = a0 + sweep * t; pts.Add(near + (u * MathF.Cos(a) + v * MathF.Sin(a)) * rr); }
-            for (int q = 4; q >= 0; q--) { float t = q / 4f, rr = r0 + (r1 - r0) * t, a = a0 + sweep * t - (0.28f + 0.22f * t) * (kind == FanKind.Delta ? 1.25f : 1); pts.Add(near + (u * MathF.Cos(a) + v * MathF.Sin(a)) * rr); }
-            var bc = kind == FanKind.Delta ? new Rgba(30, 33, 38, 235) : Rgba.Mix(new Rgba(215, 225, 235), Led(b * 3), 0.35f).Alpha(0.22f * (1 - blur * 0.6f));
-            Poly(pts.ToArray(), bc, 0.04f, kind == FanKind.Delta ? new Rgba(70, 76, 86, 160) : null, 0.7f);
+            for (int q = 0; q <= 4; q++) { float t = q / 4f, rr = r0 + (r1 - r0) * t, a = a0 + sweep * t; pts[q] = near + (u * MathF.Cos(a) + v * MathF.Sin(a)) * rr; }
+            for (int q = 4; q >= 0; q--) { float t = q / 4f, rr = r0 + (r1 - r0) * t, a = a0 + sweep * t - (0.28f + 0.22f * t) * back; pts[9 - q] = near + (u * MathF.Cos(a) + v * MathF.Sin(a)) * rr; }
+            var bc = kind == FanKind.Delta ? new Rgba(30, 33, 38, 235) : Rgba.Mix(new Rgba(215, 225, 235), ChassisScene.RgbAt(b * 3 / 32f + shift), 0.35f).Alpha(0.22f * (1 - blur * 0.6f));
+            Poly(pts, bc, 0.04f, kind == FanKind.Delta ? new Rgba(70, 76, 86, 160) : null, 0.7f);
         }
         // Miolo
         Disc3(near + nAx * 0.4f, nAx, R * 0.31f, kind == FanKind.Delta ? new Rgba(18, 19, 22) : new Rgba(225, 230, 238, 235), 18, 0.06f, 0.2f);
@@ -688,28 +636,40 @@ public sealed class ChassisScene3D
             Text3("DELTA", near + nAx * 0.8f, new Rgba(220, 225, 232), 4.2f, HudFont.MonoBold, 0.08f);
         }
         else
-            Ring3(near + nAx * 0.6f, nAx, R * 0.31f, k => Led(k * 2).Alpha(0.8f), 1.2f, 16, 0.07f);
+        {
+            // Anel do miolo (cada pedaço com a sua cor)
+            var c1 = near + nAx * 0.6f;
+            var prev = c1 + u * (R * 0.31f);
+            for (int k = 1; k <= 16; k++)
+            {
+                float a = k * MathF.Tau / 16;
+                var cur = c1 + (u * MathF.Cos(a) + v * MathF.Sin(a)) * (R * 0.31f);
+                Line3(prev, cur, ChassisScene.RgbAt((k - 1) * 2 / 32f + shift).Alpha(0.8f), 1.2f, 0.07f);
+                prev = cur;
+            }
+        }
         if (rgb)
         {
             // Anel de LED da frente + brilho em volta (bloom)
-            LedRing(near + nAx * 0.3f, nAx, R * 0.88f, R * 1.02f, Led, 32, 0.08f);
-            var avg = Led(8);
-            Glow3(near, R * 1.9f, avg.Alpha(0.20f), 0.09f);
+            LedRing(near + nAx * 0.3f, nAx, R * 0.88f, R * 1.02f, shift, 1, 32, 0.08f);
+            Glow3(near, R * 1.9f, ChassisScene.RgbAt(8 / 32f + shift).Alpha(0.20f), 0.09f);
         }
         EndGroup();
+        _noDepth--;
     }
 
+    static readonly (int, int)[] Corners = { (1, 1), (1, -1), (-1, 1), (-1, -1) };
+
     static Vector3 V(float x, float y, float z) => new(x, y, z);
-    /// <summary>Caixa a partir das medidas do desenho 2D (u,v de 0 a 1) e da profundidade z.</summary>
-    static (Vector3 a, Vector3 b) UV((float u0, float v0, float u1, float v1) r, float z0, float z1) =>
-        (V(r.u0 * CX, (1 - r.v1) * CY, z0), V(r.u1 * CX, (1 - r.v0) * CY, z1));
 
     // ================= Desenho =================
 
     public void Draw(IHudCanvas c, float h, ChassisData d, ScenePalette p)
     {
+        _jobDone.Wait();      // o "filme" do quadro anterior (normalmente já terminou)
         var air = d.Air;
-        _hit.Clear(); _items.Clear(); _tags.Clear();
+        _hit.Clear(); _tags.Clear();
+        _nItems = 0; _nPool = 0; _depN = 0; _depLen = 0; _noDepth = 0; _grp = null;
         if (air != null)
         {
             if (_fanRpm.Length != air.Fans.Count) _fanRpm = new float[air.Fans.Count];
@@ -718,6 +678,24 @@ public sealed class ChassisScene3D
         _cpuRpm = d.CpuRpm ?? 0; _gpuRpm = d.GpuRpm ?? 0;
         _gaugeTarget = air?.PressurePa ?? 0;
 
+        // Física: pede a montagem (a linha da física faz) e pega o retrato mais novo
+        bool cfd = Physics && air != null;
+        Snap? s = null;
+        if (cfd)
+        {
+            Request(air!, d);
+            if (Synchronous) { if (_req != _applied) SyncPump(0); }
+            else { MarkActive(); EnsureWorker(); }
+            s = LatestSnap();
+            if (!s.Ready) s = null;
+        }
+        bool airOn = s != null && (On(CaseLayer.Fluxo) || On(CaseLayer.Termico));
+        bool trayOn = s != null && (On(CaseLayer.Termico) || On(CaseLayer.Pressao));
+        if (!trayOn) _trayLast = -1;
+        if (!airOn) _airLast = -1;
+        _airShow = _airLast;      // o ar pronto (montado durante o quadro anterior)
+        _capture = airOn;
+
         // Câmera e enquadramento: o gabinete inteiro cabe na área acima do rodapé
         float footer = FooterHeight(Layers);
         float top = 6, availH = Math.Max(120, h - footer - top - 4), availW = W - 8;
@@ -725,10 +703,10 @@ public sealed class ChassisScene3D
         _cyw = MathF.Cos(yr); _syw = MathF.Sin(yr); _cp = MathF.Cos(pr); _sp = MathF.Sin(pr);
         _k = 1; _ox = 0; _oy = 0;
         float bx0 = float.MaxValue, by0 = float.MaxValue, bx1 = float.MinValue, by1 = float.MinValue;
+        bool smoke = On(CaseLayer.Fluxo) && Physics;
         for (int i = 0; i < 8; i++)
         {
             // Com a fumaça ligada, deixa espaço para o ar chegando pela frente e saindo em nuvem por cima e por trás
-            bool smoke = On(CaseLayer.Fluxo) && Physics;
             var q = Pr(V((i & 1) != 0 ? CX + (smoke ? 60 : 18) : (smoke ? -45 : -4), (i & 2) != 0 ? CY + (smoke ? 50 : 14) : -14, (i & 4) != 0 ? CZ + (smoke ? 20 : 2) : -2));
             bx0 = Math.Min(bx0, q.x); by0 = Math.Min(by0, q.y); bx1 = Math.Max(bx1, q.x); by1 = Math.Max(by1, q.y);
         }
@@ -736,22 +714,54 @@ public sealed class ChassisScene3D
         _ox = 4 + (availW - (bx1 - bx0) * _k) / 2 - bx0 * _k;
         _oy = top + (availH - (by1 - by0) * _k) / 2 - by0 * _k;
 
+        _noDepth++;               // o fundo do gabinete não esconde o ar (dá para ver a nuvem saindo por trás)
         DrawShellBack(p);
-        var fluid = Physics && air != null ? EnsureFluid(air, d) : null;
-        if (On(CaseLayer.Termico)) { if (fluid != null) DrawHeatCfd(fluid, p); else DrawHeat(d, air, p); }
-        if (On(CaseLayer.Pressao) && fluid != null) DrawPressureCfd(fluid, p);
+        _noDepth--;
+        if (On(CaseLayer.Termico) && !cfd) DrawHeat(d, air, p);
+        if (trayOn && _trayLast >= 0)
+        {
+            ref var it = ref Add(Back + 8);    // mapas da bandeja: em cima da placa, embaixo das peças
+            it.Op = Op.Image; it.Img = _tray[_trayLast];
+        }
         DrawParts(d, p);
         if (air != null)
             for (int i = 0; i < air.Fans.Count; i++) DrawCaseFan(i, air.Fans[i], p);
         DrawShellFront(air, p);
-        var paths = BuildPaths(air);
-        if (On(CaseLayer.Fluxo)) { if (fluid != null) DrawFlowCfd(fluid, p); else DrawFlow(paths, air, p); }
-        if (On(CaseLayer.Pressao) && air != null) DrawPressure(paths, air, p);
+        if (air != _pathsAir) { _paths = BuildPaths(air); _pathsAir = air; }
+        if (On(CaseLayer.Fluxo) && !cfd) DrawFlow(_paths, air, p);
+        if (On(CaseLayer.Pressao) && air != null) DrawPressure(_paths, air, p);
         if (On(CaseLayer.Cfm) && air != null) DrawCfm(air, p);
+        if (airOn)
+        {
+            ref var it = ref Add(-Back - 1);   // o ar: por cima das peças (as da frente já o esconderam), embaixo do vidro
+            it.Op = Op.Image; it.Img = null;
+        }
         DrawGlass(air, p);
 
-        _items.Sort((a, b) => a.z != b.z ? a.z.CompareTo(b.z) : a.n.CompareTo(b.n));
-        foreach (var it in _items) it.draw(c);
+        // Ar e mapas: montados na outra linha enquanto esta desenha as peças (ficam para o próximo quadro)
+        var cam = CurrentCam;
+        float scale = Math.Clamp(c.PixelScale * AirResolution, 0.25f, MaxAirScale);
+        var trayLayers = Layers & (CaseLayer.Termico | CaseLayer.Pressao);
+        bool trayDirty = trayOn && (_trayLast < 0 || !_trayCam.Same(cam) || _trayLayers != trayLayers || _trayH != h || _trayScale != scale
+            || (s != _traySnap && (_t - _trayT >= 0.1f || _t < _trayT)));
+        if (s != null && (airOn || trayDirty))
+        {
+            float ahead = 0;
+            if (!Synchronous && s.Stamp != 0)
+                ahead = (float)Math.Clamp((Stopwatch.GetTimestamp() - s.Stamp) / (double)Stopwatch.Frequency, 0, 0.1) * Slow;
+            var fmt = c.ImageFormat;
+            _jobSnap = s; _jobCam = cam; _jobAhead = ahead; _jobT = _t; _jobH = h;
+            _jobScale = scale;
+            _jobStyle = Style; _jobLayers = Layers; _jobAir = airOn;
+            _jobTray = trayDirty ? (_trayLast == 0 ? 1 : 0) : -1;
+            if (trayDirty) { _trayCam = cam; _traySnap = s; _trayT = _t; _trayH = h; _trayScale = scale; _trayLayers = trayLayers; }
+            _jobAirIdx = _airShow == 0 ? 1 : 0;
+            _jobPremul = fmt.premultiplied; _jobSwap = fmt.swapRB;
+            StartAirJob();
+            if (Synchronous) _airShow = _airLast;   // sem a outra linha: a deste quadro já está pronta
+        }
+
+        Flush(c);
 
         if (Selected != null && _hit.TryGetValue(Selected, out var sel))
         {
@@ -759,9 +769,11 @@ public sealed class ChassisScene3D
             c.StrokeRound(sel.x - 4, sel.y - 4, sel.w + 8, sel.h + 8, 8, p.Yellow.Alpha(0.35f * pulse), 6);
             c.StrokeRound(sel.x - 4, sel.y - 4, sel.w + 8, sel.h + 8, 8, p.Yellow, 1.6f);
         }
-        DrawHud(c, air, p);
+        if (cfd && s == null)
+            c.Text("Calculando o ar…", 0, top + availH * 0.5f - 9, W, 18, p.SubText, 9.5f, HudFont.MonoBold, 0);
+        DrawHud(c, air, s, p);
         PlaceTags(c, p, top + availH);
-        DrawFooter(c, h - footer, d, air, p);
+        DrawFooter(c, h - footer, d, air, s, p);
     }
 
     // ---------- Gabinete (Hayom, por dentro preto) ----------
@@ -772,85 +784,96 @@ public sealed class ChassisScene3D
     void DrawShellBack(ScenePalette p)
     {
         // Bandeja da placa-mãe (fundo), chão e traseira por dentro: aço preto
-        Poly(new[] { V(0, 0, 0), V(CX, 0, 0), V(CX, CY, 0), V(0, CY, 0) }, new Rgba(17, 18, 22), fixedZ: Back, grad: 0.35f);
-        Poly(new[] { V(0, 0, 0), V(0, 0, CZ), V(CX, 0, CZ), V(CX, 0, 0) }, new Rgba(20, 21, 25), fixedZ: Back + 1, grad: 0.3f);
+        QuadZ(0, 0, 0, CX, CY, new Rgba(17, 18, 22), fixedZ: Back, grad: 0.35f);
+        Poly([V(0, 0, 0), V(0, 0, CZ), V(CX, 0, CZ), V(CX, 0, 0)], new Rgba(20, 21, 25), fixedZ: Back + 1, grad: 0.3f);
         // Furos de passar cabo com borracha (à direita da placa) e pontos de abraçadeira
-        foreach (var (y0, y1) in new[] { (360f, 412f), (262f, 330f), (172f, 236f) })
+        Span<Vector3> rr = stackalloc Vector3[16];
+        foreach (var (y0, y1) in Grommets)
         {
-            Poly(RoundRect(288, y0, 308, y1, 0.3f, 7), Rubber, edge: new Rgba(44, 48, 56), edgeW: 1, fixedZ: Back + 1.5f);
+            Poly(RoundRect(rr, 288, y0, 308, y1, 0.3f, 7), Rubber, edge: new Rgba(44, 48, 56), edgeW: 1, fixedZ: Back + 1.5f);
             Line3(V(292, y0 + 4, 0.4f), V(292, y1 - 4, 0.4f), new Rgba(40, 44, 52), 1, fixedZ: Back + 1.6f);
         }
-        for (int k = 0; k < 6; k++) Poly(RoundRect(318, 60 + k * 62, 324, 70 + k * 62, 0.3f, 2), Rubber, fixedZ: Back + 1.5f);
+        for (int k = 0; k < 6; k++) Poly(RoundRect(rr, 318, 60 + k * 62, 324, 70 + k * 62, 0.3f, 2), Rubber, fixedZ: Back + 1.5f);
         // Furos do chão (ventilação) perto da frente
         for (int k = 0; k < 8; k++) Line3(V(250 + k * 9, 0.3f, 160), V(250 + k * 9, 0.3f, 190), new Rgba(6, 6, 8), 2, fixedZ: Back + 1.6f);
 
         if (Facing(V(0, CY / 2, CZ / 2), Vector3.UnitX))
         {
-            Poly(new[] { V(0, 0, 0), V(0, CY, 0), V(0, CY, CZ), V(0, 0, CZ) }, new Rgba(16, 17, 20), fixedZ: Back + 2, grad: 0.3f);
+            QuadX(0, 0, CY, 0, CZ, new Rgba(16, 17, 20), fixedZ: Back + 2, grad: 0.3f);
             // 7 tampas de slot PCI com fendas de ventilação
             for (int k = 0; k < 7; k++)
             {
                 float y = 104 + k * 13.5f;
-                Poly(new[] { V(0.5f, y, 16), V(0.5f, y + 11, 16), V(0.5f, y + 11, 124), V(0.5f, y, 124) }, new Rgba(30, 32, 37), edge: new Rgba(50, 54, 62), fixedZ: Back + 3, grad: 0.2f);
+                QuadX(0.5f, y, y + 11, 16, 124, new Rgba(30, 32, 37), edge: new Rgba(50, 54, 62), fixedZ: Back + 3, grad: 0.2f);
                 for (int s = 0; s < 6; s++) Line3(V(0.6f, y + 3, 30 + s * 15), V(0.6f, y + 8, 30 + s * 15), Rubber, 1.6f, fixedZ: Back + 3.1f);
             }
             // Espelho traseiro da placa (portas)
-            Poly(new[] { V(0.5f, 322, 2), V(0.5f, 421, 2), V(0.5f, 421, 46), V(0.5f, 322, 46) }, new Rgba(58, 62, 70), edge: Metal, fixedZ: Back + 3, grad: 0.25f);
-            for (int k = 0; k < 6; k++) Poly(RectX(0.6f, 330 + k * 14, 340 + k * 14, 10, 36), new Rgba(10, 11, 13), fixedZ: Back + 3.1f);
+            QuadX(0.5f, 322, 421, 2, 46, new Rgba(58, 62, 70), edge: Metal, fixedZ: Back + 3, grad: 0.25f);
+            for (int k = 0; k < 6; k++) QuadX(0.6f, 330 + k * 14, 340 + k * 14, 10, 36, new Rgba(10, 11, 13), fixedZ: Back + 3.1f);
         }
-        foreach (var (a, b) in new[] { (V(0, 0, 0), V(CX, 0, 0)), (V(0, CY, 0), V(CX, CY, 0)), (V(0, 0, 0), V(0, CY, 0)), (V(CX, 0, 0), V(CX, CY, 0)), (V(0, 0, 0), V(0, 0, CZ)), (V(0, CY, 0), V(0, CY, CZ)) })
-            Line3(a, b, new Rgba(60, 64, 72, 160), 1, fixedZ: Back + 4);
+        var edgeCol = new Rgba(60, 64, 72, 160);
+        Line3(V(0, 0, 0), V(CX, 0, 0), edgeCol, 1, fixedZ: Back + 4);
+        Line3(V(0, CY, 0), V(CX, CY, 0), edgeCol, 1, fixedZ: Back + 4);
+        Line3(V(0, 0, 0), V(0, CY, 0), edgeCol, 1, fixedZ: Back + 4);
+        Line3(V(CX, 0, 0), V(CX, CY, 0), edgeCol, 1, fixedZ: Back + 4);
+        Line3(V(0, 0, 0), V(0, 0, CZ), edgeCol, 1, fixedZ: Back + 4);
+        Line3(V(0, CY, 0), V(0, CY, CZ), edgeCol, 1, fixedZ: Back + 4);
 
         DrawBoardFlat(p);
     }
 
-    static Vector3[] RoundRect(float x0, float y0, float x1, float y1, float z, float r)
-    {
-        var l = new List<Vector3>();
-        void Arc(float cx, float cy, float a0)
-        {
-            for (int k = 0; k <= 3; k++) { float a = a0 + k * MathF.PI / 6; l.Add(V(cx + MathF.Cos(a) * r, cy + MathF.Sin(a) * r, z)); }
-        }
-        Arc(x1 - r, y0 + r, -MathF.PI / 2); Arc(x1 - r, y1 - r, 0); Arc(x0 + r, y1 - r, MathF.PI / 2); Arc(x0 + r, y0 + r, MathF.PI);
-        return l.ToArray();
-    }
+    static readonly (float, float)[] Grommets = { (360f, 412f), (262f, 330f), (172f, 236f) };
 
-    static Vector3[] RectX(float x, float y0, float y1, float z0, float z1) => new[] { V(x, y0, z0), V(x, y1, z0), V(x, y1, z1), V(x, y0, z1) };
-    static Vector3[] RectZ(float z, float x0, float y0, float x1, float y1) => new[] { V(x0, y0, z), V(x1, y0, z), V(x1, y1, z), V(x0, y1, z) };
-    static Vector3[] RectY(float y, float x0, float z0, float x1, float z1) => new[] { V(x0, y, z0), V(x1, y, z0), V(x1, y, z1), V(x0, y, z1) };
+    /// <summary>Retângulo de cantos redondos (16 pontos) no plano z.</summary>
+    static ReadOnlySpan<Vector3> RoundRect(Span<Vector3> o, float x0, float y0, float x1, float y1, float z, float r)
+    {
+        int n = 0;
+        void Arc(Span<Vector3> o, float cx, float cy, float a0)
+        {
+            for (int k = 0; k <= 3; k++) { float a = a0 + k * MathF.PI / 6; o[n++] = V(cx + MathF.Cos(a) * r, cy + MathF.Sin(a) * r, z); }
+        }
+        Arc(o, x1 - r, y0 + r, -MathF.PI / 2); Arc(o, x1 - r, y1 - r, 0); Arc(o, x0 + r, y1 - r, MathF.PI / 2); Arc(o, x0 + r, y0 + r, MathF.PI);
+        return o[..16];
+    }
 
     /// <summary>ROG STRIX B550-F GAMING WIFI II: placa preta com trilhas, slots, choques e textos (tudo encostado na bandeja).</summary>
     void DrawBoardFlat(ScenePalette p)
     {
         const float z = 1.6f;
         float o = Back + 5;
-        Poly(RectZ(z, 28, 116, 272, 421), new Rgba(21, 23, 28), edge: new Rgba(44, 48, 56), fixedZ: o, grad: 0.25f);
+        Span<Vector3> rr = stackalloc Vector3[16];
+        QuadZ(z, 28, 116, 272, 421, new Rgba(21, 23, 28), edge: new Rgba(44, 48, 56), fixedZ: o, grad: 0.25f);
         // Desenho de "trilhas" da ROG (linhas em ângulo) e furos dos parafusos
         for (int k = 0; k < 9; k++) Line3(V(70 + k * 22, 120, z + 0.1f), V(30 + k * 22, 200, z + 0.1f), new Rgba(34, 37, 44), 1, fixedZ: o + 0.1f);
-        foreach (var (x, y) in new[] { (36f, 412f), (36f, 124f), (166f, 412f), (264f, 412f), (264f, 124f), (166f, 124f) })
-            Poly(RoundRect(x - 3, y - 3, x + 3, y + 3, z + 0.1f, 2.9f), new Rgba(150, 150, 140), fixedZ: o + 0.2f);
+        foreach (var (x, y) in Screws)
+            Poly(RoundRect(rr, x - 3, y - 3, x + 3, y + 3, z + 0.1f, 2.9f), new Rgba(150, 150, 140), fixedZ: o + 0.2f);
         // Soquete AM4 (fica embaixo do cooler)
-        Poly(RectZ(z + 0.1f, 112, 300, 188, 378), new Rgba(40, 43, 50), edge: Metal.Alpha(0.6f), fixedZ: o + 0.3f);
+        QuadZ(z + 0.1f, 112, 300, 188, 378, new Rgba(40, 43, 50), edge: Metal.Alpha(0.6f), fixedZ: o + 0.3f);
         // 4 slots de memória (2 ocupados)
-        foreach (var x in new[] { 197f, 206.5f, 216f, 225.5f })
+        foreach (var x in RamSlots)
         {
-            Poly(RectZ(z + 0.1f, x - 2.6f, 268, x + 2.6f, 409), new Rgba(46, 50, 58), fixedZ: o + 0.4f);
-            Poly(RectZ(z + 0.2f, x - 3, 405, x + 3, 412), new Rgba(70, 74, 82), fixedZ: o + 0.5f);
+            QuadZ(z + 0.1f, x - 2.6f, 268, x + 2.6f, 409, new Rgba(46, 50, 58), fixedZ: o + 0.4f);
+            QuadZ(z + 0.2f, x - 3, 405, x + 3, 412, new Rgba(70, 74, 82), fixedZ: o + 0.5f);
         }
         // Slots PCIe: x16 de cima (blindado, embaixo da placa de vídeo), x16 de baixo e x1
-        Poly(RectZ(z + 0.1f, 42, 232, 132, 241), new Rgba(150, 156, 166), fixedZ: o + 0.4f);
-        Poly(RectZ(z + 0.1f, 42, 146, 132, 154), new Rgba(52, 56, 64), edge: new Rgba(90, 96, 106), fixedZ: o + 0.4f);
-        foreach (var y in new[] { 214f, 126f }) Poly(RectZ(z + 0.1f, 42, y, 70, y + 7), new Rgba(52, 56, 64), fixedZ: o + 0.4f);
+        QuadZ(z + 0.1f, 42, 232, 132, 241, new Rgba(150, 156, 166), fixedZ: o + 0.4f);
+        QuadZ(z + 0.1f, 42, 146, 132, 154, new Rgba(52, 56, 64), edge: new Rgba(90, 96, 106), fixedZ: o + 0.4f);
+        QuadZ(z + 0.1f, 42, 214f, 70, 221f, new Rgba(52, 56, 64), fixedZ: o + 0.4f);
+        QuadZ(z + 0.1f, 42, 126f, 70, 133f, new Rgba(52, 56, 64), fixedZ: o + 0.4f);
         // Choques do VRM em volta do soquete
-        for (int k = 0; k < 8; k++) Poly(RectZ(z + 0.2f, 70 + k * 13, 386, 80 + k * 13, 396), new Rgba(64, 68, 76), edge: new Rgba(90, 94, 102), fixedZ: o + 0.5f);
-        for (int k = 0; k < 6; k++) Poly(RectZ(z + 0.2f, 56, 300 + k * 14, 66, 310 + k * 14), new Rgba(64, 68, 76), edge: new Rgba(90, 94, 102), fixedZ: o + 0.5f);
+        var choke = new Rgba(64, 68, 76); var chokeEdge = new Rgba(90, 94, 102);
+        for (int k = 0; k < 8; k++) QuadZ(z + 0.2f, 70 + k * 13, 386, 80 + k * 13, 396, choke, edge: chokeEdge, fixedZ: o + 0.5f);
+        for (int k = 0; k < 6; k++) QuadZ(z + 0.2f, 56, 300 + k * 14, 66, 310 + k * 14, choke, edge: chokeEdge, fixedZ: o + 0.5f);
         // Capacitores dourados do áudio (canto de baixo, perto da traseira)
-        for (int k = 0; k < 6; k++) Poly(RoundRect(34 + (k % 3) * 9, 124 + (k / 3) * 10, 40 + (k % 3) * 9, 130 + (k / 3) * 10, z + 0.2f, 2.9f), new Rgba(190, 150, 70), fixedZ: o + 0.5f);
+        for (int k = 0; k < 6; k++) Poly(RoundRect(rr, 34 + (k % 3) * 9, 124 + (k / 3) * 10, 40 + (k % 3) * 9, 130 + (k / 3) * 10, z + 0.2f, 2.9f), new Rgba(190, 150, 70), fixedZ: o + 0.5f);
         Text3("SupremeFX", V(48, 145, z + 0.3f), new Rgba(150, 156, 166, 160), 3.2f, HudFont.Mono, fixedZ: o + 0.6f);
         // Portas SATA na borda da frente (de lado)
-        for (int k = 0; k < 4; k++) Poly(RectZ(z + 0.2f, 264, 126 + k * 11, 272, 134 + k * 11), new Rgba(30, 32, 36), edge: new Rgba(80, 84, 92), fixedZ: o + 0.5f);
+        for (int k = 0; k < 4; k++) QuadZ(z + 0.2f, 264, 126 + k * 11, 272, 134 + k * 11, new Rgba(30, 32, 36), edge: new Rgba(80, 84, 92), fixedZ: o + 0.5f);
         Text3("ROG STRIX B550-F GAMING WIFI II", V(150, 120.5f, z + 0.3f), new Rgba(170, 176, 186, 170), 3.6f, HudFont.MonoBold, fixedZ: o + 0.6f);
     }
+
+    static readonly (float, float)[] Screws = { (36f, 412f), (36f, 124f), (166f, 412f), (264f, 412f), (264f, 124f), (166f, 124f) };
+    static readonly float[] RamSlots = { 197f, 206.5f, 216f, 225.5f };
 
     void DrawShellFront(AirflowResult? air, ScenePalette p)
     {
@@ -860,9 +883,10 @@ public sealed class ChassisScene3D
                 Box(V(x, -12, zz), V(x + 40, 0, zz + 18), new Rgba(26, 27, 31));
         // Frente preta inclinada com a faixa RGB na diagonal (Hayom)
         Box(V(CX, -6, -2), V(CX + 16, CY + 10, CZ + 2), Black1, edge: new Rgba(60, 64, 72, 140), grad: 0.45f);
+        var white = new Rgba(255, 255, 255);
         if (Facing(V(CX + 16, CY / 2, CZ / 2), Vector3.UnitX))
         {
-            int n = 30;
+            const int n = 24;
             var s0 = V(CX + 16.5f, 40, 36); var s1 = V(CX + 16.5f, CY - 26, 152);
             for (int k = 0; k < n; k++)
             {
@@ -870,14 +894,14 @@ public sealed class ChassisScene3D
                 var col = ChassisScene.RgbAt(k / (float)n + _t * 0.15f);
                 Line3(a, b, col.Alpha(0.22f), 9, 1);
                 Line3(a, b, col, 2.8f, 1.1f);
-                Line3(a, b, Rgba.Mix(col, new Rgba(255, 255, 255), 0.6f), 0.9f, 1.2f);
+                Line3(a, b, Rgba.Mix(col, white, 0.6f), 0.9f, 1.2f);
             }
             Glow3(Vector3.Lerp(s0, s1, 0.5f), 120, ChassisScene.RgbAt(0.5f + _t * 0.15f).Alpha(0.10f), 1.3f);
         }
         else
         {
             // De dentro não se vê a frente, mas a luz da faixa escapa pela fresta entre o vidro e a frente
-            int n = 18;
+            const int n = 18;
             for (int k = 0; k < n; k++)
             {
                 var a = V(CX + 2, 50 + k * (CY - 90) / n, CZ + 3); var b = V(CX + 2, 50 + (k + 1) * (CY - 90) / n, CZ + 3);
@@ -889,14 +913,15 @@ public sealed class ChassisScene3D
         // Moldura interna da frente com furos quadrados (canto de cima, perto do vidro)
         Box(V(402, 318, 150), V(419, 436, 198), Black2, edge: new Rgba(60, 64, 72, 140));
         if (Facing(V(410, 377, 198), Vector3.UnitZ))
-            for (int k = 0; k < 5; k++) Poly(RectZ(198.4f, 406, 326 + k * 22, 415, 340 + k * 22), Rubber, 0.5f);
+            for (int k = 0; k < 5; k++) QuadZ(198.4f, 406, 326 + k * 22, 415, 340 + k * 22, Rubber, 0.5f);
         // Tampa inclinada do HD (canto de baixo, na frente)
-        Prism(new (float, float)[] { (318, 0), (396, 0), (396, 112), (364, 112) }, 28, 199, Black2, edge: new Rgba(60, 64, 72, 140));
+        Prism([(318, 0), (396, 0), (396, 112), (364, 112)], 28, 199, Black2, edge: new Rgba(60, 64, 72, 140));
         // Topo: chapa com a tela magnética (o RGB das ventoinhas aparece por baixo) e parafusos
         Box(V(-2, CY, -2), V(CX, CY + 10, CZ + 2), Black1.Alpha(0.55f), "filtro", new Rgba(60, 64, 72, 140), grad: 0.2f);
         bool filtered = air?.Fans.Any(f => f.Fan.Filter) ?? true;
         if (Facing(V(CX / 2, CY + 10, CZ / 2), Vector3.UnitY))
         {
+            Group(V(CX / 2, CY + 10.4f, CZ / 2));     // os furinhos saem todos juntos (uma chamada só)
             if (filtered)
                 for (int r = 0; r < 11; r++)
                 {
@@ -904,9 +929,12 @@ public sealed class ChassisScene3D
                     for (int k = 0; k < 24; k++)
                         Dot3(V(30 + k * 14 + (r % 2) * 7, CY + 10.4f, zz), 1.6f, new Rgba(4, 4, 6, 230), 0, 0.5f);
                 }
-            foreach (var x in new[] { 10f, 100f, 210f, 320f, 405f }) Dot3(V(x, CY + 10.5f, CZ - 4), 1.8f, new Rgba(90, 94, 102), 0, 0.6f);
+            foreach (var x in TopScrews) Dot3(V(x, CY + 10.5f, CZ - 4), 1.8f, new Rgba(90, 94, 102), 0, 0.6f);
+            EndGroup();
         }
     }
+
+    static readonly float[] TopScrews = { 10f, 100f, 210f, 320f, 405f };
 
     void DrawGlass(AirflowResult? air, ScenePalette p)
     {
@@ -916,27 +944,40 @@ public sealed class ChassisScene3D
         const float zg = CZ + 1, b = 11;
         float z0 = -Back;
         // Vidro escuro com a borda preta pintada
-        Poly(new[] { V(b, b, zg), V(CX - b, b, zg), V(CX - b, CY - b, zg), V(b, CY - b, zg) }, tint.Alpha(a), fixedZ: z0);
+        QuadZ(zg, b, b, CX - b, CY - b, tint.Alpha(a), fixedZ: z0);
         var edge = new Rgba(8, 9, 11, 235);
-        Poly(new[] { V(-1, -6, zg), V(CX, -6, zg), V(CX, b, zg), V(-1, b, zg) }, edge, fixedZ: z0 + 1);
-        Poly(new[] { V(-1, CY - b, zg), V(CX, CY - b, zg), V(CX, CY + 1, zg), V(-1, CY + 1, zg) }, edge, fixedZ: z0 + 1);
-        Poly(new[] { V(-1, b, zg), V(b, b, zg), V(b, CY - b, zg), V(-1, CY - b, zg) }, edge, fixedZ: z0 + 1);
-        Poly(new[] { V(CX - b, b, zg), V(CX, b, zg), V(CX, CY - b, zg), V(CX - b, CY - b, zg) }, edge, fixedZ: z0 + 1);
-        foreach (var (x, y) in new[] { (5f, 5f), (CX - 6, 5f), (5f, CY - 6), (CX - 6, CY - 6) }) Dot3(V(x, y, zg + 0.3f), 2.2f, new Rgba(70, 74, 82), 0, 0);
+        _noDepth++;        // a borda pintada fica na frente do ar (não precisa esconder nada)
+        QuadZ(zg, -1, -6, CX, b, edge, fixedZ: z0 + 1);
+        QuadZ(zg, -1, CY - b, CX, CY + 1, edge, fixedZ: z0 + 1);
+        QuadZ(zg, -1, b, b, CY - b, edge, fixedZ: z0 + 1);
+        QuadZ(zg, CX - b, b, CX, CY - b, edge, fixedZ: z0 + 1);
+        _noDepth--;
+        foreach (var (x, y) in GlassScrews) Dot3(V(x, y, zg + 0.3f), 2.2f, new Rgba(70, 74, 82), 0, 0);
         // Reflexo (faixa clara na diagonal)
-        Poly(new[] { V(70, CY - b, zg), V(150, CY - b, zg), V(60, b, zg), V(b, b, zg), V(b, 80, zg) }, new Rgba(255, 255, 255, 10), fixedZ: z0 + 2, grad: 0.5f);
+        Poly([V(70, CY - b, zg), V(150, CY - b, zg), V(60, b, zg), V(b, b, zg), V(b, 80, zg)], new Rgba(255, 255, 255, 10), fixedZ: z0 + 2, grad: 0.5f);
         Line3(V(-1, -6, zg), V(CX, -6, zg), new Rgba(70, 74, 82), 1.2f, fixedZ: z0 + 3);
         Line3(V(-1, CY + 1, zg), V(CX, CY + 1, zg), new Rgba(70, 74, 82), 1.2f, fixedZ: z0 + 3);
     }
 
+    static readonly (float, float)[] GlassScrews = { (5f, 5f), (CX - 6, 5f), (5f, CY - 6), (CX - 6, CY - 6) };
+
     // ---------- Peças ----------
+
+    static string Join(string? a, string? b, string? c = null)
+    {
+        var s = a ?? "";
+        if (!string.IsNullOrEmpty(b)) s = s.Length > 0 ? s + " · " + b : b;
+        if (!string.IsNullOrEmpty(c)) s = s.Length > 0 ? s + " · " + c : c;
+        return s;
+    }
 
     void DrawParts(ChassisData d, ScenePalette p)
     {
-        string T(float? v) => v is float f && !float.IsNaN(f) ? $"{f:0}°C" : "--°C";
-        string Rp(float? v) => v is float f && !float.IsNaN(f) ? $"{f:0} RPM" : "-- RPM";
+        static string T(float? v) => v is float f && !float.IsNaN(f) ? $"{f:0}°C" : "--°C";
+        static string Rp(float? v) => v is float f && !float.IsNaN(f) ? $"{f:0} RPM" : "-- RPM";
         bool heat = On(CaseLayer.Termico), flow = On(CaseLayer.Fluxo);
         var white = new Rgba(235, 238, 242);
+        Span<Vector3> rr = stackalloc Vector3[16];
 
         // ----- Dissipadores da placa (ROG Strix: cinza escuro com sulcos em ângulo) -----
         var hs = new Rgba(58, 62, 70);
@@ -949,7 +990,7 @@ public sealed class ChassisScene3D
         EndGroup();
         // Tampa das portas traseiras (I/O) com listras e o nome
         Group(V(46, 372, 20));
-        Prism(new (float, float)[] { (28, 322), (64, 336), (64, 421), (28, 421) }, 2, 36, new Rgba(34, 36, 42), edge: new Rgba(110, 116, 126, 150), grad: 0.45f);
+        Prism([(28, 322), (64, 336), (64, 421), (28, 421)], 2, 36, new Rgba(34, 36, 42), edge: new Rgba(110, 116, 126, 150), grad: 0.45f);
         if (Facing(V(46, 372, 36), Vector3.UnitZ))
         {
             for (int k = 0; k < 4; k++) Line3(V(30, 340 + k * 7, 36.3f), V(62, 352 + k * 7, 36.3f), new Rgba(120, 126, 136, 200), 1, 0.1f);
@@ -959,7 +1000,7 @@ public sealed class ChassisScene3D
         EndGroup();
         // Dissipador do chipset com "STRIX" (vermelho e prata)
         Group(V(216, 160, 7));
-        Prism(new (float, float)[] { (182, 136), (252, 136), (252, 168), (232, 184), (182, 184) }, 2, 12, new Rgba(44, 47, 54), edge: new Rgba(120, 126, 136, 160), grad: 0.4f);
+        Prism([(182, 136), (252, 136), (252, 168), (232, 184), (182, 184)], 2, 12, new Rgba(44, 47, 54), edge: new Rgba(120, 126, 136, 160), grad: 0.4f);
         if (Facing(V(216, 160, 12), Vector3.UnitZ))
         {
             Line3(V(186, 140, 12.3f), V(226, 180, 12.3f), new Rgba(200, 60, 50), 2.2f, 0.1f);
@@ -984,8 +1025,8 @@ public sealed class ChassisScene3D
             Text3("XPG GAMMIX S70", V(100, 257.5f, 7.4f), new Rgba(210, 214, 222), 3.6f, HudFont.MonoBold, 0.2f);
         }
         EndGroup();
-        if (heat) Tag($"SSD {T(d.SsdT)}", V(92, 262, 8), ChassisScene.HeatColor(d.SsdT ?? 35), 2);
-        if (heat && d.BoardT is float bt) Tag($"VRM {bt:0}°C", V(126, 418, 28), ChassisScene.HeatColor(bt), 1);
+        if (heat) Tag(ShowNames ? $"SSD {T(d.SsdT)}" : T(d.SsdT), V(92, 262, 8), ChassisScene.HeatColor(d.SsdT ?? 35), 2);
+        if (heat && d.BoardT is float bt) Tag(ShowNames ? $"VRM {bt:0}°C" : $"{bt:0}°C", V(126, 418, 28), ChassisScene.HeatColor(bt), 1);
 
         // ----- Memórias: a 1ª com RGB em cima, a 2ª preta -----
         for (int k = 0; k < 2; k++)
@@ -998,7 +1039,7 @@ public sealed class ChassisScene3D
                 for (int q = 0; q < 12; q++)
                 {
                     var col = ChassisScene.RgbAt(q / 12f + _t * 0.3f);
-                    Poly(new[] { V(x + 0.5f, 274 + q * 10.7f, 40.4f), V(x + 6.5f, 274 + q * 10.7f, 40.4f), V(x + 6.5f, 284 + q * 10.7f, 40.4f), V(x + 0.5f, 284 + q * 10.7f, 40.4f) }, col, 0.1f);
+                    QuadZ(40.4f, x + 0.5f, 274 + q * 10.7f, x + 6.5f, 284 + q * 10.7f, col, 0.1f);
                     Line3(V(x + 7.2f, 275 + q * 10.7f, 36), V(x + 7.2f, 283 + q * 10.7f, 36), col, 2.2f, 0.12f);
                 }
                 Glow3(V(x + 3.5f, 338, 40), 70, ChassisScene.RgbAt(0.4f + _t * 0.3f).Alpha(0.16f), 0.2f, null, 1.6f);
@@ -1016,7 +1057,7 @@ public sealed class ChassisScene3D
             Box(V(4, 232, 8), V(244, 237, 118), new Rgba(18, 20, 24), edge: new Rgba(60, 64, 72, 150), grad: 0.2f);   // PCB (lado de trás)
             var shroud = new Rgba(26, 27, 31);
             var gc = heat ? Rgba.Mix(shroud, ChassisScene.HeatColor(d.GpuT ?? 40), 0.3f) : shroud;
-            Prism(new (float, float)[] { (4, 197), (220, 197), (244, 213), (244, 231), (4, 231) }, 10, 116, gc, "gpu", new Rgba(80, 84, 92, 170), 0.45f);
+            Prism([(4, 197), (220, 197), (244, 213), (244, 231), (4, 231)], 10, 116, gc, "gpu", new Rgba(80, 84, 92, 170), 0.45f);
             if (Facing(V(124, 214, 116), Vector3.UnitZ))
             {
                 // Aletas do dissipador aparecendo entre a placa e a capa
@@ -1029,10 +1070,8 @@ public sealed class ChassisScene3D
                 Text3("ASUS", V(138, 210, 116.5f), white, 8.5f, HudFont.Title, 0.2f);
             }
             EndGroup();
-            var tag = $"{d.GpuName}";
-            if (heat) tag += $" · {T(d.GpuT)}";
-            if (flow) tag += $" · {Rp(d.GpuRpm)}";
-            Tag(tag, V(124, 195, 116), heat ? ChassisScene.HeatColor(d.GpuT ?? 40) : p.Orange, 2, below: true);
+            var tag = Join(ShowNames ? d.GpuName : null, heat ? T(d.GpuT) : null, flow && ShowFanSpeeds ? Rp(d.GpuRpm) : null);
+            if (tag.Length > 0) Tag(tag, V(124, 195, 116), heat ? ChassisScene.HeatColor(d.GpuT ?? 40) : p.Orange, 2, below: true);
         }
 
         // ----- Cooler torre (DeepCool): aletas, tampa lateral com moldura RGB e ventoinha RGB na frente -----
@@ -1040,7 +1079,7 @@ public sealed class ChassisScene3D
         var finCol = heat ? Rgba.Mix(new Rgba(70, 74, 82), ChassisScene.HeatColor(d.CpuT ?? 40), 0.35f) : new Rgba(70, 74, 82);
         Box(V(128, 300, 2), V(170, 340, 12), new Rgba(170, 160, 150), edge: new Rgba(200, 196, 190, 150));   // base
         Box(V(124, 255, 12), V(174, 405, 131), finCol, "cpu", new Rgba(110, 116, 126, 120), grad: 0.35f);
-        foreach (var (fx, nx) in new[] { (124f, -1f), (174f, 1f) })
+        foreach (var (fx, nx) in FinSides)
             if (Facing(V(fx, 330, 71), new Vector3(nx, 0, 0)))
                 for (float y = 258; y < 404; y += 3) Line3(V(fx + nx * 0.3f, y, 14), V(fx + nx * 0.3f, y, 129), new Rgba(30, 32, 36, 200), 0.9f, 0.1f);
         if (Facing(V(149, 405, 71), Vector3.UnitY))
@@ -1048,8 +1087,8 @@ public sealed class ChassisScene3D
         if (Facing(V(149, 330, 132), Vector3.UnitZ))
         {
             // Tampa preta com a moldura RGB e a barra do meio (como nas fotos)
-            Poly(RectZ(131.5f, 125, 256, 173, 404), new Rgba(12, 13, 16), 0.1f, new Rgba(50, 54, 62), 1, null, 0.4f);
-            var corners = RoundRect(129, 260, 169, 400, 132, 5);
+            QuadZ(131.5f, 125, 256, 173, 404, new Rgba(12, 13, 16), 0.1f, new Rgba(50, 54, 62), null, 0.4f);
+            var corners = RoundRect(rr, 129, 260, 169, 400, 132, 5);
             for (int k = 0; k < corners.Length; k++)
             {
                 var a = corners[k]; var b = corners[(k + 1) % corners.Length];
@@ -1072,10 +1111,8 @@ public sealed class ChassisScene3D
         Fan3(V(186.5f, 330, 71), Vector3.UnitX, 120, 25, _cpuAngle, FanKind.CoolerRgb, "cpu", p, 0.3f, _cpuRpm);
         if (heat || flow)
         {
-            var tag = d.CpuName;
-            if (heat) tag += $" · {T(d.CpuT)}";
-            if (flow) tag += $" · {Rp(d.CpuRpm)}";
-            Tag(tag, V(149, 405, 131), heat ? ChassisScene.HeatColor(d.CpuT ?? 40) : p.Sky, 3);
+            var tag = Join(ShowNames ? d.CpuName : null, heat ? T(d.CpuT) : null, flow && ShowFanSpeeds ? Rp(d.CpuRpm) : null);
+            if (tag.Length > 0) Tag(tag, V(149, 405, 131), heat ? ChassisScene.HeatColor(d.CpuT ?? 40) : p.Sky, 3);
         }
 
         // ----- Fonte Powells PK-550 (sem tampa, ventoinha para baixo) -----
@@ -1084,12 +1121,13 @@ public sealed class ChassisScene3D
         if (Facing(V(81, 46, 176), Vector3.UnitZ))
         {
             // "W" listrado branco
-            var wPts = new (float x, float y)[] { (12, 76), (21, 76), (27, 50), (33, 70), (39, 50), (45, 76), (54, 76), (43, 32), (36, 32), (33, 44), (30, 32), (23, 32) };
-            Poly(wPts.Select(q => V(q.x, q.y, 176.4f)).ToArray(), white.Alpha(0.92f), 0.1f);
+            Span<Vector3> wp = stackalloc Vector3[PsuW.Length];
+            for (int i = 0; i < PsuW.Length; i++) wp[i] = V(PsuW[i].Item1, PsuW[i].Item2, 176.4f);
+            Poly(wp, white.Alpha(0.92f), 0.1f);
             for (int s = 0; s < 8; s++) Line3(V(10, 35 + s * 5.4f, 176.6f), V(56, 35 + s * 5.4f, 176.6f), new Rgba(20, 21, 24), 1.1f, 0.15f);
             Text3("PK-550", V(110, 62, 176.6f), white, 9.5f, HudFont.Title, 0.2f);
             Text3("POWELLS", V(110, 40, 176.6f), white, 8.5f, HudFont.Title, 0.2f);
-            Poly(RectZ(176.5f, 140, 14, 154, 34), new Rgba(210, 214, 222, 200), 0.12f);   // etiqueta
+            QuadZ(176.5f, 140, 14, 154, 34, new Rgba(210, 214, 222, 200), 0.12f);   // etiqueta
         }
         EndGroup();
 
@@ -1099,27 +1137,18 @@ public sealed class ChassisScene3D
         Box(V(204, 29, 72), V(304, 36, 142), new Rgba(22, 23, 27), edge: new Rgba(90, 94, 102, 160), grad: 0.3f);
         if (Facing(V(254, 36, 107), Vector3.UnitY))
         {
-            Poly(RectY(36.4f, 222, 80, 292, 132), new Rgba(232, 234, 238), 0.1f);
+            QuadY(36.4f, 222, 80, 292, 132, new Rgba(232, 234, 238), 0.1f);
             for (int k = 0; k < 10; k++) Line3(V(232 + k * 2.6f, 36.6f, 112), V(232 + k * 2.6f, 36.6f, 126), new Rgba(30, 30, 34), k % 3 == 0 ? 1.2f : 0.6f, 0.15f);
             Text3("HD 3,5\"", V(268, 36.7f, 98), new Rgba(30, 32, 36), 4.5f, HudFont.MonoBold, 0.2f);
         }
         EndGroup();
 
         // ----- Cabos (do jeito que aparecem nas fotos) -----
-        var yellow = new Rgba(235, 190, 40); var blk = new Rgba(34, 35, 38); var red = new Rgba(210, 50, 40);
-        for (int w = 0; w < 6; w++)
-        {
-            float o = w * 2.4f;
-            Cable(w % 2 == 0 ? yellow : blk, 2.2f, V(150, 89, 128 + o), V(176, 104, 122 + o), V(222, 116 + o * 0.5f, 96), V(262, 124, 50), V(286, 150, 8));
-        }
-        Cable(blk, 7, V(272, 326, 10), V(282, 326, 14), V(298, 330, 4));                 // 24 pinos até o furo
-        Cable(red, 2.4f, V(317, 16, 142), V(340, 32, 140), V(344, 120, 110), V(330, 190, 40), V(300, 206, 4));   // SATA
-        Cable(yellow, 2, V(317, 22, 124), V(346, 60, 124), V(346, 130, 90), V(302, 220, 4));
-        Cable(new Rgba(60, 120, 220), 1.6f, V(10, 292, 104), V(34, 270, 80), V(70, 252, 30), V(96, 250, 3));     // cabo da Delta (azul)
-        Cable(blk, 1.6f, V(186, 270, 40), V(196, 262, 20), V(240, 262, 3));                                       // cabo da ventoinha do cooler
-        Cable(blk, 5, V(37, 420, 10), V(30, 430, 6), V(16, 436, 2));                                               // 8 pinos da CPU
-        Cable(red, 1.4f, V(262, 118, 4), V(300, 110, 10), V(380, 96, 30));                                         // painel frontal
+        DrawCables();
     }
+
+    static readonly (float, float)[] FinSides = { (124f, -1f), (174f, 1f) };
+    static readonly (float, float)[] PsuW = { (12, 76), (21, 76), (27, 50), (33, 70), (39, 50), (45, 76), (54, 76), (43, 32), (36, 32), (33, 44), (30, 32), (23, 32) };
 
     // ---------- Ventoinhas do gabinete ----------
 
@@ -1146,12 +1175,13 @@ public sealed class ChassisScene3D
         // Luz do RGB batendo na chapa de trás
         if (f.Fixed) Glow3(V(c0.X, c0.Y, 1), 150, ChassisScene.RgbAt(i * 0.17f + _t * 0.22f + 0.25f).Alpha(0.13f), fixedZ: Back + 7.2f);
 
-        var parts = new List<string> { f.Side switch { CaseSide.Frente => "FRENTE", CaseSide.Tras => f.Name.ToUpperInvariant(), CaseSide.Topo => "TOPO", _ => "FUNDO" } };
-        if (On(CaseLayer.Fluxo)) parts.Add(ff.Rpm is float r ? $"{r:0} RPM" : f.Fixed ? "12 V" : "-- RPM");
-        if (On(CaseLayer.Cfm)) parts.Add($"{ChassisScene.F(ff.Cfm, "0")} CFM");
-        if (On(CaseLayer.Pressao) && !On(CaseLayer.Cfm)) parts.Add(f.Intake ? "entra" : "sai");
-        if (Layers != CaseLayer.Termico && Layers != CaseLayer.Nenhuma)
-            Tag(string.Join(" · ", parts), c0 - inward * (th / 2) + (f.Side == CaseSide.Topo ? V(0, 8, 0) : V(0, -f.SizeMm * 0.5f, 0)), color, f.Side == CaseSide.Topo ? 4 : 3);
+        if (Layers == CaseLayer.Termico || Layers == CaseLayer.Nenhuma) return;
+        string? name = ShowNames ? f.Side switch { CaseSide.Frente => "FRENTE", CaseSide.Tras => f.Name.ToUpperInvariant(), CaseSide.Topo => "TOPO", _ => "FUNDO" } : null;
+        string? speed = On(CaseLayer.Fluxo) && ShowFanSpeeds ? (ff.Rpm is float r ? $"{r:0} RPM" : f.Fixed ? "12 V" : "-- RPM") : null;
+        string? extra = On(CaseLayer.Cfm) ? $"{ChassisScene.F(ff.Cfm, "0")} CFM" : On(CaseLayer.Pressao) ? (f.Intake ? "entra" : "sai") : null;
+        var text = Join(name, speed, extra);
+        if (text.Length > 0)
+            Tag(text, c0 - inward * (th / 2) + (f.Side == CaseSide.Topo ? V(0, 8, 0) : V(0, -f.SizeMm * 0.5f, 0)), color, f.Side == CaseSide.Topo ? 4 : 3);
     }
 
     // ---------- Caminhos do ar (mesmos do desenho 2D, agora com profundidade) ----------
@@ -1176,6 +1206,9 @@ public sealed class ChassisScene3D
             return (X[i - 1] + dx * t, Y[i - 1] + dy * t, dx / l, dy / l);
         }
     }
+
+    List<Path3> _paths = new();
+    AirflowResult? _pathsAir;
 
     Path3 MakePath(int slot, float cfm, bool leak, bool reverse, params (float u, float v)[] pts)
     {
@@ -1242,7 +1275,7 @@ public sealed class ChassisScene3D
         return list;
     }
 
-    // ---------- Camada: fluxo de ar (correntes 3D + pontinhos) ----------
+    // ---------- Camada: fluxo de ar sem a física (correntes 3D + pontinhos) ----------
 
     void DrawFlow(List<Path3> paths, AirflowResult? air, ScenePalette p)
     {
@@ -1305,15 +1338,7 @@ public sealed class ChassisScene3D
         }
     }
 
-    CaseFluid EnsureFluid(AirflowResult air, ChassisData d)
-    {
-        _fluid ??= new CaseFluid(CellMm);
-        float cpuW = d.CpuW ?? 0, gpuW = d.HasGpu ? d.GpuW ?? 0 : 0;
-        _fluid.Configure(air, cpuW, gpuW, Math.Max(0, air.Watts - cpuW - gpuW), d.CpuRpm, d.GpuRpm, d.HasGpu);
-        return _fluid;
-    }
-
-    // ---------- Camadas calculadas pela simulação ----------
+    // ---------- Cores do ar ----------
 
     /// <summary>Cor da fumaça pela temperatura do ar: ciano (ar do quarto) → âmbar → laranja (quente). Sem roxo nem rosa.</summary>
     static readonly (float t, Rgba c)[] SmokeStops =
@@ -1330,193 +1355,9 @@ public sealed class ChassisScene3D
         return SmokeStops[^1].c;
     }
 
-    /// <summary>Arredonda uma linha (um passo de Chaikin): tira os "bicos" entre os pontos.</summary>
-    static float[] Chaikin(float[] p)
-    {
-        int n = p.Length / 2;
-        if (n < 3) return p;
-        var o = new float[(2 * (n - 1)) * 2 + 4];
-        int w = 0;
-        o[w++] = p[0]; o[w++] = p[1];
-        for (int i = 0; i < n - 1; i++)
-        {
-            float x0 = p[2 * i], y0 = p[2 * i + 1], x1 = p[2 * i + 2], y1 = p[2 * i + 3];
-            o[w++] = 0.75f * x0 + 0.25f * x1; o[w++] = 0.75f * y0 + 0.25f * y1;
-            o[w++] = 0.25f * x0 + 0.75f * x1; o[w++] = 0.25f * y0 + 0.75f * y1;
-        }
-        o[w++] = p[^2]; o[w++] = p[^1];
-        return o;
-    }
-
-    void DrawFlowCfd(CaseFluid fl, ScenePalette p)
-    {
-        PrimeSmoke(fl);
-        var white = new Rgba(255, 255, 255);
-        float Fade(in Puff q)
-        {
-            float a = Math.Min(1, q.Age / 0.05f);
-            if (q.Phase == 2) a *= Math.Clamp(1 - q.Out / 380, 0, 1);
-            if (q.Phase == 1 && q.Age > PuffLife * 2) a *= Math.Clamp(1 - (q.Age - PuffLife * 2) / (PuffLife * 0.4f), 0, 1);
-            if (q.Phase == 0) a *= Math.Clamp(q.Age / 0.25f, 0, 1);
-            return a;
-        }
-
-        // 1) Névoa: cada lufada é uma mancha macia (dá o volume da fumaça)
-        for (int i = 0; i < _puffs.Length; i++)
-        {
-            var q = _puffs[i];
-            if (!q.Alive) continue;
-            float a = Fade(q);
-            if (a <= 0.01f) continue;
-            var col = SmokeColor(q.Temp, fl.Ambient);
-            float alpha = (q.Leak ? 0.03f : q.Phase == 1 ? 0.045f : q.Phase == 2 ? 0.17f : 0.05f) * a;
-            float tone = 0.75f + 0.5f * ((i * 0.6180339f) % 1f);
-            Glow3(q.Pos, q.Radius * (q.Phase == 2 ? 1.45f : 1.2f), col.Alpha(Math.Min(1, alpha * tone)), 0.15f);
-        }
-
-        // 2) Fios: as lufadas de um mesmo bico, em ordem de saída, ligadas numa linha macia
-        //    (a "linha de emissão" do túnel de vento: mostra o caminho, as esteiras e os redemoinhos)
-        var byNozzle = new List<int>[_nozzles.Count];
-        for (int i = 0; i < _puffs.Length; i++)
-        {
-            if (!_puffs[i].Alive || _puffs[i].Nozzle >= _nozzles.Count) continue;
-            (byNozzle[_puffs[i].Nozzle] ??= new List<int>()).Add(i);
-        }
-        var run = new List<int>();
-        void Flush()
-        {
-            if (run.Count >= 2)
-                for (int s0 = 0; s0 < run.Count - 1; s0 += 5)
-                {
-                    int s1 = Math.Min(run.Count - 1, s0 + 5);
-                    var raw = new float[(s1 - s0 + 1) * 2];
-                    for (int k = s0; k <= s1; k++) { var pr = Pr(_puffs[run[k]].Pos); raw[(k - s0) * 2] = pr.x; raw[(k - s0) * 2 + 1] = pr.y; }
-                    var xy = Chaikin(raw);
-                    var m = _puffs[run[(s0 + s1) / 2]];
-                    float a = Fade(m);
-                    if (a <= 0.02f) continue;
-                    var col = SmokeColor(m.Temp, fl.Ambient);
-                    float sc = Pr(m.Pos).s;
-                    float wide = m.Radius * 1.5f * sc, mid = m.Radius * 0.55f * sc, core = Math.Max(0.5f, (m.Phase == 2 ? 1.1f : 0.8f) * sc / _k);
-                    float k0 = m.Leak ? 0.5f : m.Phase == 1 ? 0.7f : 1f;
-                    bool inside = m.Phase == 1;
-                    Add(Cam(m.Pos).Z + 0.2f, c =>
-                    {
-                        c.StrokePolyline(xy, col.Alpha(0.05f * a * k0), wide);
-                        c.StrokePolyline(xy, col.Alpha(0.13f * a * k0), mid);
-                        if (!inside) c.StrokePolyline(xy, Rgba.Mix(col, white, 0.4f).Alpha(0.5f * a * k0), core);
-                    });
-                }
-            run.Clear();
-        }
-        foreach (var list in byNozzle)
-        {
-            if (list == null) continue;
-            list.RemoveAll(i => _puffs[i].Phase == 2);      // a nuvem que sai é só volume (sem fios)
-            list.Sort((x, y) => _puffs[y].Seq.CompareTo(_puffs[x].Seq));
-            for (int n = 0; n < list.Count; n++)
-            {
-                if (run.Count > 0)
-                {
-                    var prev = _puffs[run[^1]]; var cur = _puffs[list[n]];
-                    // Quebra o fio onde faltam lufadas, onde ele "pula" (fresta → ventoinha) ou muda de fase
-                    float gap = prev.Phase == 0 ? 12 + 2.2f * prev.Radius : 9 + 1.1f * prev.Radius;
-                    if (prev.Seq - cur.Seq > 2 || prev.Phase != cur.Phase || Vector3.Distance(prev.Pos, cur.Pos) > gap) Flush();
-                }
-                run.Add(list[n]);
-            }
-            Flush();
-        }
-
-        // Redemoinhos (vórtices): anel fino girando em volta do eixo de rotação do ar
-        int vi = 0;
-        foreach (var (at, axis, strength) in _vortices)
-        {
-            var (u, v) = Basis(axis);
-            float R = 13 + Math.Min(10, strength / 8);
-            float ph = _t * Math.Clamp(strength / 25f, 0.6f, 3f);
-            var arc = new List<Vector3>();
-            for (int k = 0; k <= 16; k++) { float ang = ph + k / 16f * MathF.PI * 1.5f; arc.Add(at + (u * MathF.Cos(ang) + v * MathF.Sin(ang)) * R); }
-            var xy = new float[arc.Count * 2];
-            for (int k = 0; k < arc.Count; k++) { var pr = Pr(arc[k]); xy[2 * k] = pr.x; xy[2 * k + 1] = pr.y; }
-            var end = Pr(arc[^1]); var pre = Pr(arc[^2]);
-            float dx = end.x - pre.x, dy = end.y - pre.y, l = MathF.Max(0.01f, MathF.Sqrt(dx * dx + dy * dy)); dx /= l; dy /= l;
-            float sz = 3.4f * end.s / _k;
-            var col = new Rgba(226, 244, 255);
-            float alpha = vi == 0 ? 0.75f : 0.5f;
-            Add(Cam(at).Z + 0.5f, c =>
-            {
-                c.StrokePolyline(xy, col.Alpha(alpha), 1.2f);
-                c.FillPolygon(new[] { end.x + dx * sz, end.y + dy * sz, end.x - dy * sz * 0.6f, end.y + dx * sz * 0.6f, end.x + dy * sz * 0.6f, end.y - dx * sz * 0.6f }, col.Alpha(alpha));
-            });
-            vi++;
-        }
-    }
-
     /// <summary>Cor do ar: escala do ambiente até ambiente + 10 °C (o ar esquenta pouco; as peças têm a escala delas).</summary>
     static Rgba AirColor(float t, float amb) => ChassisScene.HeatColor(22 + Math.Clamp((t - amb) / AirSpan, 0, 1) * 63);
     const float AirSpan = 10;
-
-    /// <summary>
-    /// Campo (uma média por coluna da bandeja ao vidro) pintado na bandeja, liso: cada célula da grade vira 3×3
-    /// pedacinhos com interpolação bilinear (sem "quadriculado").
-    /// </summary>
-    void PaintTray(CaseFluid fl, Func<int, int, float?> column, Func<float, Rgba> color, float baseZ)
-    {
-        int nx = fl.NX, ny = fl.NY;
-        var f = new float[nx, ny]; var has = new bool[nx, ny];
-        for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) if (column(i, j) is float v) { f[i, j] = v; has[i, j] = true; }
-        // Colunas tampadas por peça: pega a média das vizinhas
-        for (int pass = 0; pass < 3; pass++)
-            for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++)
-            {
-                if (has[i, j]) continue;
-                float sum = 0; int n = 0;
-                for (int dj = -1; dj <= 1; dj++) for (int di = -1; di <= 1; di++)
-                {
-                    int ii = i + di, jj = j + dj;
-                    if (ii >= 0 && jj >= 0 && ii < nx && jj < ny && has[ii, jj]) { sum += f[ii, jj]; n++; }
-                }
-                if (n > 0) { f[i, j] = sum / n; has[i, j] = true; }
-            }
-        float At(float x, float y)
-        {
-            x = Math.Clamp(x, 0, nx - 1.001f); y = Math.Clamp(y, 0, ny - 1.001f);
-            int i = (int)x, j = (int)y; float fx = x - i, fy = y - j;
-            return (f[i, j] * (1 - fx) + f[i + 1, j] * fx) * (1 - fy) + (f[i, j + 1] * (1 - fx) + f[i + 1, j + 1] * fx) * fy;
-        }
-        // Manchas suaves sobrepostas (sem emendas nem quadriculado): cada uma com a cor do campo naquele ponto
-        const int sub = 2;
-        float hx = fl.HX / sub, hy = fl.HY / sub;
-        int k = 0;
-        for (int j = 0; j < ny * sub; j++)
-            for (int i = 0; i < nx * sub; i++)
-            {
-                float v = At((i + 0.5f) / sub - 0.5f, (j + 0.5f) / sub - 0.5f);
-                Glow3(V((i + 0.5f) * hx, (j + 0.5f) * hy, 3), Math.Max(hx, hy) * 1.9f, color(v), fixedZ: baseZ + k++ * 0.00001f);
-            }
-    }
-
-    void DrawHeatCfd(CaseFluid fl, ScenePalette p)
-    {
-        PaintTray(fl, (i, j) =>
-        {
-            float sum = 0, mx = 0; int cnt = 0;
-            for (int k = 0; k < fl.NZ; k++) if (!fl.IsSolid(i, j, k)) { float t = fl.TempAt(i, j, k); sum += t; cnt++; mx = Math.Max(mx, t); }
-            return cnt == 0 ? null : sum / cnt * 0.6f + mx * 0.4f;
-        }, t => AirColor(t, fl.Ambient).Alpha(0.36f), Back + 8);
-        // Ar quente em volume: névoa nas células bem acima do ambiente
-        for (int k = 0; k < fl.NZ; k += 2)
-            for (int j = 0; j < fl.NY; j++)
-                for (int i = (j + k / 2) % 2; i < fl.NX; i += 2)
-                {
-                    if (fl.IsSolid(i, j, k)) continue;
-                    float t = fl.TempAt(i, j, k), dT = t - fl.Ambient;
-                    if (dT < 1.5f) continue;
-                    var at = V((i + 0.5f) * fl.HX, (j + 0.5f) * fl.HY, (k + 0.5f) * fl.HZ);
-                    Glow3(at, fl.HX * 1.6f, AirColor(t, fl.Ambient).Alpha(Math.Clamp(dT / AirSpan, 0.15f, 0.55f) * 0.5f), 0.2f);
-                }
-    }
 
     static Rgba PressureColor(float pa)
     {
@@ -1526,19 +1367,7 @@ public sealed class ChassisScene3D
         return x < 0 ? Rgba.Mix(mid, neg, -x) : Rgba.Mix(mid, pos, x);
     }
 
-    void DrawPressureCfd(CaseFluid fl, ScenePalette p)
-    {
-        fl.RefreshPressureMean();
-        float alpha = On(CaseLayer.Termico) ? 0.18f : 0.34f;
-        PaintTray(fl, (i, j) =>
-        {
-            float sum = 0; int cnt = 0;
-            for (int k = 0; k < fl.NZ; k++) if (!fl.IsSolid(i, j, k)) { sum += fl.PressureAt(i, j, k); cnt++; }
-            return cnt == 0 ? null : sum / cnt;
-        }, pa => PressureColor(pa).Alpha(alpha), Back + 9);
-    }
-
-    // ---------- Camada: mapa térmico ----------
+    // ---------- Camada: mapa térmico sem a física ----------
 
     void DrawHeat(ChassisData d, AirflowResult? air, ScenePalette p)
     {
@@ -1552,7 +1381,7 @@ public sealed class ChassisScene3D
                 float temp = ChassisScene.FieldAt(u, v, d, air);
                 float shimmer = 0.5f + 0.5f * MathF.Sin(_t * 1.6f + x * 0.03f + y * 0.04f);
                 var col = ChassisScene.HeatColor(temp).Alpha(0.42f + 0.12f * shimmer);
-                Poly(new[] { V(x + 1, y + 1, 3), V(x + cell - 1, y + 1, 3), V(x + cell - 1, y + cell - 1, 3), V(x + 1, y + cell - 1, 3) }, col, fixedZ: Back + 8 + n++ * 0.0001f);
+                QuadZ(3, x + 1, y + 1, x + cell - 1, y + cell - 1, col, fixedZ: Back + 8 + n++ * 0.0001f);
             }
         // Ar quente subindo
         foreach (var (src, temp) in new[] { (V(134, 396, 70), d.CpuT), (V(136, 236, 60), d.HasGpu ? d.GpuT : null) })
@@ -1596,12 +1425,13 @@ public sealed class ChassisScene3D
                         Line3(tip - dir * 8 * s + side, tip, color.Alpha(alpha), 1.6f, 2);
                         Line3(tip - dir * 8 * s - side, tip, color.Alpha(alpha), 1.6f, 2);
                     }
-                if (!On(CaseLayer.Cfm)) Tag(g.name, at + n * 18 + V(0, 0, 0), color, 1);
+                if (!On(CaseLayer.Cfm) && ShowNames) Tag(g.name, at + n * 18, color, 1);
             }
         // Poeira entrando pelas frestas e pelas entradas sem filtro
         if (inward)
-            foreach (var fp in paths.Where(q => q.Leak))
+            foreach (var fp in paths)
             {
+                if (!fp.Leak) continue;
                 float off = fp.Slot < _phase.Length ? _phase[fp.Slot] * 0.6f % 18 : 0;
                 for (float s = off; s < fp.Len * 0.7f; s += 18)
                 {
@@ -1610,8 +1440,9 @@ public sealed class ChassisScene3D
                     Dot3(V(x + j, y - j, 40 + ChassisScene.Hash((int)s) * 120), 1.8f, p.Yellow.Alpha(0.9f * (1 - s / (fp.Len * 0.7f))));
                 }
             }
-        foreach (var ff in air.Fans.Where(f => f.Fan.Intake && f.Cfm > 1))
+        foreach (var ff in air.Fans)
         {
+            if (!ff.Fan.Intake || ff.Cfm <= 1) continue;
             var (c0, inw, th) = FanPos(ff.Fan);
             var (u, v) = Basis(inw);
             for (int k = 0; k < 10; k++)
@@ -1645,7 +1476,7 @@ public sealed class ChassisScene3D
                 var at = c0 + dir * (-50 + tt * 120);
                 float alpha = (1 - MathF.Abs(tt - 0.5f) * 1.8f) * 0.8f;
                 if (alpha <= 0.02f) continue;
-                Ring3(at, inw, r * (0.85f + 0.25f * tt), _ => color.Alpha(alpha), 1.6f + ff.Cfm / 40f, 20, 0.5f);
+                Ring3(at, inw, r * (0.85f + 0.25f * tt), color.Alpha(alpha), 1.6f + ff.Cfm / 40f, 20, 0.5f);
             }
         }
         if (Math.Abs(air.LeakCfm) >= 0.5f)
@@ -1653,23 +1484,35 @@ public sealed class ChassisScene3D
             {
                 var at = V(g.u * CX, (1 - g.v) * CY, CZ / 2);
                 float cfm = Math.Abs(air.LeakCfm) * g.share;
-                Tag($"{g.name} {ChassisScene.F(cfm, "0")} CFM", at + new Vector3(g.nx, -g.ny, 0) * 18, air.LeakCfm > 0 ? p.Yellow : p.Lime, 1);
+                string v = $"{ChassisScene.F(cfm, "0")} CFM";
+                Tag(ShowNames ? $"{g.name} {v}" : v, at + new Vector3(g.nx, -g.ny, 0) * 18, air.LeakCfm > 0 ? p.Yellow : p.Lime, 1);
             }
     }
 
     // ---------- Etiquetas (sem sobrepor) ----------
 
     readonly List<(string text, Vector3 at, Rgba color, int prio, bool below)> _tags = new();
+    readonly List<(float x, float y, float w, float h)> _placed = new();
     void Tag(string text, Vector3 at, Rgba color, int prio, bool below = false) => _tags.Add((text, at, color, prio, below));
 
     void PlaceTags(IHudCanvas c, ScenePalette p, float maxY)
     {
-        var placed = new List<(float x, float y, float w, float h)>();
+        var placed = _placed;
+        placed.Clear();
         int hud = (On(CaseLayer.Pressao) ? 1 : 0) + (On(CaseLayer.Cfm) ? 1 : 0) + (On(CaseLayer.Termico) ? 1 : 0);
         if (hud > 0) placed.Add((0, 0, 150, 8 + Math.Min(2, hud) * 34));
         int maxTags = Layers == CaseLayer.Fluxo || Layers == CaseLayer.Nenhuma ? 6 : 7;
-        foreach (var (text, at, color, _, below) in _tags.OrderByDescending(t => t.prio).Take(maxTags))
+        // Mais importantes primeiro (ordenação estável: no empate fica a ordem pedida, e as etiquetas não pulam)
+        for (int i = 1; i < _tags.Count; i++)
         {
+            var cur = _tags[i];
+            int j = i - 1;
+            while (j >= 0 && _tags[j].prio < cur.prio) { _tags[j + 1] = _tags[j]; j--; }
+            _tags[j + 1] = cur;
+        }
+        for (int i = 0; i < _tags.Count && i < maxTags; i++)
+        {
+            var (text, at, color, _, below) = _tags[i];
             var q = Pr(at);
             const float size = 6.2f;
             float w = text.Length * size * 0.62f + 8, h = size + 6;
@@ -1679,8 +1522,11 @@ public sealed class ChassisScene3D
             {
                 float cand = y0 + (tryN % 2 == 1 ? 1 : -1) * ((tryN + 1) / 2) * (h + 2);
                 cand = Math.Clamp(cand, 2, maxY - h);
-                if (!placed.Any(r => x < r.x + r.w + 2 && x + w + 2 > r.x && cand < r.y + r.h + 1 && cand + h + 1 > r.y)) { y = cand; break; }
+                bool free = true;
+                foreach (var r in placed)
+                    if (x < r.x + r.w + 2 && x + w + 2 > r.x && cand < r.y + r.h + 1 && cand + h + 1 > r.y) { free = false; break; }
                 y = cand;
+                if (free) break;
             }
             placed.Add((x, y, w, h));
             if (MathF.Abs(y - y0) > 2) c.Line(q.x, q.y, Math.Clamp(q.x, x + 4, x + w - 4), y + (y > q.y ? 0 : h), color.Alpha(0.5f), 1);
@@ -1690,7 +1536,7 @@ public sealed class ChassisScene3D
 
     // ---------- Números no canto (um por camada) ----------
 
-    void DrawHud(IHudCanvas c, AirflowResult? air, ScenePalette p)
+    void DrawHud(IHudCanvas c, AirflowResult? air, Snap? s, ScenePalette p)
     {
         if (air == null) return;
         float y = 8;
@@ -1705,13 +1551,23 @@ public sealed class ChassisScene3D
         var pColor = air.PressurePa < -0.4f ? p.Sky : air.PressurePa > 0.4f ? p.Lime : p.Teal;
         if (On(CaseLayer.Pressao)) Block($"{ChassisScene.F(air.PressurePa, "+0.0;-0.0;0.0")} Pa", $"PRESSÃO {air.Kind}", pColor);
         if (On(CaseLayer.Cfm)) Block($"{ChassisScene.F(air.ThroughCfm, "0")} CFM", $"{ChassisScene.F(air.AirChangesPerMin, "0")} TROCAS DE AR/MIN", p.Teal);
-        float inC = _fluid is { Ready: true } f0 && Physics ? f0.InteriorC : air.InteriorC;
+        float inC = s != null ? s.InteriorC : air.InteriorC;
         if (On(CaseLayer.Termico)) Block($"≈{ChassisScene.F(inC, "0.0")}°C", "AR DENTRO DO GABINETE", ChassisScene.HeatColor(inC + 15));
     }
 
     // ---------- Rodapé (uma parte por camada ligada) ----------
 
-    void DrawFooter(IHudCanvas c, float y, ChassisData d, AirflowResult? air, ScenePalette p)
+    /// <summary>Régua de cores em poucos pedaços com degradê (em vez de dezenas de retângulos).</summary>
+    static void Ramp(IHudCanvas c, float x, float y, float w, float h, Func<float, Rgba> color, int parts = 10)
+    {
+        for (int i = 0; i < parts; i++)
+        {
+            float x0 = x + w * i / parts, x1 = x + w * (i + 1) / parts + (i < parts - 1 ? 0.4f : 0);
+            c.FillPolyLinear([x0, y, x1, y, x1, y + h, x0, y + h], x0, y, color(i / (float)parts), x1, y, color((i + 1) / (float)parts));
+        }
+    }
+
+    void DrawFooter(IHudCanvas c, float y, ChassisData d, AirflowResult? air, Snap? s, ScenePalette p)
     {
         float x = 6, w = W - 12;
         y += 4;
@@ -1724,17 +1580,16 @@ public sealed class ChassisScene3D
             c.Text("Ligue as camadas: fluxo de ar, mapa térmico, pressão e CFM", x, y, w, 12, p.SubText, 8, HudFont.Body, 0);
         if (On(CaseLayer.Fluxo))
         {
-            bool cfd = _fluid is { Ready: true } && Physics;
-            if (cfd)
+            if (s != null)
             {
-                // Escala da fumaça: cor = temperatura do ar
+                // Escala do estilo do ar: cor = temperatura
+                float amb = s.Ambient, ex = s.ExhaustC, span = StyleSpan(amb, ex);
                 float bx = x + 34, bw = w - 76;
-                int n = 48;
-                for (int i = 0; i < n; i++) c.FillRect(bx + bw * i / n, y + 1, bw / n + 0.6f, 6, SmokeColor(air.AmbientC + AirSpan * i / (n - 1), air.AmbientC));
+                Ramp(c, bx, y + 1, bw, 6, t => StyleColor(t, amb, ex));
                 c.StrokeRound(bx, y + 1, bw, 6, 2, p.Border, 1);
-                c.Text($"{ChassisScene.F(air.AmbientC, "0")}°C", x, y - 2, 32, 12, p.SubText, 7.5f, HudFont.Mono, 1);
-                c.Text($"{ChassisScene.F(air.AmbientC + AirSpan, "0")}°C", bx + bw + 3, y - 2, 36, 12, p.SubText, 7.5f, HudFont.Mono, -1);
-                c.Text("fumaça = ar (cor = temperatura) · ↻ redemoinho · câmera lenta 10×", x, y + 8, w, 11, p.SubText, 7.2f, HudFont.Body, 0);
+                c.Text($"{ChassisScene.F(amb, "0")}°C", x, y - 2, 32, 12, p.SubText, 7.5f, HudFont.Mono, 1);
+                c.Text($"{ChassisScene.F(amb + span, "0")}°C", bx + bw + 3, y - 2, 36, 12, p.SubText, 7.5f, HudFont.Mono, -1);
+                c.Text($"{StyleInfo[(int)Style].Hint} · ↻ redemoinho · câmera lenta 10×", x, y + 8, w, 11, p.SubText, 7.2f, HudFont.Body, 0);
                 y += 22;
             }
             else
@@ -1752,24 +1607,22 @@ public sealed class ChassisScene3D
         if (On(CaseLayer.Termico))
         {
             float bx = x + 20, bw = w - 40;
-            int n = 60;
-            bool cfd = _fluid is { Ready: true } && Physics;
-            for (int i = 0; i < n; i++) c.FillRect(bx + bw * i / n, y, bw / n + 0.6f, 8, ChassisScene.HeatColor(22 + 63f * i / (n - 1)));
+            Ramp(c, bx, y, bw, 8, t => ChassisScene.HeatColor(22 + 63f * t), 12);
             c.StrokeRound(bx, y, bw, 8, 2, p.Border, 1);
-            if (cfd)
+            if (s != null)
                 for (int q = 0; q <= 4; q++)
                 {
                     float tx = bx + bw * q / 4f;
-                    c.Text($"{ChassisScene.F(air.AmbientC + AirSpan * q / 4f, "0")}°", tx - 15, y + 9, 30, 11, p.SubText, 8, HudFont.Mono, 0);
+                    c.Text($"{ChassisScene.F(s.Ambient + AirSpan * q / 4f, "0")}°", tx - 15, y + 9, 30, 11, p.SubText, 8, HudFont.Mono, 0);
                 }
             else
-                foreach (var tv in new[] { 25, 40, 55, 70, 85 })
+                foreach (var tv in HeatTicks)
                 {
                     float tx = bx + bw * (tv - 22) / 63f;
                     c.Text($"{tv}°", tx - 15, y + 9, 30, 11, p.SubText, 8, HudFont.Mono, 0);
                 }
-            if (cfd) c.Text("temperatura do ar", bx, y + 19, bw, 10, p.SubText, 7.5f, HudFont.Body, -1);
-            string sim = _fluid is { Ready: true } f1 && Physics ? $"simulação: ar sai a ≈{ChassisScene.F(f1.ExhaustC, "0.0")}°C · " : "";
+            if (s != null) c.Text("temperatura do ar", bx, y + 19, bw, 10, p.SubText, 7.5f, HudFont.Body, -1);
+            string sim = s != null ? $"simulação: ar sai a ≈{ChassisScene.F(s.ExhaustC, "0.0")}°C · " : "";
             c.Text($"{sim}balanço de energia: ≈{ChassisScene.F(air.ExhaustC, "0.0")}°C", bx, y + 19, bw, 10, p.SubText, 7.5f, HudFont.Body, 1);
             y += 30;
         }
@@ -1781,7 +1634,7 @@ public sealed class ChassisScene3D
             c.Line(bx + bw / 2, y + 1, bx + bw / 2, y + 15, p.SubText, 1);
             float g = float.IsNaN(_gauge) ? air.PressurePa : _gauge;
             float mx = bx + bw / 2 + Math.Clamp(g / 10f, -1, 1) * bw / 2;
-            c.FillPolygon(new[] { mx, y + 12, mx - 5, y, mx + 5, y }, pColor);
+            c.FillPoly([mx, y + 12, mx - 5, y, mx + 5, y], pColor);
             c.FillCircle(mx, y + 8, 3.5f, pColor);
             c.Text("−10 Pa", x, y + 2, 32, 12, p.Sky, 8, HudFont.Mono, 1);
             c.Text("+10 Pa", bx + bw + 2, y + 2, 34, 12, p.Lime, 8, HudFont.Mono, -1);
@@ -1814,4 +1667,6 @@ public sealed class ChassisScene3D
             Bar(y + 18, "SAI", outs);
         }
     }
+
+    static readonly int[] HeatTicks = { 25, 40, 55, 70, 85 };
 }
