@@ -6,6 +6,9 @@ namespace ControleVentoinhasMobile.Pages;
 /// <summary>Gráficos ao vivo (as mesmas séries do PC): temperaturas, rotação e energia. Arraste o dedo para ler um instante.</summary>
 public sealed class ChartsPage : LivePage
 {
+    // Deitado: gráficos sem cabeçalho nem barras do Android
+    protected override bool ImmersiveLandscape => true;
+
     static readonly int[] Ranges = { 1, 5, 30, 60 };
     readonly HorizontalStackLayout _ranges = new();
     readonly VerticalStackLayout _cards = new();

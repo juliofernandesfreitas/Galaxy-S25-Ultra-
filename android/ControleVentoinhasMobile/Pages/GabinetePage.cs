@@ -21,6 +21,18 @@ public sealed class GabinetePage : LivePage
     readonly Label _infoTitle = new() { FontFamily = Ui.FontHudBold, FontSize = 17, TextColor = Ui.Accent };
     readonly Label _info = Ui.Sub("", 14);
     string? _selected;
+    readonly View _card;
+
+    // Deitado: só o gabinete, ocupando a tela inteira
+    protected override bool ImmersiveLandscape => true;
+
+    protected override void OnLandscape(bool landscape, double height)
+    {
+        foreach (var child in Body.Children)
+            if (child is VisualElement v && v != _card) v.IsVisible = !landscape;
+        Body.Padding = landscape ? new Thickness(8, 4) : new Thickness(16, 0, 16, 24);
+        _view.MaxSceneHeight = landscape ? height - 16 : double.PositiveInfinity;
+    }
 
     public GabinetePage() : base("Gabinete", "Menu")
     {
@@ -60,7 +72,7 @@ public sealed class GabinetePage : LivePage
         _styleChips.Add(names);
         _styleChips.Add(rpm);
         Body.Add(_styleChips);
-        Body.Add(Ui.Card(_view, 4));
+        Body.Add(_card = Ui.Card(_view, 4));
         Body.Add(Ui.Section("Resumo do ar", Ui.Teal));
         Body.Add(Ui.Card(_sum, 14, Ui.Teal));
         Body.Add(Ui.Section("Peça", Ui.Accent));

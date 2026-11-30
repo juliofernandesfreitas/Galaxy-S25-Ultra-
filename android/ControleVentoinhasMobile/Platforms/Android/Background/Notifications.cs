@@ -51,10 +51,14 @@ static class Notifications
         try { NotificationManagerCompat.From(ctx).Notify(_next++, n); } catch { } // sem permissão: ignora
     }
 
-    public static Notification Monitor(Context ctx, string title, string text)
+    public static Notification Monitor(Context ctx, string title, string text, bool live = false)
     {
         EnsureChannels(ctx);
+        // Android 16 / One UI 8: "atualização ao vivo" promovida = aparece na Now Bar da tela de bloqueio
+        var extras = new Bundle();
+        if (live) extras.PutBoolean("android.requestPromotedOngoing", true);
         return new NotificationCompat.Builder(ctx, ChannelMonitor)
+            .AddExtras(extras)
             .SetSmallIcon(Resource.Drawable.ic_stat_fan)
             .SetContentTitle(title)
             .SetContentText(text)

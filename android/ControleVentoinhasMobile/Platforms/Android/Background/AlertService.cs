@@ -79,7 +79,7 @@ public class AlertService : Service
         try
         {
             var nm = (NotificationManager)GetSystemService(NotificationService)!;
-            nm.Notify(Notifications.MonitorId, Notifications.Monitor(this, title, text));
+            nm.Notify(Notifications.MonitorId, Notifications.Monitor(this, title, text, live: ConnectionStore.PersistentTemps && text0 == null));
         }
         catch { }
     }
