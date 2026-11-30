@@ -17,7 +17,7 @@ public sealed class ChassisView : GraphicsView, IDrawable
     readonly MauiHudCanvas _canvas = new();
     IDispatcherTimer? _timer;
 
-    static readonly ScenePalette Palette = new()
+    internal static readonly ScenePalette Palette = new()
     {
         Dark = true,
         Surface = C(Ui.Surface), Surface2 = C(Ui.Surface2), Text = C(Ui.Text), SubText = C(Ui.SubText), Border = C(Ui.Border),
@@ -70,7 +70,13 @@ public sealed class ChassisView : GraphicsView, IDrawable
 
     public void Update(StatusDto s)
     {
-        var d = _data;
+        Fill(_data, s);
+        if (_timer == null) Invalidate();
+    }
+
+    /// <summary>Passa as leituras do PC para os dados do desenho (2D e 3D usam os mesmos).</summary>
+    internal static void Fill(ChassisData d, StatusDto s)
+    {
         var hw = s.Hardware;
         d.CpuName = Shorten(hw?.Cpu) ?? "Processador";
         d.GpuName = Shorten(hw?.Gpu) ?? "Placa de vídeo";
@@ -88,7 +94,6 @@ public sealed class ChassisView : GraphicsView, IDrawable
         d.SsdName = disk?.Name ?? "";
         d.Air = AirflowModel.Compute(s.Case ?? CaseSetup.Default(),
             roles.Select(x => (x.f.Name, x.f.Rpm, x.role is "cpu" or "gpu")), d.CpuW, d.GpuW);
-        if (_timer == null) Invalidate();
     }
 
     static string? Shorten(string? name)

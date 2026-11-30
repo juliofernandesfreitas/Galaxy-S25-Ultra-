@@ -19,5 +19,6 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("alertas", typeof(AlertsPage));
         Routing.RegisterRoute("ligar", typeof(PowerPage));
         Routing.RegisterRoute("pcs", typeof(PcsPage));
+        Routing.RegisterRoute("gabinete", typeof(GabinetePage));
     }
 }

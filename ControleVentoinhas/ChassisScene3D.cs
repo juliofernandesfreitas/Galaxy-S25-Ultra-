@@ -112,6 +112,7 @@ public sealed class ChassisScene3D
         public Vector3 Pos, Vel, Dir;
         public float Age, Temp, Radius, Out, Speed0;
         public short Nozzle;
+        public int Seq;             // ordem de saída do bico (lufadas seguidas viram um fio contínuo)
         public byte Phase;          // 0 = chegando por fora, 1 = dentro, 2 = saiu
         public bool Leak, Alive;
     }
@@ -127,6 +128,7 @@ public sealed class ChassisScene3D
         public SmokeSource Src = null!;
         public Vector3 Start, Target, Entry;
         public float Rate, Acc, Flux;
+        public int Seq;
     }
     /// <summary>Máximo de lufadas de fumaça (PC 2400; no celular dá para baixar).</summary>
     public int PuffMax { get; init; } = 2800;
@@ -204,7 +206,7 @@ public sealed class ChassisScene3D
             Vector3 Face(Vector3 near) => src.Faces.OrderBy(f => Vector3.DistanceSquared(f, near)).First();
             if (!src.Leak && src.Inward.X < -0.5f)
             {
-                foreach (var (glass, count) in new[] { (true, 5), (false, 2) })
+                foreach (var (glass, count) in new[] { (true, 9), (false, 3) })
                 {
                     var outward = Vector3.Normalize(new Vector3(1, -0.08f, glass ? 0.6f : -0.6f));
                     for (int k = 0; k < count; k++)
@@ -222,7 +224,7 @@ public sealed class ChassisScene3D
             }
             else
             {
-                int count = src.Leak ? 1 : 5;
+                int count = src.Leak ? 1 : 8;
                 var outward = -src.Inward;
                 for (int k = 0; k < count; k++)
                 {
@@ -236,7 +238,7 @@ public sealed class ChassisScene3D
             }
         }
         // Lufadas por segundo (simulado) de cada bico: cada tubo de fumaça fica contínuo
-        foreach (var nz in _nozzles) nz.Rate = nz.Src.Leak ? 70 : 170;
+        foreach (var nz in _nozzles) nz.Rate = nz.Src.Leak ? 60 : 105;
         static int Side(Vector3 q) => q.X < 1 ? 0 : q.X > CaseFluid.LX - 1 ? 1 : q.Y < 1 ? 2 : 3;
     }
 
@@ -250,7 +252,7 @@ public sealed class ChassisScene3D
         var jitter = RndDir() * 1.5f;
         _puffs[slot] = new Puff
         {
-            Pos = nz.Start + jitter, Nozzle = (short)nzId, Phase = 0, Leak = nz.Src.Leak, Alive = true,
+            Pos = nz.Start + jitter, Nozzle = (short)nzId, Seq = nz.Seq++, Phase = 0, Leak = nz.Src.Leak, Alive = true,
             Age = 0, Temp = fl.Ambient, Radius = 6, Out = 0,
         };
     }
@@ -282,7 +284,7 @@ public sealed class ChassisScene3D
                     q.Pos += q.Vel * dt;
                     // O tubo afina chegando (o ar converge) e treme um pouco
                     q.Radius = (q.Leak ? 7 : 3) + Math.Min(r, 280) * 0.045f;
-                    q.Pos += Turb(q.Pos * 1.3f, _simT * 1.5f) * (dt * (12 + Math.Min(r, 200) * 0.14f));
+                    q.Pos += Turb(q.Pos * 1.3f, _simT * 1.5f) * (dt * (q.Leak ? 4 : 12 + Math.Min(r, 200) * 0.14f));
                     if (r < Math.Max(5, sp * dt * 1.5f)) { q.Phase = 1; q.Pos = nz.Entry + nz.Src.Inward * 3 + RndDir() * 3; q.Radius = 7; }
                     break;
                 }
@@ -1328,26 +1330,102 @@ public sealed class ChassisScene3D
         return SmokeStops[^1].c;
     }
 
+    /// <summary>Arredonda uma linha (um passo de Chaikin): tira os "bicos" entre os pontos.</summary>
+    static float[] Chaikin(float[] p)
+    {
+        int n = p.Length / 2;
+        if (n < 3) return p;
+        var o = new float[(2 * (n - 1)) * 2 + 4];
+        int w = 0;
+        o[w++] = p[0]; o[w++] = p[1];
+        for (int i = 0; i < n - 1; i++)
+        {
+            float x0 = p[2 * i], y0 = p[2 * i + 1], x1 = p[2 * i + 2], y1 = p[2 * i + 3];
+            o[w++] = 0.75f * x0 + 0.25f * x1; o[w++] = 0.75f * y0 + 0.25f * y1;
+            o[w++] = 0.25f * x0 + 0.75f * x1; o[w++] = 0.25f * y0 + 0.75f * y1;
+        }
+        o[w++] = p[^2]; o[w++] = p[^1];
+        return o;
+    }
+
     void DrawFlowCfd(CaseFluid fl, ScenePalette p)
     {
         PrimeSmoke(fl);
-        for (int i = 0; i < _puffs.Length; i++)
+        var white = new Rgba(255, 255, 255);
+        float Fade(in Puff q)
         {
-            var q = _puffs[i];
-            if (!q.Alive) continue;
-            // Aparece e some devagar; fora, depois de sair, vai se desfazendo
             float a = Math.Min(1, q.Age / 0.05f);
             if (q.Phase == 2) a *= Math.Clamp(1 - q.Out / 380, 0, 1);
             if (q.Phase == 1 && q.Age > PuffLife * 2) a *= Math.Clamp(1 - (q.Age - PuffLife * 2) / (PuffLife * 0.4f), 0, 1);
             if (q.Phase == 0) a *= Math.Clamp(q.Age / 0.25f, 0, 1);
+            return a;
+        }
+
+        // 1) Névoa: cada lufada é uma mancha macia (dá o volume da fumaça)
+        for (int i = 0; i < _puffs.Length; i++)
+        {
+            var q = _puffs[i];
+            if (!q.Alive) continue;
+            float a = Fade(q);
             if (a <= 0.01f) continue;
             var col = SmokeColor(q.Temp, fl.Ambient);
-            // Dentro do vidro mais leve (para ver as peças); jatos de fora mais densos, como no túnel de vento
-            float alpha = (q.Leak ? 0.045f : q.Phase == 1 ? 0.085f : q.Phase == 2 ? 0.2f : 0.10f) * a;
-            // Cada lufada tem um tom um pouco diferente (textura de fumaça)
+            float alpha = (q.Leak ? 0.03f : q.Phase == 1 ? 0.045f : q.Phase == 2 ? 0.17f : 0.05f) * a;
             float tone = 0.75f + 0.5f * ((i * 0.6180339f) % 1f);
-            Glow3(q.Pos, q.Radius * 1.35f, col.Alpha(Math.Min(1, alpha * tone)), 0.15f);
-            if (q.Phase != 1 && (i % 3) == 0) Glow3(q.Pos, q.Radius * 0.5f, Rgba.Mix(col, new Rgba(255, 255, 255), 0.45f).Alpha(Math.Min(1, alpha * 1.6f)), 0.16f);
+            Glow3(q.Pos, q.Radius * (q.Phase == 2 ? 1.45f : 1.2f), col.Alpha(Math.Min(1, alpha * tone)), 0.15f);
+        }
+
+        // 2) Fios: as lufadas de um mesmo bico, em ordem de saída, ligadas numa linha macia
+        //    (a "linha de emissão" do túnel de vento: mostra o caminho, as esteiras e os redemoinhos)
+        var byNozzle = new List<int>[_nozzles.Count];
+        for (int i = 0; i < _puffs.Length; i++)
+        {
+            if (!_puffs[i].Alive || _puffs[i].Nozzle >= _nozzles.Count) continue;
+            (byNozzle[_puffs[i].Nozzle] ??= new List<int>()).Add(i);
+        }
+        var run = new List<int>();
+        void Flush()
+        {
+            if (run.Count >= 2)
+                for (int s0 = 0; s0 < run.Count - 1; s0 += 5)
+                {
+                    int s1 = Math.Min(run.Count - 1, s0 + 5);
+                    var raw = new float[(s1 - s0 + 1) * 2];
+                    for (int k = s0; k <= s1; k++) { var pr = Pr(_puffs[run[k]].Pos); raw[(k - s0) * 2] = pr.x; raw[(k - s0) * 2 + 1] = pr.y; }
+                    var xy = Chaikin(raw);
+                    var m = _puffs[run[(s0 + s1) / 2]];
+                    float a = Fade(m);
+                    if (a <= 0.02f) continue;
+                    var col = SmokeColor(m.Temp, fl.Ambient);
+                    float sc = Pr(m.Pos).s;
+                    float wide = m.Radius * 1.5f * sc, mid = m.Radius * 0.55f * sc, core = Math.Max(0.5f, (m.Phase == 2 ? 1.1f : 0.8f) * sc / _k);
+                    float k0 = m.Leak ? 0.5f : m.Phase == 1 ? 0.7f : 1f;
+                    bool inside = m.Phase == 1;
+                    Add(Cam(m.Pos).Z + 0.2f, c =>
+                    {
+                        c.StrokePolyline(xy, col.Alpha(0.05f * a * k0), wide);
+                        c.StrokePolyline(xy, col.Alpha(0.13f * a * k0), mid);
+                        if (!inside) c.StrokePolyline(xy, Rgba.Mix(col, white, 0.4f).Alpha(0.5f * a * k0), core);
+                    });
+                }
+            run.Clear();
+        }
+        foreach (var list in byNozzle)
+        {
+            if (list == null) continue;
+            list.RemoveAll(i => _puffs[i].Phase == 2);      // a nuvem que sai é só volume (sem fios)
+            list.Sort((x, y) => _puffs[y].Seq.CompareTo(_puffs[x].Seq));
+            for (int n = 0; n < list.Count; n++)
+            {
+                if (run.Count > 0)
+                {
+                    var prev = _puffs[run[^1]]; var cur = _puffs[list[n]];
+                    // Quebra o fio onde faltam lufadas, onde ele "pula" (fresta → ventoinha) ou muda de fase
+                    float gap = prev.Phase == 0 ? 12 + 2.2f * prev.Radius : 9 + 1.1f * prev.Radius;
+                    if (prev.Seq - cur.Seq > 2 || prev.Phase != cur.Phase || Vector3.Distance(prev.Pos, cur.Pos) > gap) Flush();
+                }
+                run.Add(list[n]);
+            }
+            Flush();
         }
 
         // Redemoinhos (vórtices): anel fino girando em volta do eixo de rotação do ar
