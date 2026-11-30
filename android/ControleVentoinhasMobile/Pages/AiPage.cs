@@ -137,6 +137,9 @@ public sealed class AiPage : LivePage
         _text.TextColor = s.Error != null ? Ui.Danger : Ui.Text;
         var sug = _hideSuggestion || s.Suggestion?.Applied == true ? null : s.Suggestion;
         _fansBox.IsVisible = _applyRow.IsVisible = sug != null && sug.Fans.Count > 0;
+        // Refaz a lista só quando a sugestão muda (antes era a cada 2 s, com travadinhas na rolagem)
+        string key = sug == null ? "" : sug.Name + "#" + string.Join("|", sug.Fans.Select(f => f.Name + "=" + f.Summary + "=" + f.Reason));
+        if (!ListChanged(_fans, key)) return;
         _fans.Clear();
         if (sug == null) return;
         _fans.Add(new Label { Text = sug.Name, FontFamily = Ui.FontHudBold, FontSize = 16, TextColor = Ui.Teal, Margin = new Thickness(0, 4) });

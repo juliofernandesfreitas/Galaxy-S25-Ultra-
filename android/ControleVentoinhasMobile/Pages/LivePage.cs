@@ -63,6 +63,7 @@ public abstract class LivePage : ContentPage
     readonly Grid _overlay = new() { IsVisible = false };
     MenuView? _menu;
     BoxView? _scrim;
+    int _menuAnim;
 
     protected bool MenuOpen => _overlay.IsVisible;
 
@@ -92,16 +93,47 @@ public abstract class LivePage : ContentPage
             _overlay.Add(_scrim);
             _overlay.Add(_menu);
         }
+        int gen = ++_menuAnim;
         _menu.Render();
-        _overlay.IsVisible = true;
-        await Task.WhenAll(_menu.TranslateToAsync(0, 0, 200, Easing.CubicOut), _scrim!.FadeToAsync(1, 200));
+        if (!_overlay.IsVisible)
+        {
+            _menu.TranslationX = -MenuView.MenuWidth;
+            _scrim!.Opacity = 0;
+            _overlay.IsVisible = true;
+            // Deixa o Android medir o menu antes de começar, para o primeiro quadro da animação não engasgar
+            await FrameClock.NextFramesAsync(2);
+            if (gen != _menuAnim) return;
+        }
+        await SlideMenuAsync(gen, open: true);
     }
 
     public async Task CloseMenuAsync()
     {
         if (_menu == null || !_overlay.IsVisible) return;
-        await Task.WhenAll(_menu.TranslateToAsync(-MenuView.MenuWidth, 0, 160, Easing.CubicIn), _scrim!.FadeToAsync(0, 160));
-        _overlay.IsVisible = false;
+        int gen = ++_menuAnim;
+        await SlideMenuAsync(gen, open: false);
+        if (gen == _menuAnim) _overlay.IsVisible = false;
+    }
+
+    /// <summary>
+    /// Desliza o menu no ritmo da tela (120 fps), a partir de onde ele está (abrir e fechar no meio do caminho
+    /// não dá tranco). Antes era TranslateTo/FadeTo do MAUI, que mede o tempo em milissegundos grossos.
+    /// </summary>
+    Task SlideMenuAsync(int gen, bool open)
+    {
+        var menu = _menu!;
+        var scrim = _scrim!;
+        float w = (float)MenuView.MenuWidth;
+        float from = (float)menu.TranslationX, to = open ? 0 : -w;
+        float scrimFrom = (float)scrim.Opacity, scrimTo = open ? 1 : 0;
+        float share = Math.Clamp(Math.Abs(to - from) / w, 0.3f, 1);
+        HighFrameRate.SetAnimating(menu, true);
+        return Motion.Run((open ? 0.24f : 0.19f) * share, Ease.OutCubic, k =>
+        {
+            menu.TranslationX = from + (to - from) * k;
+            scrim.Opacity = scrimFrom + (scrimTo - scrimFrom) * k;
+            if (k >= 1) HighFrameRate.SetAnimating(menu, false);
+        }, () => gen == _menuAnim);
     }
 
     protected override bool OnBackButtonPressed()
@@ -243,8 +275,35 @@ public abstract class LivePage : ContentPage
         _ => ex.Message
     };
 
-    protected void SetNotice(string? text) =>
+    string? _noticeText, _bannerKey = "";
+
+    protected void SetNotice(string? text)
+    {
+        if (text == _noticeText) return; // mesmo aviso: não refaz as views (cada troca refaz o layout da tela)
+        _noticeText = text;
         _notice.Content = text == null ? null : new ContentView { Margin = new Thickness(0, 4, 0, 6), Content = Ui.Card(Ui.Sub(text), 12, Ui.Warn) };
+    }
+
+    /// <summary>Troca a faixa de alerta só quando o texto muda.</summary>
+    void SetBanner(string? key, Func<View>? make)
+    {
+        if (key == _bannerKey) return;
+        _bannerKey = key;
+        _banner.Content = make?.Invoke();
+    }
+
+    readonly Dictionary<VisualElement, string> _listKeys = new();
+
+    /// <summary>
+    /// A lista precisa ser refeita? Só quando o conteúdo mudou: refazer views a cada consulta (2 a 6 s)
+    /// refazia o layout da tela inteira e dava travadinhas na rolagem.
+    /// </summary>
+    protected bool ListChanged(VisualElement list, string key)
+    {
+        if (_listKeys.TryGetValue(list, out var old) && old == key) return false;
+        _listKeys[list] = key;
+        return true;
+    }
 
     void OnChanged()
     {
@@ -272,13 +331,16 @@ public abstract class LivePage : ContentPage
         _pill.TextColor = s?.Paused == true ? Ui.Warn : Ui.Accent;
 
         if (s?.SafetyActive == true)
-            _banner.Content = Ui.Banner("⚠ Modo de segurança: temperatura alta, ventoinhas no máximo.");
+            SetBanner("safety", () => Ui.Banner("⚠ Modo de segurança: temperatura alta, ventoinhas no máximo."));
         else if (s?.Fans.FirstOrDefault(f => f.Alert) is { } stopped)
-            _banner.Content = Ui.Banner($"⚠ Alerta em {stopped.Name}: {stopped.Status}");
+        {
+            string text = $"⚠ Alerta em {stopped.Name}: {stopped.Status}";
+            SetBanner("fan:" + text, () => Ui.Banner(text));
+        }
         else if (live.State == LinkState.Offline && live.LastError is { } err)
-            _banner.Content = new ContentView { Margin = new Thickness(0, 0, 0, 8), Content = Ui.Card(Ui.Sub("Sem conexão com o PC. Tentando de novo… (" + err + ")"), padding: 12, accent: Ui.Danger) };
+            SetBanner("off:" + err, () => new ContentView { Margin = new Thickness(0, 0, 0, 8), Content = Ui.Card(Ui.Sub("Sem conexão com o PC. Tentando de novo… (" + err + ")"), padding: 12, accent: Ui.Danger) });
         else
-            _banner.Content = null;
+            SetBanner(null, null);
 
         if (MenuOpen) _menu?.Render();
         if (s != null) Render(s);

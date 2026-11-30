@@ -43,6 +43,38 @@ public interface IHudCanvas
     {
         for (int k = 4; k >= 1; k--) { float f = k / 4f; FillCircle(cx, cy, Math.Max(rx, ry) * f, Rgba.Mix(inner, outer, f).Alpha(inner.A / 255f * 0.35f)); }
     }
+
+    // ---- Caminhos rápidos (o gabinete 3D desenha centenas de peças por quadro). Quem não tiver usa o jeito simples. ----
+
+    /// <summary>Pixels da tela por unidade da cena (o "filme" do ar sai nesta resolução).</summary>
+    float PixelScale => 2;
+    /// <summary>Polígono sem precisar de um array novo.</summary>
+    void FillPoly(ReadOnlySpan<float> xy, Rgba c) => FillPolygon(xy.ToArray(), c);
+    /// <summary>Polígono com degradê linear, sem array novo.</summary>
+    void FillPolyLinear(ReadOnlySpan<float> xy, float x1, float y1, Rgba c1, float x2, float y2, Rgba c2) => FillPolygonLinear(xy.ToArray(), x1, y1, c1, x2, y2, c2);
+    /// <summary>Linha com vários pontos (closed = volta ao primeiro: contorno de polígono).</summary>
+    void Polyline(ReadOnlySpan<float> xy, Rgba c, float width, bool closed)
+    {
+        if (xy.Length < 4) return;
+        if (!closed) { StrokePolyline(xy.ToArray(), c, width); return; }
+        var a = new float[xy.Length + 2];
+        xy.CopyTo(a); a[^2] = xy[0]; a[^1] = xy[1];
+        StrokePolyline(a, c, width);
+    }
+    /// <summary>Vários segmentos soltos (x0, y0, x1, y1, ...) de uma vez, mesma cor e largura.</summary>
+    void Lines(ReadOnlySpan<float> segs, Rgba c, float width)
+    {
+        for (int i = 0; i + 3 < segs.Length; i += 4) Line(segs[i], segs[i + 1], segs[i + 2], segs[i + 3], c, width);
+    }
+    /// <summary>Vários círculos cheios (x, y, r, x, y, r, ...) da mesma cor de uma vez.</summary>
+    void Circles(ReadOnlySpan<float> xyr, Rgba c)
+    {
+        for (int i = 0; i + 2 < xyr.Length; i += 3) FillCircle(xyr[i], xyr[i + 1], xyr[i + 2], c);
+    }
+    /// <summary>Imagem pronta (o ar desenhado pelo <see cref="AirRaster"/>), esticada em (x, y, w, h) da cena.</summary>
+    void DrawImage(AirImage img, float x, float y, float w, float h) { }
+    /// <summary>Formato dos pixels que o <see cref="DrawImage"/> quer: cor já multiplicada pelo alfa? R e B trocados (Android)?</summary>
+    (bool premultiplied, bool swapRB) ImageFormat => (false, false);
 }
 
 /// <summary>Cores do tema (cada lado preenche com as suas).</summary>
@@ -151,7 +183,7 @@ public sealed class ChassisScene
 
         if (View == 1) DrawHeat(c, d, p);
 
-        var paths = BuildPaths(air);
+        var paths = Paths(air);
         if (View == 0) DrawFlows(c, paths, air, p);
         if (View == 2) DrawDust(c, paths, air, p);
 
@@ -184,7 +216,7 @@ public sealed class ChassisScene
     void DrawShell(IHudCanvas c, Rgba body, ScenePalette p)
     {
         // Pés
-        foreach (var u in new[] { 0.08f, 0.86f })
+        foreach (var u in Feet)
             c.FillRound(U(u), Y1 - 2, CW * 0.08f, 7, 2, Rgba.Mix(p.Surface2, p.Slate, 0.35f));
         c.FillRound(X0, Y0, CW, CH, 6, body);
         c.StrokeRound(X0, Y0, CW, CH, 6, p.Slate.Alpha(0.55f), 1.6f);
@@ -210,10 +242,13 @@ public sealed class ChassisScene
         for (int k = 0; k < 6; k++) c.Line(X0 + 3, V(0.47f + k * 0.035f), X0 + 11, V(0.47f + k * 0.035f), p.Slate.Alpha(0.35f), 1.4f);
     }
 
+    static readonly float[] Feet = { 0.08f, 0.86f };
+    static readonly Rgba[] RgbStops = { new(56, 189, 248), new(45, 212, 191), new(16, 185, 129), new(250, 204, 21), new(251, 146, 60), new(96, 165, 250) };
+
     /// <summary>Cor "RGB" sem rosa nem roxo (gira pela paleta).</summary>
     internal static Rgba RgbAt(float t)
     {
-        var stops = new[] { new Rgba(56, 189, 248), new Rgba(45, 212, 191), new Rgba(16, 185, 129), new Rgba(250, 204, 21), new Rgba(251, 146, 60), new Rgba(96, 165, 250) };
+        var stops = RgbStops; // fixo: antes um vetor novo a cada chamada (dezenas por quadro)
         t = ((t % 1f) + 1f) % 1f * stops.Length;
         int i = (int)t;
         return Rgba.Mix(stops[i % stops.Length], stops[(i + 1) % stops.Length], t - i);
@@ -517,6 +552,20 @@ public sealed class ChassisScene
         return new FlowPath { X = xs.ToArray(), Y = ys.ToArray(), Cum = cum, Len = cum[^1], Cfm = cfm, Leak = leak, Slot = slot };
     }
 
+    List<FlowPath>? _paths;
+    AirflowResult? _pathsAir;
+    (float, float, float, float) _pathsGeo;
+
+    /// <summary>Caminhos do ar: só mudam com uma leitura nova ou outro tamanho (antes eram refeitos a cada quadro).</summary>
+    List<FlowPath> Paths(AirflowResult? air)
+    {
+        var geo = (X0, X1, Y0, Y1);
+        if (_paths != null && ReferenceEquals(air, _pathsAir) && geo == _pathsGeo) return _paths;
+        _pathsAir = air;
+        _pathsGeo = geo;
+        return _paths = BuildPaths(air);
+    }
+
     List<FlowPath> BuildPaths(AirflowResult? air)
     {
         var list = new List<FlowPath>();
@@ -673,18 +722,23 @@ public sealed class ChassisScene
     }
 
     /// <summary>Escala de cor da temperatura (sem roxo nem rosa): azul, ciano, verde, amarelo, laranja, vermelho.</summary>
+    static readonly (float at, Rgba c)[] HeatStops =
+    {
+        (0f, new Rgba(37, 99, 235)), (0.22f, new Rgba(56, 189, 248)), (0.42f, new Rgba(16, 185, 129)),
+        (0.62f, new Rgba(250, 204, 21)), (0.80f, new Rgba(251, 146, 60)), (1f, new Rgba(239, 68, 68)),
+    };
+
     internal static Rgba HeatColor(float t)
     {
         float x = Math.Clamp((t - 22f) / (85f - 22f), 0, 1);
-        var stops = new (float at, Rgba c)[]
-        {
-            (0f, new Rgba(37, 99, 235)), (0.22f, new Rgba(56, 189, 248)), (0.42f, new Rgba(16, 185, 129)),
-            (0.62f, new Rgba(250, 204, 21)), (0.80f, new Rgba(251, 146, 60)), (1f, new Rgba(239, 68, 68)),
-        };
+        var stops = HeatStops; // fixo: antes um vetor novo por célula (quase mil por quadro)
         for (int i = 1; i < stops.Length; i++)
             if (x <= stops[i].at) return Rgba.Mix(stops[i - 1].c, stops[i].c, (x - stops[i - 1].at) / (stops[i].at - stops[i - 1].at));
         return stops[^1].c;
     }
+
+    Rgba?[]? _heatCells;
+    (AirflowResult?, float?, float?, float?, float?, bool, float, float, float, float) _heatKey;
 
     void DrawHeat(IHudCanvas c, ChassisData d, ScenePalette p)
     {
@@ -692,16 +746,29 @@ public sealed class ChassisScene
         float ix0 = X0 + 5, iy0 = Y0 + 5, ix1 = X1 - 5, iy1 = Y1 - 5;
         int cols = (int)((ix1 - ix0) / cell), rows = (int)((iy1 - iy0) / cell);
         float ox = ix0 + (ix1 - ix0 - cols * cell) / 2, oy = iy0 + (iy1 - iy0 - rows * cell) / 2;
+        // A cor de cada célula só muda com uma leitura nova: calcula uma vez e guarda (só o brilho anda)
+        var key = (d.Air, d.CpuT, d.GpuT, d.BoardT, d.SsdT, d.HasGpu, X0, X1, Y0, Y1);
+        if (_heatCells == null || _heatCells.Length != rows * cols || !_heatKey.Equals(key))
+        {
+            _heatKey = key;
+            _heatCells = new Rgba?[rows * cols];
+            for (int j = 0; j < rows; j++)
+                for (int i = 0; i < cols; i++)
+                {
+                    float x = ox + i * cell, y = oy + j * cell;
+                    float u = (x + cell / 2 - X0) / CW, v = (y + cell / 2 - Y0) / CH;
+                    if (u >= PsuBox.u0 && u <= PsuBox.u1 && v >= PsuBox.v0 && v <= PsuBox.v1) continue;
+                    _heatCells[j * cols + i] = HeatColor(FieldAt(u, v, d, d.Air));
+                }
+        }
         for (int j = 0; j < rows; j++)
             for (int i = 0; i < cols; i++)
             {
+                if (_heatCells[j * cols + i] is not { } col) continue;
                 float x = ox + i * cell, y = oy + j * cell;
-                float u = (x + cell / 2 - X0) / CW, v = (y + cell / 2 - Y0) / CH;
-                if (u >= PsuBox.u0 && u <= PsuBox.u1 && v >= PsuBox.v0 && v <= PsuBox.v1) continue;
-                float temp = FieldAt(u, v, d, d.Air);
                 float shimmer = 0.5f + 0.5f * MathF.Sin(_t * 1.6f + i * 0.55f + j * 0.83f);
                 float a = (p.Dark ? 0.42f : 0.55f) + 0.12f * shimmer;
-                c.FillRect(x + gap / 2, y + gap / 2, cell - gap, cell - gap, HeatColor(temp).Alpha(a));
+                c.FillRect(x + gap / 2, y + gap / 2, cell - gap, cell - gap, col.Alpha(a));
             }
         // Ar quente subindo da placa de vídeo e do processador
         foreach (var (b, temp) in new[] { (GpuBox, d.GpuT), (CpuBox, d.CpuT) })

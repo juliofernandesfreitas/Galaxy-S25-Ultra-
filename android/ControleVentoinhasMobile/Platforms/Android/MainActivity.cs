@@ -29,7 +29,22 @@ public class MainActivity : MauiAppCompatActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        // Tela de 120 Hz: pede o modo com mais Hz para o app (animações no ritmo da tela, ver FrameClock)
+        HighFrameRate.Apply(this);
+        HighFrameRate.Watch(this);
         HandleIntent(Intent);
+    }
+
+    protected override void OnResume()
+    {
+        base.OnResume();
+        HighFrameRate.Apply(this);
+    }
+
+    protected override void OnDestroy()
+    {
+        HighFrameRate.Unwatch(this);
+        base.OnDestroy();
     }
 
     protected override void OnNewIntent(Intent? intent)
