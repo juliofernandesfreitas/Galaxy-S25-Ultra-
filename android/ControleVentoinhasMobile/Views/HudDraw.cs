@@ -34,6 +34,7 @@ public static class Hud
         if (canvas is ScalingCanvas sc && sc.ParentCanvas is Microsoft.Maui.Graphics.Platform.PlatformCanvas pc
             && pc.Canvas is Android.Graphics.Canvas nc)
         {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             float dens = sc.GetScale();
             int save = nc.Save();
             try
@@ -46,7 +47,11 @@ public static class Hud
                 d.DrawHud(hud, r);
                 hud.End();
             }
-            finally { nc.RestoreToCount(save); }
+            finally
+            {
+                nc.RestoreToCount(save);
+                FrameClock.AddDrawTicks(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+            }
             return;
         }
 #endif

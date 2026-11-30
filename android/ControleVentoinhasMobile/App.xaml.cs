@@ -5,7 +5,11 @@ namespace ControleVentoinhasMobile;
 
 public partial class App : Application
 {
-    public App() => InitializeComponent();
+    public App()
+    {
+        CrashLog.Install();
+        InitializeComponent();
+    }
 
     protected override Window CreateWindow(IActivationState? activationState)
     {
@@ -15,18 +19,26 @@ public partial class App : Application
         DeviceDisplay.Current.KeepScreenOn = ConnectionStore.KeepScreenOn;
         AppUpdater.OnStart();
         BackgroundMonitor.Sync();
-        return new Window(start);
+        var window = new Window(start);
+        // Depois que a tela abrir: relatório do último fechamento por erro, se houver
+        window.Created += (_, _) => window.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1.5), () =>
+        {
+            if (window.Page is { } p) _ = CrashLog.OfferAsync(p);
+        });
+        return window;
     }
 
     protected override void OnSleep()
     {
         // Com os alertas em segundo plano ligados, a conexão continua (o serviço do Android segura o app)
         if (!ConnectionStore.BackgroundWanted) LiveService.Instance.Stop();
+        else LiveService.Instance.Background = true;   // só alertas: 1 leitura a cada 5 s
         AppUpdater.OnSleep();
     }
 
     protected override void OnResume()
     {
+        LiveService.Instance.Background = false;
         AppUpdater.OnResume();
         BackgroundMonitor.Sync();
         if (ConnectionStore.HasPc && Windows.FirstOrDefault()?.Page is Shell && !LiveService.Instance.Running)

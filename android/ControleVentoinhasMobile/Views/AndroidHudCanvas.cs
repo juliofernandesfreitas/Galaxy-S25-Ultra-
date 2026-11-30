@@ -49,6 +49,17 @@ sealed class AndroidHudCanvas : IHudCanvas, IDisposable
     /// <summary>Começa um quadro. pixelScale = pixels da tela por unidade da cena.</summary>
     public void Begin(ACanvas c, float pixelScale)
     {
+        if (_vividVer != VividColors.Version || _vivid != VividColors.Active)
+        {
+            // Ligou/desligou as cores vivas: refaz pincéis e degradês
+            _vividVer = VividColors.Version;
+            _vivid = VividColors.Active;
+            _fillColor = _strokeColor = _textColor = 1;
+            foreach (var g in _linear.Values) g.Dispose();
+            foreach (var g in _radial.Values) g.Dispose();
+            _linear.Clear();
+            _radial.Clear();
+        }
         _c = c;
         _px = pixelScale;
     }
@@ -60,19 +71,44 @@ sealed class AndroidHudCanvas : IHudCanvas, IDisposable
         if (_radial.Count > 64) { foreach (var g in _radial.Values) g.Dispose(); _radial.Clear(); }
     }
 
+    bool _vivid;
+    int _vividVer = -1;
+    static ColorSpace? _p3;
+    static readonly Dictionary<int, long> _p3Cache = new();
+
+    /// <summary>Mesma cor lida como Display P3 (mais saturada na tela do S25), guardada por cor.</summary>
+    static long P3(int argb)
+    {
+        if (_p3Cache.TryGetValue(argb, out var v)) return v;
+        if (_p3Cache.Count > 4096) _p3Cache.Clear();
+        _p3 ??= ColorSpace.Get(ColorSpace.Named.DisplayP3!);
+        // "Color long" do Android: R, G, B em meia precisão, alfa em 10 bits e o número do espaço de cor
+        static ulong H(int c) => BitConverter.HalfToUInt16Bits((Half)(c / 255f));
+        ulong a10 = (ulong)Math.Round(((argb >> 24) & 255) / 255.0 * 1023);
+        v = (long)(H((argb >> 16) & 255) << 48 | H((argb >> 8) & 255) << 32 | H(argb & 255) << 16 | a10 << 6 | (ulong)(uint)(_p3!.Id & 63));
+        _p3Cache[argb] = v;
+        return v;
+    }
+
+    void SetColor(APaint p, int argb)
+    {
+        if (_vivid) p.SetColor(P3(argb));
+        else p.Color = new AColor(argb);
+    }
+
     static int Argb(Rgba c) => c.A << 24 | c.R << 16 | c.G << 8 | c.B;
 
     APaint Fill(Rgba c)
     {
         int v = Argb(c);
-        if (v != _fillColor) { _fill.Color = new AColor(v); _fillColor = v; }
+        if (v != _fillColor) { SetColor(_fill, v); _fillColor = v; }
         return _fill;
     }
 
     APaint Stroke(Rgba c, float width)
     {
         int v = Argb(c);
-        if (v != _strokeColor) { _stroke.Color = new AColor(v); _strokeColor = v; }
+        if (v != _strokeColor) { SetColor(_stroke, v); _strokeColor = v; }
         width = Math.Max(0.6f / _px, width);      // pelo menos ~0,6 pixel (igual ao PC)
         if (width != _strokeW) { _stroke.StrokeWidth = width; _strokeW = width; }
         return _stroke;
@@ -138,7 +174,8 @@ sealed class AndroidHudCanvas : IHudCanvas, IDisposable
     {
         if (rx <= 0 || ry <= 0) return;
         if (!_radial.TryGetValue((inner, outer), out var g))
-            _radial[(inner, outer)] = g = new RadialGradient(0, 0, 1, new AColor(Argb(inner)), new AColor(Argb(outer)), Shader.TileMode.Clamp!);
+            _radial[(inner, outer)] = g = _vivid ? new RadialGradient(0, 0, 1, P3(Argb(inner)), P3(Argb(outer)), Shader.TileMode.Clamp!)
+                : new RadialGradient(0, 0, 1, new AColor(Argb(inner)), new AColor(Argb(outer)), Shader.TileMode.Clamp!);
         _m.Reset();
         _m.SetScale(rx, ry);
         _m.PostTranslate(cx, cy);
@@ -168,7 +205,8 @@ sealed class AndroidHudCanvas : IHudCanvas, IDisposable
         if (Math.Abs(dx) + Math.Abs(dy) < 0.2f) { FillPoly(xy, Rgba.Mix(c1, c2, 0.5f)); return; }
         // Degradê guardado de (0,0) a (1,0); a matriz leva esse eixo até (x1,y1) → (x2,y2)
         if (!_linear.TryGetValue((c1, c2), out var g))
-            _linear[(c1, c2)] = g = new LinearGradient(0, 0, 1, 0, new AColor(Argb(c1)), new AColor(Argb(c2)), Shader.TileMode.Clamp!);
+            _linear[(c1, c2)] = g = _vivid ? new LinearGradient(0, 0, 1, 0, P3(Argb(c1)), P3(Argb(c2)), Shader.TileMode.Clamp!)
+                : new LinearGradient(0, 0, 1, 0, new AColor(Argb(c1)), new AColor(Argb(c2)), Shader.TileMode.Clamp!);
         _m.Reset();
         _m.SetValues(Mat(dx, -dy, x1, dy, dx, y1));
         g.SetLocalMatrix(_m);
@@ -225,7 +263,8 @@ sealed class AndroidHudCanvas : IHudCanvas, IDisposable
         {
             (img.Native as IDisposable)?.Dispose();
             nat = new Native { W = img.W, H = img.H };
-            nat.Bmp = Bitmap.CreateBitmap(img.W, img.H, Bitmap.Config.Argb8888!)!;
+            nat.Bmp = _vivid ? Bitmap.CreateBitmap(img.W, img.H, Bitmap.Config.Argb8888!, true, _p3 ??= ColorSpace.Get(ColorSpace.Named.DisplayP3!)!)!
+                : Bitmap.CreateBitmap(img.W, img.H, Bitmap.Config.Argb8888!)!;
             nat.Buf = Java.Nio.ByteBuffer.AllocateDirect(img.W * img.H * 4)!;
             nat.Addr = JNIEnv.GetDirectBufferAddress(nat.Buf.Handle);
             img.Native = nat;
@@ -261,7 +300,7 @@ sealed class AndroidHudCanvas : IHudCanvas, IDisposable
     void TextStyle(Rgba c, float size, HudFont font)
     {
         int v = Argb(c);
-        if (v != _textColor) { _text.Color = new AColor(v); _textColor = v; }
+        if (v != _textColor) { SetColor(_text, v); _textColor = v; }
         if (size != _textSize) { _text.TextSize = size; _textSize = size; }
         if (font != _textFont)
         {

@@ -32,6 +32,8 @@ public class MainActivity : MauiAppCompatActivity
         // Tela de 120 Hz: pede o modo com mais Hz para o app (animações no ritmo da tela, ver FrameClock)
         HighFrameRate.Apply(this);
         HighFrameRate.Watch(this);
+        // Cores vivas: a janela usa a faixa de cor ampla (P3) da tela
+        ControleVentoinhasMobile.Views.VividColors.ApplyWindow(this);
         HandleIntent(Intent);
     }
 

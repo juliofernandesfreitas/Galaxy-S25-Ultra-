@@ -13,10 +13,11 @@ namespace ControleVentoinhasMobile.Views;
 public sealed class Chassis3DView : GraphicsView, IDrawable
 {
     const float BaseH = 440;
-    // Ar a 40% da resolução da tela (é macio; a placa de vídeo amplia de graça) e montado com 2 núcleos
+    // Ar a 55% da resolução da tela (é macio; a placa de vídeo amplia de graça). Aparelho de ponta (8 núcleos,
+    // como o Snapdragon do S25 Ultra) monta com 4 núcleos; os mais simples ficam com 2 e 40%.
     readonly ChassisScene3D _scene = new()
     {
-        CellMm = 25, PuffMax = 1100, AirResolution = 0.4f, AirThreads = Math.Clamp(Environment.ProcessorCount / 4, 1, 2),
+        CellMm = 25, PuffMax = 1100, AirResolution = Environment.ProcessorCount >= 8 ? 0.55f : 0.4f, AirThreads = Environment.ProcessorCount >= 8 ? 4 : Math.Clamp(Environment.ProcessorCount / 4, 1, 2),
     };
     readonly ChassisData _data = new();
     readonly MauiHudCanvas _canvas = new();
