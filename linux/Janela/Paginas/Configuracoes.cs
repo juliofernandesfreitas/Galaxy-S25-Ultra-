@@ -57,6 +57,13 @@ public sealed class PaginaConfiguracoes : Pagina
     readonly TextBlock _sobre = Hud.T("", 12.5, Hud.Text, wrap: true);
     readonly StackPanel _drivers = new() { Spacing = 4 };
     readonly StackPanel _notas = new() { Spacing = 6 };
+    // Atualização
+    readonly TextBlock _atuTexto = Hud.T("", 12.5, Hud.Text, wrap: true);
+    readonly Button _atuBtn = Hud.Btn("Atualizar", Icone.Tipo.Download, primary: true);
+    readonly Button _procurarBtn = Hud.Btn("Procurar agora", Icone.Tipo.Atualizar);
+    readonly BarraPct _atuBarra = new() { Color = Hud.Sky, Height = 5, IsVisible = false };
+    Func<Task>? _atuAcao;
+    bool _atuOcupado;
 
     bool _loading;
     string _qrPayload = "";
@@ -200,7 +207,24 @@ public sealed class PaginaConfiguracoes : Pagina
         github.Click += (_, _) => Hud.Open("https://github.com/juliofernandesfreitas/Galaxy-S25-Ultra-/releases");
         var sobre = new Cartao(Hud.Col(10,
             Hud.CardTitle("Sobre", "Central do PC para Linux", Hud.Lime),
-            _sobre, new TituloHud("Drivers que o Linux carregou", Hud.Lime), _drivers, new TituloHud("Para ler tudo", Hud.Warn), _notas, Hud.Row(8, github)), Hud.Lime);
+            _sobre, new TituloHud("Atualizações", Hud.Sky), _atuTexto, _atuBarra, Hud.Row(8, _atuBtn, _procurarBtn, github),
+            new TituloHud("Drivers que o Linux carregou", Hud.Lime), _drivers, new TituloHud("Para ler tudo", Hud.Warn), _notas), Hud.Lime);
+        _atuBtn.IsVisible = false;
+        _atuBtn.Click += async (_, _) =>
+        {
+            if (_atuAcao == null || _atuOcupado) return;
+            _atuOcupado = true; _atuBtn.IsEnabled = _procurarBtn.IsEnabled = false;
+            try { await _atuAcao(); }
+            finally { _atuOcupado = false; _atuBtn.IsEnabled = _procurarBtn.IsEnabled = true; }
+        };
+        _procurarBtn.Click += async (_, _) =>
+        {
+            _procurarBtn.IsEnabled = false;
+            _atuTexto.Text = "Procurando…";
+            var u = await Acao.Json(api => api.PostAsync<JsonElement>("/api/local/update/check"), silencioso: true);
+            _procurarBtn.IsEnabled = true;
+            MostrarAtualizacao(u);
+        };
 
         var esq = Hud.Col(14, leitura, aparencia, energia);
         var dir = Hud.Col(14, celular, ia, sobre);
@@ -241,6 +265,7 @@ public sealed class PaginaConfiguracoes : Pagina
         var p = await Acao.Pegar(api => api.GetAsync<PowerDto>("/api/power"), silencioso: true);
         if (p != null) Power(p);
         await Info();
+        if (!_atuOcupado) MostrarAtualizacao(await Acao.Json(api => api.GetAsync<JsonElement>("/api/local/update"), silencioso: true));
     }
 
     async Task Info()
@@ -415,21 +440,85 @@ public sealed class PaginaConfiguracoes : Pagina
         foreach (var n in notes) _notas.Children.Add(Hud.ComIcone(new Icone(Icone.Tipo.Alerta, Hud.Warn) { Width = 14, Height = 14 }, Hud.T(n, 12.5, Hud.Text, wrap: true), 8));
     }
 
-    static void Reabrir()
+    static void Reabrir() => Atualizacao.Reabrir();
+
+    // ----- Atualização -----
+
+    void MostrarAtualizacao(JsonElement? resp)
     {
-        try
+        string? servico = Conexao.Atual.Info?.S("version");
+        _atuAcao = null;
+        _atuBtn.IsVisible = false;
+        _atuTexto.Foreground = Hud.B(Hud.Text);
+        if (Atualizacao.ServicoAtrasado(servico))
         {
-            var exe = Environment.ProcessPath;
-            if (exe != null)
+            // AppImage novo com o serviço da versão anterior instalado
+            _atuTexto.Text = $"O serviço instalado é a versão {servico} e esta janela é a {AppInfo.Version}. Atualize o serviço (o Linux vai pedir a sua senha).";
+            _atuTexto.Foreground = Hud.B(Hud.Warn);
+            Botao("Atualizar o serviço", async () =>
             {
-                Program.InstanciaUnica?.Dispose();
-                var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
-                if (exe.EndsWith("dotnet")) psi.ArgumentList.Add(typeof(Program).Assembly.Location);
-                Process.Start(psi);
-            }
+                var err = await Conexao.Atual.InstallServiceAsync();
+                if (err != null) Falha(err);
+                else { _atuTexto.Text = "Serviço atualizado. A janela reconecta sozinha."; _atuBtn.IsVisible = false; Conexao.Atual.Restart(); }
+            });
+            return;
         }
-        catch { }
-        Environment.Exit(0);
+        if (resp is not JsonElement u) { _atuTexto.Text = "Não consegui perguntar ao serviço se há versão nova."; return; }
+        string atual = u.S("atual") ?? AppInfo.Version, tipo = u.S("tipo") ?? "outro", pagina = u.S("pagina") ?? $"https://github.com/{Atualizacao.Repo}/releases/latest";
+        string? nova = u.S("nova"), erro = u.S("erro");
+        string quando = DateTime.TryParse(u.S("procurada"), out var q) ? $" Procurada às {q:HH:mm}." : "";
+        if (u.B("instalando"))
+        {
+            _atuTexto.Text = "Instalando a versão nova… As ventoinhas ficam com a BIOS por alguns segundos e a janela reconecta sozinha.";
+            return;
+        }
+        if (nova == null)
+        {
+            _atuTexto.Text = erro ?? $"Você está na versão mais nova ({atual}).{quando}";
+            if (erro != null) _atuTexto.Foreground = Hud.B(Hud.Warn);
+            return;
+        }
+        _atuTexto.Foreground = Hud.B(Hud.Sky);
+        if (tipo == "deb")
+        {
+            _atuTexto.Text = $"A versão {nova} está disponível (você tem a {atual}). O serviço baixa, confere e instala sozinho; as ventoinhas ficam com a BIOS por alguns segundos.";
+            Botao($"Atualizar para a {nova}", async () =>
+            {
+                var r = await Acao.Json(api => api.PostAsync<JsonElement>("/api/local/update/install"));
+                if (r != null) { _atuTexto.Text = "Instalando… a janela reconecta sozinha quando o serviço voltar."; _atuBtn.IsVisible = false; }
+            });
+        }
+        else if (Atualizacao.AppImage != null)
+        {
+            _atuTexto.Text = $"A versão {nova} está disponível (você tem a {atual}). A janela baixa o AppImage novo por cima deste e abre de novo.";
+            Botao($"Baixar a {nova}", async () =>
+            {
+                _atuBarra.IsVisible = true;
+                _atuBarra.Set(0);
+                var err = await Atualizacao.BaixarAppImageAsync(nova, f => Avalonia.Threading.Dispatcher.UIThread.Post(() => _atuBarra.Set(f * 100)));
+                _atuBarra.IsVisible = false;
+                if (err != null) { Falha(err); return; }
+                Atualizacao.Reabrir();
+            });
+        }
+        else
+        {
+            _atuTexto.Text = $"A versão {nova} está disponível (você tem a {atual}). Baixe o .deb ou o AppImage na página de Releases.";
+            Botao("Abrir a página", () => { Hud.Open(pagina); return Task.CompletedTask; });
+        }
+    }
+
+    void Botao(string texto, Func<Task> acao)
+    {
+        ((TextBlock)((StackPanel)_atuBtn.Content!).Children[^1]).Text = texto;
+        _atuAcao = acao;
+        _atuBtn.IsVisible = true;
+    }
+
+    void Falha(string err)
+    {
+        _atuTexto.Text = err;
+        _atuTexto.Foreground = Hud.B(Hud.Danger);
     }
 }
 

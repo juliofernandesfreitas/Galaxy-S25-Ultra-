@@ -372,6 +372,8 @@ public sealed class JanelaPrincipal : Window
         AtualizarEstado();
     }
 
+    bool _avisouServico;
+
     void AtualizarEstado()
     {
         var c = Conexao.Atual;
@@ -381,6 +383,13 @@ public sealed class JanelaPrincipal : Window
         {
             _capa.IsVisible = false;
             PaginaAtual?.Mostrada();
+            // AppImage novo e serviço instalado da versão anterior: avisa uma vez
+            string? sv = c.Info?.S("version");
+            if (!_avisouServico && Atualizacao.ServicoAtrasado(sv))
+            {
+                _avisouServico = true;
+                Aviso("Atualize o serviço", $"O serviço instalado é a versão {sv} e esta janela é a {AppInfo.Version}. Clique para atualizar em Configurações › Sobre.", true, "Configurações");
+            }
             return;
         }
         _capa.IsVisible = true;

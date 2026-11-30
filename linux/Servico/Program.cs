@@ -32,6 +32,9 @@ static class Program
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.DefaultThreadCurrentUICulture = new CultureInfo("pt-BR");
+        // Estes dois só escrevem na tela (usados para montar os pacotes): não criam pastas
+        if (args.Contains("--versao") || args.Contains("--version")) { Console.WriteLine(RemoteServer.Version); return 0; }
+        if (args.Contains("--unidade")) { Console.Write(UnitText(InstallDir)); return 0; }
         // A configuração do serviço fica em /var/lib/centraldopc (o systemd também define; aqui vale para --token e testes).
         // A pasta precisa existir: sem ela o .NET devolve "" e a configuração iria parar na pasta atual.
         string? xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
@@ -39,8 +42,6 @@ static class Program
         if (!string.IsNullOrEmpty(xdg) && !Directory.Exists(xdg))
             try { Directory.CreateDirectory(xdg, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
 
-        if (args.Contains("--versao") || args.Contains("--version")) { Console.WriteLine(RemoteServer.Version); return 0; }
-        if (args.Contains("--unidade")) { Console.Write(UnitText(args.Contains("--deb") ? "/opt/centraldopc/servico" : InstallDir)); return 0; }
         if (args.Contains("--restaurar")) return Restore();
         if (args.Contains("--token")) return PrintToken();
         if (args.Contains("--sensores")) return ListSensors();
@@ -102,6 +103,7 @@ static class Program
                 host = new ServiceHost(cfg, hw);
                 host.Start();
                 Console.WriteLine($"[pronto] porta {cfg.RemotePort}" + (cfg.RemoteEnabled ? " (celular ligado)" : " (só a janela deste PC)"));
+                Atualizacao.Iniciar();
             }
             catch (Exception ex)
             {
@@ -204,7 +206,7 @@ static class Program
     static int Install()
     {
         if (!IsRoot) { Console.Error.WriteLine("Precisa ser root (a janela pede a senha com o pkexec)."); return 1; }
-        if (File.Exists("/var/lib/dpkg/info/centraldopc.list"))
+        if (InstaladaPeloDeb())
         {
             Console.Error.WriteLine("A Central do PC já está instalada pelo pacote .deb. Atualize pelo pacote.");
             return 3;
@@ -225,7 +227,7 @@ static class Program
             File.SetUnixFileMode(Path.Combine(InstallDir, "centraldopc-servico"),
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
             File.WriteAllText(UnitPath, UnitText(InstallDir));
-            File.WriteAllText(ModulesPath, "# Central do PC: sensores da placa-mãe e dos HDs/SSDs SATA\nnct6775\ndrivetemp\n");
+            try { File.Delete(ModulesPath); } catch { }   // versões de teste antigas: o próprio serviço carrega os drivers ao ligar
             Run("systemctl", "daemon-reload");
             if (!Run("systemctl", "enable --now " + Autostart.Unit))
             {
@@ -245,7 +247,7 @@ static class Program
     static int Uninstall()
     {
         if (!IsRoot) { Console.Error.WriteLine("Precisa ser root."); return 1; }
-        if (File.Exists("/var/lib/dpkg/info/centraldopc.list"))
+        if (InstaladaPeloDeb())
         {
             Console.Error.WriteLine("Instalada pelo pacote .deb: remova com  sudo apt remove centraldopc");
             return 3;
@@ -256,8 +258,25 @@ static class Program
         try { File.Delete(ModulesPath); } catch { }
         Run("systemctl", "daemon-reload");
         try { if (Directory.Exists(InstallDir)) Directory.Delete(InstallDir, true); } catch { }
+        try { string pai = Path.GetDirectoryName(InstallDir)!; if (Directory.Exists(pai) && !Directory.EnumerateFileSystemEntries(pai).Any()) Directory.Delete(pai); } catch { }
         Console.WriteLine("Serviço removido. A configuração continua em " + StateDir + ".");
         return 0;
+    }
+
+    /// <summary>O pacote .deb está instalado (removido e só com a configuração guardada não conta).</summary>
+    internal static bool InstaladaPeloDeb()
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("dpkg-query") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var a in new[] { "-W", "-f=${Status}", "centraldopc" }) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi);
+            if (p == null) return false;
+            string status = p.StandardOutput.ReadToEnd().Trim();
+            p.WaitForExit(5000);
+            return status.Length > 0 && !status.EndsWith("not-installed") && !status.EndsWith("config-files");
+        }
+        catch { return false; }   // sem dpkg (Fedora, Arch...): só existe a instalação pelo AppImage
     }
 
     static void CopyDir(string from, string to)

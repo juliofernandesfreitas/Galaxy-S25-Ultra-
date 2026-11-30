@@ -96,6 +96,16 @@ public sealed partial class RemoteServer
             return Ok(await LocalInfo());
         }));
 
+        // ---------- Versão nova (Releases do GitHub) ----------
+        g.MapGet("/update", () => Api(async () => Ok(await Atualizacao.EstadoAsync(forcar: false))));
+        g.MapPost("/update/check", () => Api(async () => Ok(await Atualizacao.EstadoAsync(forcar: true))));
+        g.MapPost("/update/install", () => Api(async () =>
+        {
+            string? err = await Atualizacao.InstalarAsync();
+            if (err != null) throw Conflict(err);
+            return Accepted(new { ok = true });
+        }));
+
         // ---------- Avisos (a janela mostra e a área de trabalho já recebeu a notificação) ----------
         g.MapGet("/events", (HttpRequest req) =>
         {

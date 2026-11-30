@@ -1,0 +1,81 @@
+# Pacotes da Central do PC para Linux (.deb e AppImage) na mesma versão do Releases do programa do Windows.
+# Roda quando o "Versão do PC" termina (a versão nova já existe) ou à mão; se os pacotes daquela versão
+# já estão lá, não faz nada. A janela e o serviço do Linux procuram as versões novas aqui.
+name: Versão do Linux
+
+on:
+  workflow_run:
+    workflows: ["Versão do PC"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: versao-linux
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Ler a versão
+        id: versao
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' ControleVentoinhas/ControleVentoinhas.csproj | head -1)
+          [ -n "$v" ] || { echo "O csproj não tem <Version>."; exit 1; }
+          echo "versao=$v" >> "$GITHUB_OUTPUT"
+          if ! gh release view "v$v" >/dev/null 2>&1; then
+            echo "A versão $v ainda não foi publicada (o workflow do Windows publica primeiro)."
+            echo "fazer=false" >> "$GITHUB_OUTPUT"
+          elif gh release view "v$v" --json assets -q '.assets[].name' | grep -qx "centraldopc_${v}_amd64.deb"; then
+            echo "Os pacotes do Linux da $v já estão publicados."
+            echo "fazer=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "fazer=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-dotnet@v4
+        if: steps.versao.outputs.fazer == 'true'
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Montar os pacotes
+        if: steps.versao.outputs.fazer == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq squashfs-tools
+          bash linux/empacotar.sh pacotes
+          ls -la pacotes
+
+      - name: Conferir o .deb
+        if: steps.versao.outputs.fazer == 'true'
+        run: |
+          v="${{ steps.versao.outputs.versao }}"
+          sudo apt-get install -y -qq "./pacotes/centraldopc_${v}_amd64.deb"
+          test "$(/opt/centraldopc/servico/centraldopc-servico --versao)" = "$v"
+          test "$(centraldopc --versao)" = "$v"
+          /opt/centraldopc/servico/centraldopc-servico --unidade | grep -q "ExecStart=/opt/centraldopc/servico/centraldopc-servico"
+          sudo apt-get remove -y -qq centraldopc
+
+      - name: Publicar
+        if: steps.versao.outputs.fazer == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ steps.versao.outputs.versao }}"
+          gh release upload "v$v" pacotes/centraldopc_${v}_amd64.deb pacotes/centraldopc_${v}_amd64.deb.sha256 \
+            pacotes/CentralDoPC-${v}-x86_64.AppImage pacotes/CentralDoPC-${v}-x86_64.AppImage.sha256 --clobber
+          notas="$(gh release view "v$v" --json body -q .body)"
+          if ! grep -q "Linux" <<<"$notas"; then
+            printf '%s\n\n%s\n' "$notas" "**Linux:** no Ubuntu, Linux Mint, Debian e parecidos, baixe o \`centraldopc_${v}_amd64.deb\` e abra com dois cliques (ou \`sudo apt install ./centraldopc_${v}_amd64.deb\`). Nas outras distribuições, use o \`.AppImage\` (dê permissão de execução e abra; ele instala o serviço e pede a senha). Depois de instalado, as versões novas aparecem em Configurações › Sobre." > notas.md
+            gh release edit "v$v" --notes-file notas.md
+          fi

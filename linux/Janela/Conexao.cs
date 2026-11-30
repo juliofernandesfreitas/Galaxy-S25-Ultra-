@@ -36,6 +36,8 @@ public sealed class Conexao
     public static string ServicoBin => Environment.GetEnvironmentVariable("CENTRALDOPC_SERVICO") is { Length: > 0 } s ? s
         : File.Exists("/opt/centraldopc/servico/centraldopc-servico") ? "/opt/centraldopc/servico/centraldopc-servico"
         : Path.Combine(AppContext.BaseDirectory, "..", "servico", "centraldopc-servico");
+    /// <summary>O serviço que veio junto com esta janela (no AppImage, dentro dele; no .deb, o mesmo de /opt).</summary>
+    public static string ServicoEmbutido => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "servico", "centraldopc-servico"));
     static string CacheFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create), "centraldopc", "janela.json");
 
     public void Start()
@@ -241,12 +243,13 @@ public sealed class Conexao
     /// <summary>AppImage: copia o serviço para /opt/centraldopc e liga no systemd (pede a senha).</summary>
     public async Task<string?> InstallServiceAsync()
     {
-        string src = Path.GetDirectoryName(ServicoBin)!;
-        string tmp = Path.Combine(Path.GetTempPath(), "centraldopc-instalar-" + Environment.ProcessId);
+        string src = Path.GetDirectoryName(File.Exists(ServicoEmbutido) ? ServicoEmbutido : ServicoBin)!;
+        string tmp = "";
         try
         {
             // O root não enxerga a pasta montada do AppImage: copia antes para uma pasta comum
-            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+            // (nome aleatório e só do usuário: ninguém troca os arquivos antes do pkexec)
+            tmp = Directory.CreateTempSubdirectory("centraldopc-instalar-").FullName;
             CopyDir(src, tmp);
             var bin = Path.Combine(tmp, "centraldopc-servico");
             File.SetUnixFileMode(bin, (UnixFileMode)0b111_101_101);
@@ -255,7 +258,7 @@ public sealed class Conexao
             return code == 0 ? null : output.Trim();
         }
         catch (Exception e) { return e.Message; }
-        finally { try { Directory.Delete(tmp, true); } catch { } }
+        finally { try { if (tmp.Length > 0) Directory.Delete(tmp, true); } catch { } }
     }
 
     static void CopyDir(string from, string to)
