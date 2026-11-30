@@ -47,7 +47,13 @@ public static partial class Installer
         catch { return false; }
     }
 
-    public static Version Current => Version.TryParse(AppInfo.Version, out var v) ? v : new Version(0, 0);
+    public static Version Current => Norm(Version.TryParse(AppInfo.Version, out var v) ? v : new Version(0, 0));
+
+    /// <summary>
+    /// "3.6" e "3.6.0" são a mesma versão. Sem isto o .NET acha 3.6 menor que 3.6.0 (campo vazio = -1)
+    /// e o programa baixava a mesma versão sem parar.
+    /// </summary>
+    static Version Norm(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build));
 
     /// <summary>Versão que está instalada (null = não instalada).</summary>
     public static Version? InstalledVersion()
@@ -56,7 +62,7 @@ public static partial class Installer
         {
             if (!File.Exists(InstalledExe)) return null;
             string f = Path.Combine(InstallDir, VersionFile);
-            return File.Exists(f) && Version.TryParse(File.ReadAllText(f).Trim(), out var v) ? v : new Version(0, 0);
+            return File.Exists(f) && Version.TryParse(File.ReadAllText(f).Trim(), out var v) ? Norm(v) : new Version(0, 0, 0);
         }
         catch { return null; }
     }
@@ -254,6 +260,7 @@ public static partial class Installer
         var root = doc.RootElement;
         string tag = root.GetProperty("tag_name").GetString() ?? "";
         if (!Version.TryParse(tag.TrimStart('v', 'V'), out var ver)) throw new InvalidOperationException($"versão \"{tag}\" com nome estranho no GitHub");
+        ver = Norm(ver);
         if (ver <= Current) return null;
         foreach (var a in root.GetProperty("assets").EnumerateArray())
         {
@@ -297,6 +304,7 @@ public static partial class Installer
                 : $"o GitHub está limitando as consultas agora (erro {(int)resp.StatusCode}); tento de novo mais tarde");
         string tag = m.Groups[1].Value;
         if (!Version.TryParse(tag.TrimStart('v', 'V'), out var ver)) throw new InvalidOperationException($"versão \"{tag}\" com nome estranho no GitHub");
+        ver = Norm(ver);
         if (ver <= Current) return null;
         string url = $"https://github.com/{Repo}/releases/download/{tag}/CentralDoPC-{tag}.zip";
         using var shaResp = await Http.GetAsync(url + ".sha256", ct);
@@ -313,7 +321,7 @@ public static partial class Installer
         try
         {
             if (!File.Exists(StageReady) || !File.Exists(Path.Combine(StageFiles, ExeName))) return null;
-            return Version.TryParse(File.ReadAllText(StageReady).Trim(), out var v) && v > Current ? v : null;
+            return Version.TryParse(File.ReadAllText(StageReady).Trim(), out var v) && Norm(v) > Current ? Norm(v) : null;
         }
         catch { return null; }
     }

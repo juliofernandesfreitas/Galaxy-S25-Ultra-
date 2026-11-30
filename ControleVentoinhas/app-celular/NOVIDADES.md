@@ -1,1 +1,1 @@
-Gabinete: o fluxo térmico agora tem 4 variações (fluxo de ar, mapa térmico, pressão e CFM) com as ventoinhas no lugar de verdade, a pressão de dentro e quanto ar entra sem filtro.
+Gabinete 3D: nova tela no menu com o gabinete em 3D e a simulação do ar igual à do programa do PC (fumaça de túnel de vento, mapa térmico, pressão e CFM como camadas que ligam juntas). Arraste para os lados para girar e toque numa peça para ver os dados.

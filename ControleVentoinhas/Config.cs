@@ -213,6 +213,8 @@ public class AppConfig
     public CaseSetup? Case { get; set; }
     /// <summary>Variação do desenho do gabinete: 0 fluxo de ar, 1 mapa térmico, 2 pressão, 3 CFM.</summary>
     public int ChassisView { get; set; }
+    /// <summary>Camadas ligadas no gabinete 3D (1 fluxo, 2 térmico, 4 pressão, 8 CFM).</summary>
+    public int CaseLayers { get; set; } = 1;
     public int ChartMinutes { get; set; } = 5;
     /// <summary>Nome, gráfico e aviso de cada sensor de temperatura (id do sensor → preferências).</summary>
     public Dictionary<string, SensorPrefs> Sensors { get; set; } = new();

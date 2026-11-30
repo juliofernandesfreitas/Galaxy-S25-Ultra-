@@ -31,6 +31,18 @@ public interface IHudCanvas
     void FillPolygon(float[] xy, Rgba c);
     /// <summary>align: -1 esquerda, 0 centro, 1 direita. Texto centrado na vertical da caixa.</summary>
     void Text(string s, float x, float y, float w, float h, Rgba c, float size, HudFont font, int align = -1, bool wrap = false);
+    /// <summary>Polígono com degradê linear de (x1,y1) cor c1 até (x2,y2) cor c2.</summary>
+    void FillPolygonLinear(float[] xy, float x1, float y1, Rgba c1, float x2, float y2, Rgba c2) => FillPolygon(xy, Rgba.Mix(c1, c2, 0.5f));
+    /// <summary>Linha com vários pontos (x0, y0, x1, y1, ...), juntas arredondadas.</summary>
+    void StrokePolyline(float[] xy, Rgba c, float width)
+    {
+        for (int i = 2; i + 1 < xy.Length; i += 2) Line(xy[i - 2], xy[i - 1], xy[i], xy[i + 1], c, width);
+    }
+    /// <summary>Elipse com degradê radial: cor no centro até a cor da borda (brilho de luz).</summary>
+    void FillGlow(float cx, float cy, float rx, float ry, Rgba inner, Rgba outer)
+    {
+        for (int k = 4; k >= 1; k--) { float f = k / 4f; FillCircle(cx, cy, Math.Max(rx, ry) * f, Rgba.Mix(inner, outer, f).Alpha(inner.A / 255f * 0.35f)); }
+    }
 }
 
 /// <summary>Cores do tema (cada lado preenche com as suas).</summary>
@@ -112,7 +124,7 @@ public sealed class ChassisScene
     // Visual: 1000 RPM ≈ 1,2 volta por segundo (girar de verdade seria só um borrão)
     static float Spin(float rpm) => rpm / 1000f * 1.2f * 360f;
 
-    static string F(float v, string fmt) => v.ToString(fmt, Br);
+    internal static string F(float v, string fmt) => v.ToString(fmt, Br);
 
     public void Draw(IHudCanvas c, float h, ChassisData d, ScenePalette p)
     {
@@ -135,8 +147,7 @@ public sealed class ChassisScene
         var body = Rgba.Mix(p.Surface2, p.Teal, 0.07f);
         if (View == 2 && air != null)
             body = Rgba.Mix(p.Surface2, air.PressurePa < -0.4f ? p.Sky : air.PressurePa > 0.4f ? p.Lime : p.Teal, 0.12f);
-        c.FillRound(X0, Y0, CW, CH, 12, body);
-        c.StrokeRound(X0, Y0, CW, CH, 12, p.Teal.Alpha(0.5f), 1.4f);
+        DrawShell(c, body, p);
 
         if (View == 1) DrawHeat(c, d, p);
 
@@ -165,96 +176,168 @@ public sealed class ChassisScene
 
     (float x, float y, float w, float h) R(float u0, float v0, float u1, float v1) => (U(u0), V(v0), U(u1) - U(u0), V(v1) - V(v0));
 
-    static readonly (float u0, float v0, float u1, float v1) CpuBox = (0.18f, 0.10f, 0.58f, 0.34f),
-        GpuBox = (0.05f, 0.44f, 0.66f, 0.57f), SsdBox = (0.24f, 0.63f, 0.56f, 0.70f), PsuBox = (0.02f, 0.78f, 0.46f, 0.97f);
+    internal static readonly (float u0, float v0, float u1, float v1) CpuBox = (0.22f, 0.10f, 0.42f, 0.40f),
+        GpuBox = (0.05f, 0.46f, 0.60f, 0.56f), SsdBox = (0.20f, 0.665f, 0.44f, 0.705f), PsuBox = (0.02f, 0.78f, 0.40f, 0.97f),
+        HddBox = (0.46f, 0.83f, 0.70f, 0.95f), BoardBox = (0.05f, 0.05f, 0.66f, 0.74f);
+
+    /// <summary>Gabinete de verdade: chapa, pés, frente com a faixa RGB e a bandeja da placa-mãe.</summary>
+    void DrawShell(IHudCanvas c, Rgba body, ScenePalette p)
+    {
+        // Pés
+        foreach (var u in new[] { 0.08f, 0.86f })
+            c.FillRound(U(u), Y1 - 2, CW * 0.08f, 7, 2, Rgba.Mix(p.Surface2, p.Slate, 0.35f));
+        c.FillRound(X0, Y0, CW, CH, 6, body);
+        c.StrokeRound(X0, Y0, CW, CH, 6, p.Slate.Alpha(0.55f), 1.6f);
+        // Frente (painel inclinado) com a faixa RGB andando: azul, ciano, verde, amarelo, laranja
+        // Frente preta inclinada (Hayom) com a faixa RGB na diagonal
+        c.FillPolygon(new[] { X1, Y0 - 3, X1 + 13, Y0 + 6, X1 + 13, Y1 - 4, X1, Y1 + 3 }, Rgba.Mix(p.Surface2, p.Slate, 0.12f));
+        c.Line(X1 + 13, Y0 + 6, X1 + 13, Y1 - 4, p.Slate.Alpha(0.6f), 1);
+        int n = 30;
+        float sx0 = X1 + 4, sy0 = Y1 - 18, sx1 = X1 + 10, sy1 = Y0 + 22;
+        for (int k = 0; k < n; k++)
+        {
+            float a0 = k / (float)n, a1 = (k + 1) / (float)n;
+            var col = RgbAt(a0 + _t * 0.15f);
+            float lx0 = sx0 + (sx1 - sx0) * a0, ly0 = sy0 + (sy1 - sy0) * a0, lx1 = sx0 + (sx1 - sx0) * a1, ly1 = sy0 + (sy1 - sy0) * a1;
+            c.Line(lx0, ly0, lx1, ly1, col.Alpha(0.25f), 6);
+            c.Line(lx0, ly0, lx1, ly1, col.Alpha(0.95f), 2.2f);
+        }
+        // Bandeja da placa-mãe
+        var (bx, by, bw, bh) = R(BoardBox.u0, BoardBox.v0, BoardBox.u1, BoardBox.v1);
+        c.FillRound(bx, by, bw, bh, 4, Rgba.Mix(body, p.Slate, 0.06f));
+        c.StrokeRound(bx, by, bw, bh, 4, p.Slate.Alpha(0.28f), 1);
+        // Slots PCI na traseira
+        for (int k = 0; k < 6; k++) c.Line(X0 + 3, V(0.47f + k * 0.035f), X0 + 11, V(0.47f + k * 0.035f), p.Slate.Alpha(0.35f), 1.4f);
+    }
+
+    /// <summary>Cor "RGB" sem rosa nem roxo (gira pela paleta).</summary>
+    internal static Rgba RgbAt(float t)
+    {
+        var stops = new[] { new Rgba(56, 189, 248), new Rgba(45, 212, 191), new Rgba(16, 185, 129), new Rgba(250, 204, 21), new Rgba(251, 146, 60), new Rgba(96, 165, 250) };
+        t = ((t % 1f) + 1f) % 1f * stops.Length;
+        int i = (int)t;
+        return Rgba.Mix(stops[i % stops.Length], stops[(i + 1) % stops.Length], t - i);
+    }
+
+    /// <summary>Ventoinha vista de lado: moldura e pás passando (andam com a rotação). rgb = anel colorido.</summary>
+    void FanSide(IHudCanvas c, float x, float y, float w, float h, bool vertical, float angle, bool rgb, Rgba frame, ScenePalette p, float a = 1)
+    {
+        c.FillRect(x, y, w, h, Rgba.Mix(p.Surface2, frame, 0.12f).Alpha(0.95f * a));
+        float len = vertical ? h : w, th = vertical ? w : h;
+        float spacing = 7, off = angle / 360f * spacing * 3 % spacing;
+        for (float s = off; s < len; s += spacing)
+        {
+            float s2 = Math.Min(len - 1, s + th * 0.6f);
+            if (vertical) c.Line(x + 2, y + s, x + w - 2, y + s2, frame.Alpha(0.55f * a), 1.3f);
+            else c.Line(x + s, y + 2, x + s2, y + h - 2, frame.Alpha(0.55f * a), 1.3f);
+        }
+        if (rgb)
+        {
+            // Anel RGB nas duas bordas
+            int n = 6;
+            for (int k = 0; k < n; k++)
+            {
+                var col = RgbAt(k / (float)n + _t * 0.25f).Alpha(0.95f * a);
+                float s0 = len * k / n, s1 = len * (k + 1) / n;
+                var glow = col.Alpha(0.22f * a);
+                if (vertical)
+                {
+                    c.Line(x, y + s0, x, y + s1, glow, 6); c.Line(x + w, y + s0, x + w, y + s1, glow, 6);
+                    c.Line(x, y + s0, x, y + s1, col, 2.2f); c.Line(x + w, y + s0, x + w, y + s1, col, 2.2f);
+                }
+                else
+                {
+                    c.Line(x + s0, y, x + s1, y, glow, 6); c.Line(x + s0, y + h, x + s1, y + h, glow, 6);
+                    c.Line(x + s0, y, x + s1, y, col, 2.2f); c.Line(x + s0, y + h, x + s1, y + h, col, 2.2f);
+                }
+            }
+        }
+        c.StrokeRound(x, y, w, h, 2, frame.Alpha(0.8f * a), 1.1f);
+    }
+
+    /// <summary>Etiqueta com moldura (como as do simulador do Gemini).</summary>
+    internal static void Tag(IHudCanvas c, string text, float x, float y, Rgba color, ScenePalette p, int align = -1, float size = 8.5f)
+    {
+        float w = text.Length * size * 0.62f + 10, h = size + 7;
+        float lx = align < 0 ? x : align == 0 ? x - w / 2 : x - w;
+        c.FillRound(lx, y, w, h, 3, p.Surface2.Alpha(0.92f));
+        c.StrokeRound(lx, y, w, h, 3, color.Alpha(0.85f), 1);
+        c.Text(text, lx + 5, y, w - 10, h, color, size, HudFont.MonoBold, -1);
+    }
 
     void DrawParts(IHudCanvas c, ChassisData d, ScenePalette p, bool faint, bool outline)
     {
-        float a = faint ? 0.45f : 1f;
+        float a = faint ? 0.45f : outline ? 0.8f : 1f;
         string T(float? v) => v is float f && !float.IsNaN(f) ? $"{f:0}°C" : "--°C";
         string Rp(float? v) => v is float f && !float.IsNaN(f) ? $"{f:0} RPM" : "-- RPM";
+        bool tags = View == 0;
 
-        // Fonte: tem o ar dela (ventoinha para baixo), fica separada
+        // Fonte (ventoinha para baixo: ar próprio)
         var (px, py, pw, ph) = R(PsuBox.u0, PsuBox.v0, PsuBox.u1, PsuBox.v1);
         _hit["psu"] = (px, py, pw, ph);
-        c.FillRound(px, py, pw, ph, 6, Rgba.Mix(p.Surface2, p.Slate, 0.10f).Alpha(0.95f));
-        for (float x = px + 6; x < px + pw - 4; x += 9) c.Line(x, py + ph - 3, Math.Min(x + 8, px + pw - 3), py + 3, p.Slate.Alpha(0.12f * a + 0.04f), 1);
-        c.StrokeRound(px, py, pw, ph, 6, p.Slate.Alpha(0.5f * a), 1.1f);
-        c.Text("FONTE", px + 6, py + 3, pw - 12, 14, p.SubText.Alpha(a), 9.5f, HudFont.MonoBold, 0);
-        c.Text("ar próprio, por baixo", px + 6, py + 16, pw - 12, 12, p.SubText.Alpha(0.8f * a), 8.5f, HudFont.Mono, 0);
-
-        if (d.SsdT != null || d.SsdName != "")
+        c.FillRound(px, py, pw, ph, 3, Rgba.Mix(p.Surface2, p.Slate, 0.14f).Alpha(0.97f));
+        c.StrokeRound(px, py, pw, ph, 3, p.Slate.Alpha(0.6f * a), 1.2f);
+        for (int k = 0; k < 5; k++) c.Line(px + 8, py + ph * 0.28f + k * 4, px + 26, py + ph * 0.28f + k * 4, p.SubText.Alpha(0.7f * a), 1.6f);
+        c.Text("PK-550", px + 30, py + ph * 0.2f, pw - 34, 14, p.Text.Alpha(0.85f * a), 10, HudFont.MonoBold, 0);
+        c.Text("POWELLS", px + 30, py + ph * 0.2f + 14, pw - 34, 12, p.SubText.Alpha(a), 8, HudFont.Mono, 0);
+        // Ar da fonte entrando por baixo
+        for (int k = 0; k < 2; k++)
         {
-            var (sx, sy, sw, sh) = R(SsdBox.u0, SsdBox.v0, SsdBox.u1, SsdBox.v1);
-            _hit["ssd"] = (sx, sy, sw, sh);
-            Chip(c, sx, sy, sw, sh, p.Blue, p, a, outline);
-            c.Text($"SSD · {T(d.SsdT)}", sx, sy, sw, sh, p.Blue.Alpha(a), 9.5f, HudFont.MonoBold, 0);
+            float tt = (_t * 0.8f + k * 0.5f) % 1f;
+            Chevron(c, px + pw * (0.35f + 0.3f * k), Y1 + 10 - tt * 8, 0, -1, 3.5f, p.Slate.Alpha(0.7f * (1 - tt)), 1.2f);
         }
 
+        // HD 3,5"
+        var (hx, hy, hw, hh) = R(HddBox.u0, HddBox.v0, HddBox.u1, HddBox.v1);
+        _hit["hdd"] = (hx, hy, hw, hh);
+        c.FillRound(hx, hy, hw, hh, 2, Rgba.Mix(p.Surface2, p.Slate, 0.10f));
+        c.StrokeRound(hx, hy, hw, hh, 2, p.Slate.Alpha(0.55f * a), 1);
+        c.FillRect(hx + hw * 0.18f, hy + hh * 0.25f, hw * 0.64f, hh * 0.5f, p.Text.Alpha(0.75f * a));
+        c.Text("HD 3,5\"", hx + hw * 0.18f, hy + hh * 0.25f, hw * 0.64f, hh * 0.5f, p.Surface2, 7.5f, HudFont.MonoBold, 0);
+
+        // SSD M.2 na placa
+        var (sx, sy, sw, sh) = R(SsdBox.u0, SsdBox.v0, SsdBox.u1, SsdBox.v1);
+        _hit["ssd"] = (sx, sy - 3, sw, sh + 6);
+        c.FillRect(sx, sy, sw, sh, Rgba.Mix(p.Surface2, p.Blue, 0.25f).Alpha(a));
+        c.StrokeRound(sx, sy, sw, sh, 1, p.Blue.Alpha(0.9f * a), 1);
+        c.Text($"SSD {T(d.SsdT)}", sx, sy - 1, sw, sh + 2, p.Blue.Alpha(a), 7.5f, HudFont.MonoBold, 0);
+
+        // Memórias
+        for (int k = 0; k < 2; k++)
+        {
+            var (mx, my, mw, mh) = R(0.50f + k * 0.035f, 0.10f, 0.52f + k * 0.035f, 0.38f);
+            c.FillRect(mx, my, mw, mh, Rgba.Mix(p.Surface2, p.Slate, 0.2f).Alpha(a));
+            for (int q = 0; q < 6; q++) c.Line(mx + mw / 2, my + 3 + q * mh / 6, mx + mw / 2, my + 3 + q * mh / 6 + mh / 12, RgbAt(q / 6f + _t * 0.3f + k * 0.2f).Alpha(0.9f * a), 1.6f);
+        }
+
+        // Placa de vídeo na horizontal (cooler com 2 ventoinhas virado para baixo)
         if (d.HasGpu)
         {
             var (gx, gy, gw, gh) = R(GpuBox.u0, GpuBox.v0, GpuBox.u1, GpuBox.v1);
-            _hit["gpu"] = (gx, gy, gw, gh);
-            Chip(c, gx, gy, gw, gh, p.Orange, p, a, outline);
-            float rr = Math.Min(gh * 0.34f, 9);
-            Rotor(c, gx + 6 + rr, gy + gh / 2, rr, p.Orange.Alpha(a), _gpuAngle, d.GpuRpm is >= 1, p);
-            float tx = gx + 10 + rr * 2, tw = gw - (tx - gx) - 4;
-            c.Text(d.GpuName, tx, gy + 2, tw, gh / 2 - 1, p.Text.Alpha(a), 11, HudFont.Title, 0);
-            c.Text($"{Rp(d.GpuRpm)} · {T(d.GpuT)}", tx, gy + gh / 2, tw, gh / 2 - 2, p.Orange.Alpha(a), 9.5f, HudFont.Mono, 0);
+            _hit["gpu"] = (gx, gy, gw, gh + 5);
+            c.Line(gx - 2, gy - 6, gx - 2, gy + gh + 8, p.Slate.Alpha(0.8f * a), 2.4f);          // suporte na traseira
+            c.FillRect(gx, gy, gw, gh * 0.22f, Rgba.Mix(p.Surface2, p.Lime, 0.18f).Alpha(a));     // placa (PCB)
+            c.FillRound(gx, gy + gh * 0.22f, gw, gh * 0.78f, 3, Rgba.Mix(p.Surface2, p.Orange, outline ? 0.05f : 0.16f).Alpha(0.96f * a));
+            c.StrokeRound(gx, gy + gh * 0.22f, gw, gh * 0.78f, 3, p.Orange.Alpha(0.9f * a), 1.3f);
+            c.Line(gx + 8, gy + gh * 0.4f, gx + gw - 8, gy + gh * 0.4f, p.Orange.Alpha(0.5f * a), 1);
+            c.Text("ASUS", gx, gy + gh * 0.44f, gw, gh * 0.5f, p.Text.Alpha(0.9f * a), 9.5f, HudFont.Title, 0);
+            for (int k = 0; k < 2; k++)
+                FanSide(c, gx + gw * (0.12f + 0.46f * k), gy + gh + 1, gw * 0.3f, 6, false, _gpuAngle + k * 40, false, p.Orange, p, a);
+            if (tags) Tag(c, $"{d.GpuName} · {T(d.GpuT)} · {Rp(d.GpuRpm)}", gx + 4, gy + gh + 10, p.Orange, p);
         }
 
+        // Cooler torre: aletas + ventoinha RGB do lado da frente empurrando para trás
         var (cx, cy, cw, chh) = R(CpuBox.u0, CpuBox.v0, CpuBox.u1, CpuBox.v1);
-        _hit["cpu"] = (cx, cy, cw, chh);
-        Chip(c, cx, cy, cw, chh, p.Sky, p, a, outline);
-        float cr = Math.Min(chh * 0.26f, 11);
-        Rotor(c, cx + 7 + cr, cy + chh / 2, cr, p.Sky.Alpha(a), _cpuAngle, d.CpuRpm is >= 1, p);
-        float ctx = cx + 12 + cr * 2, ctw = cw - (ctx - cx) - 4, lh = chh / 3;
-        c.Text(d.CpuName, ctx, cy + 3, ctw, lh, p.Text.Alpha(a), 10.5f, HudFont.Title, 0);
-        c.Text(Rp(d.CpuRpm), ctx, cy + lh, ctw, lh, p.Sky.Alpha(a), 9.5f, HudFont.Mono, 0);
-        c.Text(T(d.CpuT) + (d.CpuW is float w ? $" · {w:0} W" : ""), ctx, cy + lh * 2 - 2, ctw, lh, p.SubText.Alpha(a), 9, HudFont.Mono, 0);
+        _hit["cpu"] = (cx, cy, cw + 12, chh);
+        c.FillRect(cx, cy, cw, chh, Rgba.Mix(p.Surface2, p.Sky, outline ? 0.04f : 0.10f).Alpha(0.96f * a));
+        for (float fy = cy + 3; fy < cy + chh - 2; fy += 3.2f) c.Line(cx + 2, fy, cx + cw - 2, fy, p.Sky.Alpha(0.28f * a), 1);
+        c.StrokeRound(cx, cy, cw, chh, 2, p.Sky.Alpha(0.9f * a), 1.3f);
+        c.FillRect(cx + cw * 0.3f, cy + chh - 4, cw * 0.4f, 6, p.Slate.Alpha(0.8f * a));       // base no processador
+        FanSide(c, cx + cw + 1, cy + 2, 11, chh - 4, true, _cpuAngle, true, p.Sky, p, a);
+        if (tags) Tag(c, $"{d.CpuName} · {T(d.CpuT)} · {Rp(d.CpuRpm)}", cx + cw / 2 + 6, cy + chh + 4, p.Sky, p, 0, 8);
 
         if (View == 1 && d.BoardT is float bt)
-        {
-            var (vx, vy, vw, vh) = R(0.03f, 0.36f, 0.19f, 0.42f);
-            Chip(c, vx, vy, vw, vh, p.Yellow, p, 1, true);
-            c.Text($"VRM {bt:0}°", vx, vy, vw, vh, p.Yellow, 8.5f, HudFont.MonoBold, 0);
-        }
-    }
-
-    void Chip(IHudCanvas c, float x, float y, float w, float h, Rgba color, ScenePalette p, float a, bool outline)
-    {
-        if (outline)
-        {
-            c.FillRound(x, y, w, h, 7, p.Surface2.Alpha(0.55f));
-            c.StrokeRound(x, y, w, h, 7, color.Alpha(0.9f), 1.4f);
-            return;
-        }
-        float glow = 0.12f + 0.08f * MathF.Sin(_t * 2.2f);
-        c.FillRound(x, y, w, h, 7, Rgba.Mix(p.Surface2, color, 0.16f).Alpha(0.92f * a + 0.05f));
-        c.StrokeRound(x, y, w, h, 7, color.Alpha(glow * a), 5);
-        c.StrokeRound(x, y, w, h, 7, color.Alpha(a), 1.5f);
-    }
-
-    void Rotor(IHudCanvas c, float cx, float cy, float r, Rgba color, float angle, bool on, ScenePalette p)
-    {
-        c.StrokeCircle(cx, cy, r, color.Alpha(color.A / 255f * 0.7f), 1, new[] { 1.5f, 2.5f });
-        var fill = color.Alpha(color.A / 255f * (on ? 0.9f : 0.35f));
-        for (int k = 0; k < 3; k++)
-        {
-            double a = (angle + k * 120) * Math.PI / 180;
-            float c1 = (float)Math.Cos(a), s1 = (float)Math.Sin(a);
-            float c2 = (float)Math.Cos(a + 0.75), s2 = (float)Math.Sin(a + 0.75);
-            float c3 = (float)Math.Cos(a + 0.35), s3 = (float)Math.Sin(a + 0.35);
-            c.FillPolygon(new[]
-            {
-                cx + c1 * r * 0.2f, cy + s1 * r * 0.2f,
-                cx + c1 * r * 0.9f, cy + s1 * r * 0.9f,
-                cx + c3 * r * 0.92f, cy + s3 * r * 0.92f,
-                cx + c2 * r * 0.55f, cy + s2 * r * 0.55f,
-            }, fill);
-        }
-        c.FillCircle(cx, cy, r * 0.2f, p.Surface2);
-        c.StrokeCircle(cx, cy, r * 0.2f, color, 1);
+            Tag(c, $"VRM {bt:0}°", U(0.07f), V(0.40f), p.Yellow, p);
     }
 
     // ================= Ventoinhas do gabinete =================
@@ -276,24 +359,24 @@ public sealed class ChassisScene
         var f = ff.Fan;
         var (cx, cy, nx, ny, len) = FanGeo(f);
         var color = f.Intake ? p.Sky : p.Lime;
-        const float th = 13;
+        float th = f.SizeMm * PxMm * (f.Fixed ? 25f : 38f) / 120f;   // espessura: 25 mm (RGB) ou 38 mm (Delta)
+        th = Math.Clamp(th, 10, 22);
         bool vertical = nx != 0;
         float bx = vertical ? cx - th / 2 : cx - len / 2, by = vertical ? cy - len / 2 : cy - th / 2;
         float bw = vertical ? th : len, bh = vertical ? len : th;
         _hit["fan:" + i] = (bx - 4, by - 4, bw + 8, bh + 8);
-        c.FillRound(bx, by, bw, bh, th / 2, Rgba.Mix(p.Surface2, color, 0.18f));
-        c.StrokeRound(bx, by, bw, bh, th / 2, color.Alpha(0.85f), 1.5f);
+        // Montada para dentro da chapa
+        if (vertical) bx = nx > 0 ? cx + 1 : cx - th - 1; else by = ny > 0 ? cy + 1 : cy - th - 1;
+        FanSide(c, bx, by, bw, bh, vertical, i < _fanAngle.Length ? _fanAngle[i] : 0, f.Fixed, f.Fixed ? color : p.Slate, p);
         if (f.Filter)
         {
-            if (vertical) _hit["filtro"] = (cx - nx * 10 - 4, cy - len / 2 - 6, 8, len + 12);
-            else _hit["filtro"] = (cx - len / 2 - 6, cy - ny * 10 - 4, len + 12, 8);
-            // Filtro de poeira por fora da ventoinha
-            float fx = cx - nx * 10, fy = cy - ny * 10;
-            if (vertical) c.Line(fx, cy - len / 2 - 6, fx, cy + len / 2 + 6, p.SubText.Alpha(0.8f), 2, new[] { 1.5f, 2f });
-            else c.Line(cx - len / 2 - 6, fy, cx + len / 2 + 6, fy, p.SubText.Alpha(0.8f), 2, new[] { 1.5f, 2f });
+            // Filtro magnético por fora da chapa (tela com furinhos)
+            float fx = vertical ? (nx > 0 ? cx - 6 : cx + 2) : cx - len / 2 - 8, fy = vertical ? cy - len / 2 - 8 : (ny > 0 ? cy - 7 : cy + 2);
+            float fw = vertical ? 4 : len + 16, fh = vertical ? len + 16 : 4;
+            _hit["filtro"] = (fx - 2, fy - 3, fw + 4, fh + 6);
+            c.FillRect(fx, fy, fw, fh, p.Slate.Alpha(0.45f));
+            c.Line(fx, fy + fh / 2, fx + fw, fy + fh / 2, p.SubText, 1.2f, new[] { 1f, 1.6f });
         }
-        float rr = Math.Min(len * 0.3f, 15);
-        Rotor(c, cx, cy, rr, color, i < _fanAngle.Length ? _fanAngle[i] : 0, ff.RpmUsed >= 1, p);
 
         // Setas para dentro (entrada) ou para fora (saída), andando; mais grossas com mais CFM
         float strength = Math.Clamp(ff.Cfm / 60f, 0.25f, 2f);
@@ -322,21 +405,20 @@ public sealed class ChassisScene
         };
         string name = f.Side switch { CaseSide.Frente => "FRENTE", CaseSide.Tras => f.Name.ToUpperInvariant(), CaseSide.Topo => "TOPO", _ => "FUNDO" };
         string full = $"{name} {label}";
-        float size = View == 3 ? 10.5f : 9f;
-        var font = View == 3 ? HudFont.MonoBold : HudFont.Mono;
+        float ts = View == 3 ? 9.5f : 8.5f;
         switch (f.Side)
         {
             case CaseSide.Frente:
-                c.Text(full, cx - 132, cy - len / 2 - 15, 124, 13, color, size, font, 1);
+                Tag(c, full, cx - th - 6, cy - len / 2 - 20, color, p, 1, ts);
                 break;
             case CaseSide.Tras:
-                c.Text(full, cx + 4, cy + len / 2 + 2, 130, 13, color, size, font, -1);
+                Tag(c, full, cx + 2, cy + len / 2 + 4, color, p, -1, ts);
                 break;
             case CaseSide.Topo:
-                c.Text(View == 3 ? label : full, cx - len / 2 - 6, cy + 16, len + 12, 13, color, size, font, 0);
+                Tag(c, View == 3 ? label : full, cx, cy + th + 4, color, p, 0, ts);
                 break;
             default:
-                c.Text(full, cx - len / 2, cy - 21, len, 13, color, size, font, 0);
+                Tag(c, full, cx, cy - th - 20, color, p, 0, ts);
                 break;
         }
     }
@@ -353,7 +435,7 @@ public sealed class ChassisScene
     // ================= Frestas (ar sem filtro) =================
 
     /// <summary>Frestas: posição (u,v), direção para dentro (nx,ny), parte do vazamento e nome.</summary>
-    static readonly (float u, float v, float nx, float ny, float share, string name)[] Gaps =
+    internal static readonly (float u, float v, float nx, float ny, float share, string name)[] Gaps =
     {
         (0f, 0.60f, 1, 0, 0.35f, "SLOTS PCI"),
         (0f, 0.72f, 1, 0, 0.15f, "GRADE"),
@@ -385,7 +467,7 @@ public sealed class ChassisScene
             string t = View == 3 ? $"{g.name} {F(cfm, "0")} CFM" : g.name;
             var tc = View == 3 ? color : color.Alpha(0.85f);
             if (g.nx != 0) c.Text(t, x + 14, y - 6, 90, 12, tc, 8.5f, HudFont.Mono, -1);
-            else if (g.ny > 0) c.Text(t, X1 - 104, y + 30, 100, 12, tc, 8.5f, HudFont.Mono, 1);
+            else if (g.ny > 0) c.Text(t, X1 - 104, y + 42, 100, 12, tc, 8.5f, HudFont.Mono, 1);
             else c.Text(t, x - 108, y - 20, 100, 12, tc, 8.5f, HudFont.Mono, 1);
         }
     }
@@ -489,18 +571,35 @@ public sealed class ChassisScene
         {
             // Trilha fraca
             for (int i = 0; i + 3 < fp.X.Length; i += 3)
-                c.Line(fp.X[i], fp.Y[i], fp.X[i + 3], fp.Y[i + 3], (fp.Leak ? p.Yellow : p.Sky).Alpha(0.10f), 2);
-            float spacing = fp.Leak ? 22 : 15;
-            float off = fp.Slot < _phase.Length ? _phase[fp.Slot] % spacing : 0;
+                c.Line(fp.X[i], fp.Y[i], fp.X[i + 3], fp.Y[i + 3], (fp.Leak ? p.Yellow : p.Sky).Alpha(0.05f), 2);
+            float spacing = fp.Leak ? 16 : 9;
+            float ph = fp.Slot < _phase.Length ? _phase[fp.Slot] : 0;
+            float off = ph % spacing;
             for (float s = off; s < fp.Len; s += spacing)
             {
                 var (x, y) = fp.At(s);
+                // Nuvem: cada pontinho tem um desvio fixo (não fica em fila)
+                int id = (int)MathF.Round((ph - s) / spacing) * 31 + fp.Slot * 7919;
+                float j1 = Hash(id), j2 = Hash(id + 17);
+                float spread = fp.Leak ? 7 : 9;
+                x += (j1 - 0.5f) * 2 * spread; y += (j2 - 0.5f) * 2 * spread;
                 float t = s / Math.Max(1, fp.Len);
                 var col = fp.Leak ? p.Yellow : Rgba.Mix(p.Sky, p.Orange, MathF.Pow(t, 1.4f) * heat);
                 float fade = Math.Min(1, Math.Min(t, 1 - t) * 8) * (fp.Leak ? 0.6f : 1f);
-                var (x2, y2) = fp.At(Math.Max(0, s - 5));
-                c.Line(x2, y2, x, y, col.Alpha(0.85f * fade), fp.Leak ? 1.6f : 2.4f);
+                float r = fp.Leak ? 1.5f : 2f;
+                c.FillCircle(x, y, r * 2.4f, col.Alpha(0.16f * fade));
+                c.FillCircle(x, y, r, col.Alpha(0.95f * fade));
             }
+        }
+    }
+
+    internal static float Hash(int n)
+    {
+        unchecked
+        {
+            uint h = (uint)n * 2654435761u;
+            h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+            return (h & 0xFFFF) / 65535f;
         }
     }
 
@@ -551,7 +650,7 @@ public sealed class ChassisScene
 
     // ================= Mapa térmico =================
 
-    float FieldAt(float u, float v, ChassisData d, AirflowResult? air)
+    internal static float FieldAt(float u, float v, ChassisData d, AirflowResult? air)
     {
         float amb = air?.AmbientC ?? 26;
         float dT = air != null ? air.ExhaustC - air.AmbientC : 3;
@@ -574,7 +673,7 @@ public sealed class ChassisScene
     }
 
     /// <summary>Escala de cor da temperatura (sem roxo nem rosa): azul, ciano, verde, amarelo, laranja, vermelho.</summary>
-    static Rgba HeatColor(float t)
+    internal static Rgba HeatColor(float t)
     {
         float x = Math.Clamp((t - 22f) / (85f - 22f), 0, 1);
         var stops = new (float at, Rgba c)[]

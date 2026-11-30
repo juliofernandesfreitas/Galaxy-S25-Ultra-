@@ -17,7 +17,7 @@ public sealed class ChassisView : GraphicsView, IDrawable
     readonly MauiHudCanvas _canvas = new();
     IDispatcherTimer? _timer;
 
-    static readonly ScenePalette Palette = new()
+    internal static readonly ScenePalette Palette = new()
     {
         Dark = true,
         Surface = C(Ui.Surface), Surface2 = C(Ui.Surface2), Text = C(Ui.Text), SubText = C(Ui.SubText), Border = C(Ui.Border),
@@ -70,7 +70,13 @@ public sealed class ChassisView : GraphicsView, IDrawable
 
     public void Update(StatusDto s)
     {
-        var d = _data;
+        Fill(_data, s);
+        if (_timer == null) Invalidate();
+    }
+
+    /// <summary>Passa as leituras do PC para os dados do desenho (2D e 3D usam os mesmos).</summary>
+    internal static void Fill(ChassisData d, StatusDto s)
+    {
         var hw = s.Hardware;
         d.CpuName = Shorten(hw?.Cpu) ?? "Processador";
         d.GpuName = Shorten(hw?.Gpu) ?? "Placa de vídeo";
@@ -88,7 +94,6 @@ public sealed class ChassisView : GraphicsView, IDrawable
         d.SsdName = disk?.Name ?? "";
         d.Air = AirflowModel.Compute(s.Case ?? CaseSetup.Default(),
             roles.Select(x => (x.f.Name, x.f.Rpm, x.role is "cpu" or "gpu")), d.CpuW, d.GpuW);
-        if (_timer == null) Invalidate();
     }
 
     static string? Shorten(string? name)
@@ -164,6 +169,47 @@ sealed class MauiHudCanvas : IHudCanvas
         p.Close();
         Canvas.FillColor = Col(c);
         Canvas.FillPath(p);
+    }
+
+    public void FillPolygonLinear(float[] xy, float x1, float y1, Rgba c1, float x2, float y2, Rgba c2)
+    {
+        var p = new PathF();
+        p.MoveTo(xy[0], xy[1]);
+        float minX = xy[0], maxX = xy[0], minY = xy[1], maxY = xy[1];
+        for (int i = 2; i + 1 < xy.Length; i += 2)
+        {
+            p.LineTo(xy[i], xy[i + 1]);
+            minX = Math.Min(minX, xy[i]); maxX = Math.Max(maxX, xy[i]); minY = Math.Min(minY, xy[i + 1]); maxY = Math.Max(maxY, xy[i + 1]);
+        }
+        p.Close();
+        float w = Math.Max(1, maxX - minX), h = Math.Max(1, maxY - minY);
+        // Pontos do degradê relativos à caixa do polígono (0 a 1)
+        var paint = new LinearGradientPaint
+        {
+            StartColor = Col(c1), EndColor = Col(c2),
+            StartPoint = new Point((x1 - minX) / w, (y1 - minY) / h),
+            EndPoint = new Point((x2 - minX) / w, (y2 - minY) / h),
+        };
+        Canvas.SetFillPaint(paint, new RectF(minX, minY, w, h));
+        Canvas.FillPath(p);
+    }
+
+    public void StrokePolyline(float[] xy, Rgba c, float width)
+    {
+        if (xy.Length < 4) return;
+        var path = new PathF(xy[0], xy[1]);
+        for (int i = 2; i + 1 < xy.Length; i += 2) path.LineTo(xy[i], xy[i + 1]);
+        Stroke(c, width, null);
+        Canvas.StrokeLineJoin = LineJoin.Round;
+        Canvas.DrawPath(path);
+    }
+
+    public void FillGlow(float cx, float cy, float rx, float ry, Rgba inner, Rgba outer)
+    {
+        var paint = new RadialGradientPaint { StartColor = Col(inner), EndColor = Col(outer), Center = new Point(0.5, 0.5), Radius = 0.5 };
+        var r = new RectF(cx - rx, cy - ry, Math.Max(1, 2 * rx), Math.Max(1, 2 * ry));
+        Canvas.SetFillPaint(paint, r);
+        Canvas.FillEllipse(r);
     }
 
     public void Text(string s, float x, float y, float w, float h, Rgba c, float size, HudFont font, int align = -1, bool wrap = false)

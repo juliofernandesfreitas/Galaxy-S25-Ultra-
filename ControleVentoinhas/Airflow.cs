@@ -57,9 +57,9 @@ public sealed class CaseSetup
     {
         Fans =
         {
-            new CaseFan { Name = "Frente RGB", Side = CaseSide.Frente, Pos = 0.45f, Intake = true, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f },
-            new CaseFan { Name = "Topo RGB 1", Side = CaseSide.Topo, Pos = 0.36f, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f, Filter = true },
-            new CaseFan { Name = "Topo RGB 2", Side = CaseSide.Topo, Pos = 0.67f, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f, Filter = true },
+            new CaseFan { Name = "Frente RGB", Side = CaseSide.Frente, Pos = 0.54f, Intake = true, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f },
+            new CaseFan { Name = "Topo RGB 1", Side = CaseSide.Topo, Pos = 0.37f, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f, Filter = true },
+            new CaseFan { Name = "Topo RGB 2", Side = CaseSide.Topo, Pos = 0.72f, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f, Filter = true },
             new CaseFan { Name = "Delta", Side = CaseSide.Tras, Pos = 0.2f, Cfm = 120.07f, MaxRpm = 2900, PressureMm = 9.0f, Match = "industrial", SizeMm = 120, NoiseDb = 47 },
         }
     };
@@ -157,7 +157,7 @@ public static class AirflowModel
             }
             float rpmUsed = cf.Fixed ? cf.MaxRpm : rpm ?? cf.MaxRpm * 0.5f;
             if (rpmOverride?.Invoke(fi) is float ov) { rpmUsed = Math.Max(0, ov); rpm = rpmUsed; guessed = false; }
-            float s = cf.MaxRpm > 0 ? Math.Clamp(rpmUsed / cf.MaxRpm, 0, 1.15f) : 0;
+            float s = cf.MaxRpm > 0 ? Math.Clamp(rpmUsed / cf.MaxRpm, 0, 1f) : 0;
             flows.Add(new FanFlow { Fan = cf, Rpm = rpm, RpmUsed = rpmUsed, FreeCfm = cf.Cfm * s, Guessed = guessed });
         }
 
@@ -165,12 +165,12 @@ public static class AirflowModel
         float FanCfm(FanFlow f, float p)
         {
             var cf = f.Fan;
-            float s = cf.MaxRpm > 0 ? Math.Clamp(f.RpmUsed / cf.MaxRpm, 0, 1.15f) : 0;
+            float s = cf.MaxRpm > 0 ? Math.Clamp(f.RpmUsed / cf.MaxRpm, 0, 1f) : 0;
             float q0 = cf.Cfm * s * (cf.Filter ? 1 - setup.FilterLoss : 1);
             float p0 = cf.PressureMm * PaPerMm * s * s;
             if (q0 <= 0 || p0 <= 0) return 0;
             float against = cf.Intake ? p : -p;       // pressão que a ventoinha precisa vencer
-            return q0 * Math.Clamp(1 - against / p0, 0, 1.1f);   // ajuda da pressão a favor é pequena
+            return q0 * Math.Clamp(1 - against / p0, 0, 1f);   // nunca passa do catálogo (fluxo livre na rotação atual)
         }
         float k = 0.61f * setup.LeakCm2 / 10000f * MathF.Sqrt(2 / AirDensity) * CfmPerM3s; // CFM por √Pa
         float Leak(float p) => -Math.Sign(p) * k * MathF.Sqrt(Math.Abs(p));

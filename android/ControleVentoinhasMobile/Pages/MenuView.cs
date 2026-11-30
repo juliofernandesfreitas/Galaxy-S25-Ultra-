@@ -20,6 +20,7 @@ public sealed class MenuView : ContentView
         ("Monitorar", "📈", "Gráficos", Ui.Blue, "//mais/graficos", false),
         ("Monitorar", "⚙", "Desempenho", Ui.Accent, "//mais/desempenho", true),
         ("Monitorar", "💾", "Discos", Ui.Blue, "//mais/discos", true),
+        ("Monitorar", "▣", "Gabinete", Ui.Teal, "//mais/gabinete", true),
         ("Controlar", "✣", "Ventoinhas", Ui.Teal, "//ventoinhas", false),
         ("Controlar", "☰", "Perfis", Ui.Accent, "//mais/perfis", true),
         ("Controlar", "⚡", "Overclock", Ui.Orange, "//mais/overclock", false),
