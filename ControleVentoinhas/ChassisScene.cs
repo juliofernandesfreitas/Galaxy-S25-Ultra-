@@ -112,7 +112,7 @@ public sealed class ChassisScene
     // Visual: 1000 RPM ≈ 1,2 volta por segundo (girar de verdade seria só um borrão)
     static float Spin(float rpm) => rpm / 1000f * 1.2f * 360f;
 
-    static string F(float v, string fmt) => v.ToString(fmt, Br);
+    internal static string F(float v, string fmt) => v.ToString(fmt, Br);
 
     public void Draw(IHudCanvas c, float h, ChassisData d, ScenePalette p)
     {
@@ -164,7 +164,7 @@ public sealed class ChassisScene
 
     (float x, float y, float w, float h) R(float u0, float v0, float u1, float v1) => (U(u0), V(v0), U(u1) - U(u0), V(v1) - V(v0));
 
-    static readonly (float u0, float v0, float u1, float v1) CpuBox = (0.22f, 0.10f, 0.42f, 0.40f),
+    internal static readonly (float u0, float v0, float u1, float v1) CpuBox = (0.22f, 0.10f, 0.42f, 0.40f),
         GpuBox = (0.05f, 0.46f, 0.60f, 0.56f), SsdBox = (0.20f, 0.665f, 0.44f, 0.705f), PsuBox = (0.02f, 0.78f, 0.40f, 0.97f),
         HddBox = (0.46f, 0.83f, 0.70f, 0.95f), BoardBox = (0.05f, 0.05f, 0.66f, 0.74f);
 
@@ -199,7 +199,7 @@ public sealed class ChassisScene
     }
 
     /// <summary>Cor "RGB" sem rosa nem roxo (gira pela paleta).</summary>
-    static Rgba RgbAt(float t)
+    internal static Rgba RgbAt(float t)
     {
         var stops = new[] { new Rgba(56, 189, 248), new Rgba(45, 212, 191), new Rgba(16, 185, 129), new Rgba(250, 204, 21), new Rgba(251, 146, 60), new Rgba(96, 165, 250) };
         t = ((t % 1f) + 1f) % 1f * stops.Length;
@@ -244,7 +244,7 @@ public sealed class ChassisScene
     }
 
     /// <summary>Etiqueta com moldura (como as do simulador do Gemini).</summary>
-    static void Tag(IHudCanvas c, string text, float x, float y, Rgba color, ScenePalette p, int align = -1, float size = 8.5f)
+    internal static void Tag(IHudCanvas c, string text, float x, float y, Rgba color, ScenePalette p, int align = -1, float size = 8.5f)
     {
         float w = text.Length * size * 0.62f + 10, h = size + 7;
         float lx = align < 0 ? x : align == 0 ? x - w / 2 : x - w;
@@ -423,7 +423,7 @@ public sealed class ChassisScene
     // ================= Frestas (ar sem filtro) =================
 
     /// <summary>Frestas: posição (u,v), direção para dentro (nx,ny), parte do vazamento e nome.</summary>
-    static readonly (float u, float v, float nx, float ny, float share, string name)[] Gaps =
+    internal static readonly (float u, float v, float nx, float ny, float share, string name)[] Gaps =
     {
         (0f, 0.60f, 1, 0, 0.35f, "SLOTS PCI"),
         (0f, 0.72f, 1, 0, 0.15f, "GRADE"),
@@ -581,7 +581,7 @@ public sealed class ChassisScene
         }
     }
 
-    static float Hash(int n)
+    internal static float Hash(int n)
     {
         unchecked
         {
@@ -638,7 +638,7 @@ public sealed class ChassisScene
 
     // ================= Mapa térmico =================
 
-    float FieldAt(float u, float v, ChassisData d, AirflowResult? air)
+    internal static float FieldAt(float u, float v, ChassisData d, AirflowResult? air)
     {
         float amb = air?.AmbientC ?? 26;
         float dT = air != null ? air.ExhaustC - air.AmbientC : 3;
@@ -661,7 +661,7 @@ public sealed class ChassisScene
     }
 
     /// <summary>Escala de cor da temperatura (sem roxo nem rosa): azul, ciano, verde, amarelo, laranja, vermelho.</summary>
-    static Rgba HeatColor(float t)
+    internal static Rgba HeatColor(float t)
     {
         float x = Math.Clamp((t - 22f) / (85f - 22f), 0, 1);
         var stops = new (float at, Rgba c)[]

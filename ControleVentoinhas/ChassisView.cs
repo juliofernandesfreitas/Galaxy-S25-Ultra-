@@ -11,6 +11,23 @@ namespace ControleVentoinhas;
 public class ChassisView : Control
 {
     readonly ChassisScene _scene = new();
+    ChassisScene3D? _scene3;
+    /// <summary>Gabinete em 3D com camadas e simulação de fluidos (aba Gabinete).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Is3D
+    {
+        get => _scene3 != null;
+        set { _scene3 = value ? _scene3 ?? new ChassisScene3D() : null; Invalidate(); }
+    }
+    /// <summary>Camadas ligadas no 3D.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public CaseLayer Layers
+    {
+        get => _scene3?.Layers ?? CaseLayer.Nenhuma;
+        set { if (_scene3 != null) { _scene3.Layers = value; Invalidate(); } }
+    }
+    public ChassisScene3D? Scene3D => _scene3;
+    Point _down; bool _dragging, _dragged;
     ChassisData _data = new();
     readonly GdiHudCanvas _canvas = new();
     Func<float, bool>? _anim;
@@ -43,21 +60,48 @@ public class ChassisView : Control
     public event Action<string?>? PartClicked;
     /// <summary>Destaca uma peça (simulador).</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public string? Selected { get => _scene.Selected; set { _scene.Selected = value; Invalidate(); } }
+    public string? Selected { get => _scene.Selected; set { _scene.Selected = value; if (_scene3 != null) _scene3.Selected = value; Invalidate(); } }
+    string? Hit(float x, float y) => _scene3 != null ? _scene3.HitTest(x, y) : _scene.HitTest(x, y);
     float _k = 1, _ox;
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left && _scene3 != null) { _down = e.Location; _dragging = true; _dragged = false; }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        _dragging = false;
+    }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
-        if (PartClicked == null) return;
-        PartClicked(_scene.HitTest((e.X - _ox) / _k, e.Y / _k));
+        if (PartClicked == null || _dragged) return;
+        PartClicked(Hit((e.X - _ox) / _k, e.Y / _k));
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        // Arrastar gira o gabinete 3D
+        if (_dragging && _scene3 != null && e.Button == MouseButtons.Left)
+        {
+            int dx = e.X - _down.X, dy = e.Y - _down.Y;
+            if (_dragged || Math.Abs(dx) + Math.Abs(dy) > 4)
+            {
+                _dragged = true;
+                _scene3.Orbit(-dx * 0.35f, dy * 0.25f);
+                _down = e.Location;
+                if (Cursor != Cursors.SizeAll) Cursor = Cursors.SizeAll;
+                Invalidate();
+                return;
+            }
+        }
         if (PartClicked == null) return;
-        var c = _scene.HitTest((e.X - _ox) / _k, e.Y / _k) != null ? Cursors.Hand : Cursors.Default;
+        var c = Hit((e.X - _ox) / _k, e.Y / _k) != null ? Cursors.Hand : Cursors.Default;
         if (Cursor != c) Cursor = c;
     }
 
@@ -112,7 +156,7 @@ public class ChassisView : Control
         Anim.Run(_anim ??= dt =>
         {
             if (IsDisposed || !Anim.OnScreen(this)) return false;
-            _scene.Step(dt);
+            if (_scene3 != null) _scene3.Step(dt); else _scene.Step(dt);
             _frameAcc += dt;
             if (_frameAcc >= 1 / 30f) { _frameAcc = 0; Invalidate(); }
             return true;
@@ -128,11 +172,12 @@ public class ChassisView : Control
         if (Width < 140 || Height < 170) return;
         // A cena tem 360 de largura; a altura acompanha o cartão (dentro de um limite) e tudo escala junto
         float k = Width / ChassisScene.W;
-        float h = Math.Clamp(Height / k, 340, 560);
+        float h = _scene3 != null ? Math.Clamp(Height / k, 300, 900) : Math.Clamp(Height / k, 340, 560);
         if (h * k > Height) k = Height / h;
         _k = k; _ox = (Width - ChassisScene.W * k) / 2;
         _canvas.Begin(g, k, _ox, 0);
-        _scene.Draw(_canvas, h, _data, Palette());
+        if (_scene3 != null) _scene3.Draw(_canvas, h, _data, Palette());
+        else _scene.Draw(_canvas, h, _data, Palette());
         _canvas.End();
     }
 
@@ -153,6 +198,82 @@ public class ChassisView : Control
     }
 }
 
+/// <summary>Botões das camadas do gabinete 3D (ligam e desligam juntos, cada um com a sua cor).</summary>
+public class LayerBar : Control
+{
+    static readonly Color[] Colors = { Theme.Sky, Theme.Orange, Theme.Teal, Theme.Lime };
+    CaseLayer _value = CaseLayer.Fluxo;
+    int _hover = -1;
+    public event EventHandler? Changed;
+
+    public LayerBar()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Font = Ui.Semi(9f);
+        Height = 32;
+        Cursor = Cursors.Hand;
+        Width = ChassisScene3D.LayerInfo.Sum(l => TextRenderer.MeasureText(l.Name, Font).Width + 40) + 8;
+    }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public CaseLayer Value { get => _value; set { if (_value == value) return; _value = value; Invalidate(); Changed?.Invoke(this, EventArgs.Empty); } }
+
+    Rectangle ItemRect(int i)
+    {
+        int x = 4;
+        for (int k = 0; k < i; k++) x += TextRenderer.MeasureText(ChassisScene3D.LayerInfo[k].Name, Font).Width + 40;
+        return new Rectangle(x, 3, TextRenderer.MeasureText(ChassisScene3D.LayerInfo[i].Name, Font).Width + 34, Height - 6);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int h = -1;
+        for (int i = 0; i < ChassisScene3D.LayerInfo.Length; i++) if (ItemRect(i).Contains(e.Location)) h = i;
+        if (h != _hover) { _hover = h; Invalidate(); }
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = -1; Invalidate(); }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        for (int i = 0; i < ChassisScene3D.LayerInfo.Length; i++)
+            if (ItemRect(i).Contains(e.Location)) Value ^= ChassisScene3D.LayerInfo[i].Layer;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Ui.ClearBg(g, this, Theme.Surface);
+        Ui.Smooth(g);
+        for (int i = 0; i < ChassisScene3D.LayerInfo.Length; i++)
+        {
+            var (layer, name, _) = ChassisScene3D.LayerInfo[i];
+            bool on = (_value & layer) != 0;
+            var r = ItemRect(i);
+            var col = Colors[i];
+            using var path = Ui.Round(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), 6);
+            using (var b = new SolidBrush(on ? Theme.Mix(Theme.Surface2, col, 0.22f) : _hover == i ? Theme.Mix(Theme.Surface2, col, 0.08f) : Theme.Surface2)) g.FillPath(b, path);
+            using (var pen = new Pen(on ? col : Theme.HudBorder, on ? 1.4f : 1f)) g.DrawPath(pen, path);
+            // Caixinha de marcar
+            var box = new Rectangle(r.X + 9, r.Y + r.Height / 2 - 6, 12, 12);
+            using (var bp = Ui.Round(box, 3))
+            {
+                if (on) { using var fb = new SolidBrush(col); g.FillPath(fb, bp); }
+                using var pp = new Pen(on ? col : Theme.SubText, 1.2f); g.DrawPath(pp, bp);
+            }
+            if (on)
+            {
+                using var ck = new Pen(Theme.Surface2, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawLines(ck, new[] { new PointF(box.X + 2.5f, box.Y + 6), new PointF(box.X + 5, box.Y + 8.8f), new PointF(box.X + 9.5f, box.Y + 3.2f) });
+            }
+            TextRenderer.DrawText(g, name, Font, new Rectangle(r.X + 26, r.Y, r.Width - 28, r.Height), on ? Theme.Text : Theme.SubText,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+        }
+    }
+}
+
 /// <summary>"Pincel" da cena do gabinete no Windows: escala as coordenadas e usa as fontes do tema.</summary>
 sealed class GdiHudCanvas : IHudCanvas, IDisposable
 {
@@ -162,7 +283,11 @@ sealed class GdiHudCanvas : IHudCanvas, IDisposable
     readonly Dictionary<(HudFont, int), Font> _fonts = new();
 
     public void Begin(Graphics g, float k, float ox, float oy) { _g = g; _k = k; _ox = ox; _oy = oy; }
-    public void End() { if (_brushes.Count > 400) { foreach (var b in _brushes.Values) b.Dispose(); _brushes.Clear(); } }
+    public void End()
+    {
+        if (_brushes.Count > 1500) { foreach (var b in _brushes.Values) b.Dispose(); _brushes.Clear(); }
+        if (_pens.Count > 3000) { foreach (var p in _pens.Values) p.Dispose(); _pens.Clear(); }
+    }
 
     float X(float x) => _ox + x * _k;
     float Y(float y) => _oy + y * _k;
@@ -197,8 +322,19 @@ sealed class GdiHudCanvas : IHudCanvas, IDisposable
         _g.DrawPath(pen, p);
     }
 
+    // Canetas sem tracejado ficam guardadas (o 3D desenha milhares de linhas por quadro)
+    readonly Dictionary<(Rgba, int), Pen> _pens = new();
+
     public void Line(float x1, float y1, float x2, float y2, Rgba c, float width, float[]? dash = null, float dashOffset = 0)
     {
+        if (dash == null)
+        {
+            int key = (int)MathF.Round(width * _k * 4);
+            if (!_pens.TryGetValue((c, key), out var cached))
+                _pens[(c, key)] = cached = new Pen(Col(c), Math.Max(0.6f, key / 4f)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            _g.DrawLine(cached, X(x1), Y(y1), X(x2), Y(y2));
+            return;
+        }
         using var pen = Pen(c, width, dash, dashOffset);
         _g.DrawLine(pen, X(x1), Y(y1), X(x2), Y(y2));
     }
@@ -252,7 +388,8 @@ sealed class GdiHudCanvas : IHudCanvas, IDisposable
     {
         foreach (var b in _brushes.Values) b.Dispose();
         foreach (var f in _fonts.Values) f.Dispose();
-        _brushes.Clear(); _fonts.Clear();
+        foreach (var p in _pens.Values) p.Dispose();
+        _brushes.Clear(); _fonts.Clear(); _pens.Clear();
     }
 }
 

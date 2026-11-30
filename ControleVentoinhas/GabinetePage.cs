@@ -13,8 +13,8 @@ public class GabinetePage : Panel
     readonly Action _save;
     static readonly CultureInfo Br = CultureInfo.GetCultureInfo("pt-BR");
 
-    readonly ChassisView _chassis = new() { Dock = DockStyle.Fill };
-    readonly Segmented _views = new(ChassisScene.ViewNames) { ItemColors = new[] { Theme.Sky, Theme.Orange, Theme.Teal, Theme.Lime } };
+    readonly ChassisView _chassis = new() { Dock = DockStyle.Fill, Is3D = true };
+    readonly LayerBar _views = new();
     readonly Card _scenCard, _fanCard, _loadCard, _simCard, _telCard, _infoCard;
     readonly List<ScenarioItem> _scenarios = new();
     readonly Toggle _filter = new() { Checked = true, Tint = Theme.Teal };
@@ -131,10 +131,10 @@ public class GabinetePage : Panel
         var viewsRow = new Panel { Dock = DockStyle.Top, Height = _views.Height + 8, BackColor = Theme.Surface };
         viewsRow.Controls.Add(_views);
         _simCard.Controls.Add(viewsRow);
-        _simCard.Controls.Add(new HudTitle("Simulador do gabinete", "Visto pela janela · clique nas peças") { Dock = DockStyle.Top, Dot = Theme.Teal, Badge = "SIMULAÇÃO", BadgeColor = Theme.Teal });
-        _views.SelectedIndex = Math.Clamp(cfg.ChassisView, 0, ChassisScene.ViewNames.Length - 1);
-        _chassis.View = _views.SelectedIndex;
-        _views.SelectedIndexChanged += (_, _) => _chassis.View = _views.SelectedIndex;
+        _simCard.Controls.Add(new HudTitle("Simulador do gabinete 3D", "Física dos fluidos · arraste para girar · clique nas peças") { Dock = DockStyle.Top, Dot = Theme.Teal, Badge = "SIMULAÇÃO", BadgeColor = Theme.Teal });
+        _views.Value = (CaseLayer)(cfg.CaseLayers & 15);
+        _chassis.Layers = _views.Value;
+        _views.Changed += (_, _) => { _chassis.Layers = _views.Value; _cfg.CaseLayers = (int)_views.Value; _save(); };
         _chassis.PartClicked += id => { _selected = id; _chassis.Selected = id; ShowInfo(); };
 
         // ----- Direita: telemetria e inspeção -----
