@@ -87,6 +87,8 @@ public class StatusDto
     public RecordingDto? Recording { get; set; }
     /// <summary>Há quanto tempo o Windows está ligado (servidor 3.5.1+).</summary>
     public long? UptimeSec { get; set; }
+    /// <summary>Ventoinhas do gabinete para o desenho do fluxo de ar (servidor 3.6.0+). null = padrão.</summary>
+    public ControleVentoinhas.CaseSetup? Case { get; set; }
 
     public TempDto? Temp(string id) => Temps.FirstOrDefault(t => t.Id == id);
 }

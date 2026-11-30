@@ -1,3 +1,4 @@
+using ControleVentoinhas;
 using Microsoft.Maui.Controls.Shapes;
 using ControleVentoinhasMobile.Services;
 using ControleVentoinhasMobile.Views;
@@ -12,13 +13,12 @@ public sealed class DashboardPage : LivePage
 {
     readonly ChassisView _chassis = new();
     readonly Label _ssd = new() { FontFamily = Ui.FontMono, FontSize = 11, TextColor = Ui.SubText, HorizontalTextAlignment = TextAlignment.Center, Margin = new Thickness(0, 2, 0, 6), MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation };
-    readonly Grid _legend = new() { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 10, RowSpacing = 2 };
+    readonly HorizontalStackLayout _views = new() { Spacing = 6, Margin = new Thickness(0, 2, 0, 4) };
     readonly Mini _cpu = new("CPU", Ui.Cpu), _gpu = new("GPU", Ui.Gpu), _power = new("ENERGIA", Ui.Power);
     readonly Grid _profiles = new() { ColumnSpacing = 8, RowSpacing = 8 };
     readonly Button _pause;
     readonly Dictionary<string, Button> _profileButtons = new();
     List<string> _profileNames = new();
-    string _legendKey = "";
     string? _pendingProfile;
     bool _busy;
 
@@ -28,13 +28,15 @@ public sealed class DashboardPage : LivePage
         var head = new Grid { ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star) }, ColumnSpacing = 10 };
         head.Add(new Ellipse { WidthRequest = 12, HeightRequest = 12, Fill = Ui.Teal, VerticalOptions = LayoutOptions.Center }, 0, 0);
         head.Add(new Label { Text = "FLUXO TÉRMICO DO GABINETE", FontFamily = Ui.FontHudBold, FontSize = 16, CharacterSpacing = 1.2, TextColor = Ui.Text, MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation }, 1, 0);
-        var sub = new Label { Text = "Caminho do ar · leituras reais", FontFamily = Ui.FontMono, FontSize = 11, TextColor = Ui.SubText, Margin = new Thickness(0, 2, 0, 4), MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation };
+        var sub = new Label { Text = "Visto pela janela · estimativa com os dados das ventoinhas", FontFamily = Ui.FontMono, FontSize = 11, TextColor = Ui.SubText, Margin = new Thickness(0, 2, 0, 4), MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation };
 
         Body.Add(new ContentView
         {
             Margin = new Thickness(0, 0, 0, 10),
-            Content = Ui.Card(new VerticalStackLayout { Spacing = 0, Children = { head, sub, _chassis, _ssd, _legend } }, 8, Ui.Teal)
+            Content = Ui.Card(new VerticalStackLayout { Spacing = 0, Children = { head, sub, new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = _views }, _chassis, _ssd } }, 8, Ui.Teal)
         });
+
+        BuildViewChips();
 
         var minis = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 8 };
         minis.Add(_cpu.View, 0, 0);
@@ -91,7 +93,6 @@ public sealed class DashboardPage : LivePage
         var disk = s.Disks.FirstOrDefault();
         _ssd.Text = disk == null ? "" : disk.Name.ToUpperInvariant() + (disk.LifePercent is { } life ? $" · vida {life:0}%" : "");
         _ssd.IsVisible = disk != null;
-        RenderLegend(s);
 
         var cpu = s.Temp("virtual:cpu")?.Value;
         var gpu = s.Temp("virtual:gpu")?.Value;
@@ -133,52 +134,26 @@ public sealed class DashboardPage : LivePage
         _pause.TextColor = s.Paused ? Ui.Warn : Ui.Text;
     }
 
-    void RenderLegend(StatusDto s)
+    /// <summary>Variações do desenho: fluxo de ar, mapa térmico, pressão e CFM.</summary>
+    void BuildViewChips()
     {
-        // Admissão à esquerda; CPU, exaustão e GPU à direita (como na maquete)
-        var fans = s.Fans.Select(f => (f, role: FanRoles.Of(f))).ToList();
-        var left = fans.Where(x => x.role is "intake" or "other").ToList();
-        var right = fans.Where(x => x.role is "cpu" or "exhaust" or "gpu").OrderBy(x => x.role == "cpu" ? 0 : x.role == "exhaust" ? 1 : 2).ToList();
-        string key = string.Join("|", left.Select(x => x.f.Id)) + "#" + string.Join("|", right.Select(x => x.f.Id));
-        int rows = Math.Max(left.Count, right.Count);
-        if (key != _legendKey)
+        _views.Clear();
+        for (int i = 0; i < ChassisScene.ViewNames.Length; i++)
         {
-            _legendKey = key;
-            _legend.Clear();
-            _legend.RowDefinitions.Clear();
-            for (int i = 0; i < rows; i++) _legend.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            for (int i = 0; i < left.Count; i++) _legend.Add(LegendLabel(), 0, i);
-            for (int i = 0; i < right.Count; i++) _legend.Add(LegendLabel(), 1, i);
-        }
-        int k = 0;
-        foreach (var (f, _) in left.Concat(right))
-        {
-            if (k >= _legend.Count) break;
-            var lbl = (Label)_legend[k++];
-            var color = FanRoles.ColorOf(f);
-            lbl.FormattedText = new FormattedString
+            int idx = i;
+            var b = Ui.Chip(ChassisScene.ViewShort[i], i == _chassis.View);
+            b.FontSize = 12.5;
+            b.Padding = new Thickness(10, 4);
+            b.MinimumHeightRequest = 34;
+            b.Margin = new Thickness(0);
+            b.Clicked += (_, _) =>
             {
-                Spans =
-                {
-                    new Span { Text = "● ", TextColor = color },
-                    new Span { Text = ShortName(f) + " ", TextColor = color },
-                    new Span { Text = f.Rpm is { } r ? $"{r:0}" : "--", TextColor = Ui.Text, FontFamily = Ui.FontMonoBold },
-                    new Span { Text = " rpm", TextColor = Ui.SubText },
-                }
+                _chassis.View = idx;
+                try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch { }
+                for (int k = 0; k < _views.Count; k++) Ui.StyleChip((Button)_views[k], k == idx);
             };
+            _views.Add(b);
         }
-    }
-
-    static Label LegendLabel() => new() { FontFamily = Ui.FontMono, FontSize = 12, MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation, Margin = new Thickness(0, 1) };
-
-    /// <summary>Nome curto para caber em meia linha ("Placa de vídeo" vira "GPU").</summary>
-    static string ShortName(FanDto f)
-    {
-        string n = f.Name.Trim();
-        if (f.IsGpu || n.StartsWith("Placa de v", StringComparison.OrdinalIgnoreCase)) return "GPU";
-        if (n.Equals("CPU Fan", StringComparison.OrdinalIgnoreCase) || n.Equals("CPU_FAN", StringComparison.OrdinalIgnoreCase)) return "CPU";
-        n = n.Replace("Fan ", "", StringComparison.OrdinalIgnoreCase).Replace(" Fan", "", StringComparison.OrdinalIgnoreCase);
-        return n.Length > 12 ? n[..12] : n;
     }
 
     async Task SetProfileAsync(string name)

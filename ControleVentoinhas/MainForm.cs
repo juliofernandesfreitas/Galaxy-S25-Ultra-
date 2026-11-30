@@ -600,7 +600,16 @@ public partial class MainForm : Form, IRemoteHost
         // Esquerda: desenho do gabinete
         var flowCard = new Card { Padding = new Padding(14, 12, 14, 12) };
         flowCard.Controls.Add(_chassis);
-        flowCard.Controls.Add(new HudTitle("Fluxo térmico do gabinete", "Caminho do ar · leituras reais dos sensores") { Dock = DockStyle.Top, Dot = Theme.Teal });
+        // Variações do desenho: fluxo de ar, mapa térmico, pressão e CFM
+        var views = new Segmented(ChassisScene.ViewNames) { ItemColors = new[] { Theme.Sky, Theme.Orange, Theme.Teal, Theme.Lime } };
+        _chassis.View = Math.Clamp(_cfg.ChassisView, 0, ChassisScene.ViewNames.Length - 1);
+        views.SelectedIndex = _chassis.View;
+        views.SelectedIndexChanged += (_, _) => { _chassis.View = views.SelectedIndex; _cfg.ChassisView = views.SelectedIndex; _saver.Request(); };
+        var viewsRow = new Panel { Dock = DockStyle.Top, Height = views.Height + 8, BackColor = Theme.Surface };
+        views.Location = new Point(0, 0);
+        viewsRow.Controls.Add(views);
+        flowCard.Controls.Add(viewsRow);
+        flowCard.Controls.Add(new HudTitle("Fluxo térmico do gabinete", "Visto pela janela · estimativa com os dados de cada ventoinha") { Dock = DockStyle.Top, Dot = Theme.Teal });
         _flowCard = flowCard;
 
         // Direita: perfis + ventoinhas

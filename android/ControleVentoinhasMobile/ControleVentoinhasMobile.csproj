@@ -12,8 +12,8 @@
 
 		<ApplicationTitle>Central do PC</ApplicationTitle>
 		<ApplicationId>com.juliofreitas.controleventoinhas</ApplicationId>
-		<ApplicationDisplayVersion>2.2.2</ApplicationDisplayVersion>
-		<ApplicationVersion>9</ApplicationVersion>
+		<ApplicationDisplayVersion>2.3.0</ApplicationDisplayVersion>
+		<ApplicationVersion>10</ApplicationVersion>
 
 		<SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
 
@@ -35,6 +35,12 @@
 		<MauiImage Update="Resources\Images\logo_ventoinha.png" BaseSize="64,64" />
 		<MauiFont Include="Resources\Fonts\*" />
 		<MauiAsset Include="Resources\Raw\**" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<!-- Mesmo modelo do ar e mesmo desenho do gabinete do programa do PC -->
+	<ItemGroup>
+		<Compile Include="..\..\ControleVentoinhas\Airflow.cs" Link="Shared\Airflow.cs" />
+		<Compile Include="..\..\ControleVentoinhas\ChassisScene.cs" Link="Shared\ChassisScene.cs" />
 	</ItemGroup>
 
 	<ItemGroup>

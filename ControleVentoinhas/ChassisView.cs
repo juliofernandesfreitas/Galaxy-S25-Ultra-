@@ -4,16 +4,15 @@ using LibreHardwareMonitor.Hardware;
 namespace ControleVentoinhas;
 
 /// <summary>
-/// Desenho do gabinete com o caminho do ar (tema CyberHUD). Só mostra leituras reais:
-/// temperatura da CPU e da GPU, rotação de cada ventoinha e a temperatura do SSD quando ela é lida.
-/// Não controla nada.
+/// Desenho do gabinete (tema CyberHUD) com 4 variações: fluxo de ar, mapa térmico, pressão e CFM.
+/// O desenho em si fica em <see cref="ChassisScene"/> (o mesmo arquivo do celular); aqui só entram
+/// as leituras reais e o "pincel" do Windows (GDI+). Não controla nada.
 /// </summary>
 public class ChassisView : Control
 {
-    float? _cpuT, _gpuT, _cpuRpm, _gpuRpm, _exRpm, _driveT;
-    string _cpuName = "CPU", _gpuName = "GPU", _driveName = "";
-    readonly List<(string name, float? rpm, Color color, bool gpu)> _fans = new();
-    float _phase;
+    readonly ChassisScene _scene = new();
+    readonly ChassisData _data = new();
+    readonly GdiHudCanvas _canvas = new();
     Func<float, bool>? _anim;
     float _frameAcc;
 
@@ -23,46 +22,62 @@ public class ChassisView : Control
         Size = new Size(300, 300);
     }
 
+    /// <summary>0 fluxo de ar, 1 mapa térmico, 2 pressão, 3 CFM.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public int View
+    {
+        get => _scene.View;
+        set { if (_scene.View == value) return; _scene.View = Math.Clamp(value, 0, ChassisScene.ViewNames.Length - 1); Invalidate(); }
+    }
+
     static string Short(string? name, string fallback)
     {
         if (string.IsNullOrWhiteSpace(name)) return fallback;
         foreach (var p in new[] { "AMD ", "Intel(R) Core(TM) ", "Intel ", "NVIDIA GeForce ", "NVIDIA ", "AMD Radeon " })
             if (name.StartsWith(p, StringComparison.OrdinalIgnoreCase)) name = name[p.Length..];
+        name = name.Replace(" 8-Core Processor", "").Replace(" 6-Core Processor", "").Replace(" Processor", "");
         return name.Trim();
     }
 
     /// <summary>Atualiza com a leitura mais recente (thread da interface).</summary>
     public void Update(HardwareSnapshot snap, HardwareService hw, AppConfig cfg)
     {
-        _cpuT = snap.Cpu; _gpuT = snap.Gpu;
-        _cpuName = Short(hw.CpuTemp?.Hardware.Name, "CPU");
-        _gpuName = Short(hw.GpuTemp?.Hardware.Name, "GPU");
-        _fans.Clear();
-        _cpuRpm = _gpuRpm = _exRpm = null;
+        var d = _data;
+        d.CpuT = snap.Cpu; d.GpuT = snap.Gpu;
+        d.CpuW = snap.CpuW; d.GpuW = snap.GpuW;
+        d.CpuName = Short(hw.CpuTemp?.Hardware.Name, "CPU");
+        d.GpuName = Short(hw.GpuTemp?.Hardware.Name, "GPU");
+        d.CpuRpm = d.GpuRpm = null;
+        var read = new List<(string Name, float? Rpm, bool CpuOrGpu)>();
         foreach (var f in hw.Fans)
         {
             if (f.Index >= snap.Fans.Length) continue;
             var r = snap.Fans[f.Index];
-            if (!f.Info.Visible && f.RpmSensor == null) continue;
-            var color = f.IsGpu ? Theme.Gpu : Theme.FanColor(f.Index);
-            _fans.Add((f.Info.Name, r.Rpm, color, f.IsGpu));
-            if (f.IsGpu) { _gpuRpm ??= r.Rpm; continue; }
-            bool isCpu = f.Info.Name.Contains("CPU", StringComparison.OrdinalIgnoreCase) || f.ControlSensor.Name.Contains("CPU", StringComparison.OrdinalIgnoreCase);
-            if (isCpu) _cpuRpm ??= r.Rpm;
-            else if (f.RpmSensor != null && (_exRpm == null || (_exRpm < 1 && r.Rpm >= 1))) _exRpm = r.Rpm;   // prefere uma que esteja girando
+            bool isCpu = !f.IsGpu && (f.Info.Name.Contains("CPU", StringComparison.OrdinalIgnoreCase) || f.ControlSensor.Name.Contains("CPU", StringComparison.OrdinalIgnoreCase));
+            if (f.IsGpu) d.GpuRpm ??= r.Rpm;
+            else if (isCpu) d.CpuRpm ??= r.Rpm;
+            read.Add((f.Info.Name, r.Rpm, f.IsGpu || isCpu));
         }
-        _driveT = null; _driveName = "";
+        d.HasGpu = hw.GpuTemp != null || hw.Fans.Any(f => f.IsGpu);
+
+        d.SsdT = null; d.SsdName = ""; d.BoardT = null;
         foreach (var t in hw.Temps)
         {
-            if (t.Sensor?.Hardware.HardwareType != HardwareType.Storage || t.IsLimit || cfg.SensorHidden(t.Id)) continue;
-            if (_driveName == "") _driveName = Short(t.Sensor.Hardware.Name, "SSD");
-            if (snap.Temps.TryGetValue(t.Id, out var v) && v is float dv && dv > 0 && (_driveT == null || dv > _driveT)) { _driveT = dv; _driveName = Short(t.Sensor.Hardware.Name, "SSD"); }
+            if (t.Sensor == null || t.IsLimit || cfg.SensorHidden(t.Id)) continue;
+            if (!snap.Temps.TryGetValue(t.Id, out var v) || v is not float dv || float.IsNaN(dv) || dv <= 0) continue;
+            if (t.Sensor.Hardware.HardwareType == HardwareType.Storage)
+            {
+                if (d.SsdT == null || dv > d.SsdT) { d.SsdT = dv; d.SsdName = Short(t.Sensor.Hardware.Name, "SSD"); }
+            }
+            else if (SensorNames.IsBoard(t.Sensor.Hardware) && (d.BoardT == null || dv > d.BoardT)) d.BoardT = dv;
         }
-        // O ar "corre" continuamente (redesenha ~30 vezes por segundo enquanto está na tela)
+        d.Air = AirflowModel.Compute(cfg.Case ?? CaseSetup.Default(), read, snap.CpuW, snap.GpuW);
+
+        // Ar, poeira e ventoinhas andam continuamente (redesenha ~30 vezes por segundo enquanto está na tela)
         Anim.Run(_anim ??= dt =>
         {
-            if (!Anim.OnScreen(this)) return false;
-            _phase = (_phase + dt * 14f) % 6000;
+            if (IsDisposed || !Anim.OnScreen(this)) return false;
+            _scene.Step(dt);
             _frameAcc += dt;
             if (_frameAcc >= 1 / 30f) { _frameAcc = 0; Invalidate(); }
             return true;
@@ -76,149 +91,132 @@ public class ChassisView : Control
         Ui.ClearBg(g, this, Theme.Surface);
         Ui.Smooth(g);
         if (Width < 140 || Height < 170) return;
-        // Ventoinhas paradas ou sem nada ligado (0 RPM) viram uma linha só na legenda
-        var spinning = new List<(string name, float? rpm, Color color, bool gpu)>();
-        var idle = new List<string>();
-        foreach (var f in _fans)
-            if (f.gpu || f.rpm is float rv && rv >= 1) spinning.Add(f); else idle.Add(f.name);
-        int legendRows = (spinning.Count + 1) / 2 + (idle.Count > 0 ? 1 : 0);
-        float legendH = legendRows * 18 + 10;
-        var box = new RectangleF(0.5f, 0.5f, Width - 1.5f, Math.Max(120, Height - legendH - 4));
-
-        // Fundo do "gabinete"
-        using (var bp = Ui.Round(box, 10))
-        {
-            using (var bb = new SolidBrush(Theme.Surface2)) g.FillPath(bb, bp);
-            using (var pen = new Pen(Theme.HudBorder)) g.DrawPath(pen, bp);
-        }
-        var cas = RectangleF.Inflate(box, -26, -16);
-        cas.Height -= 30;
-        // Cartão maior: as peças crescem junto (até 1,7×), não só o espaço em volta
-        float k = Math.Clamp(Math.Min(cas.Width / 440f, cas.Height / 380f), 1f, 1.35f);
-        using (var cp = Ui.Round(cas, 14))
-        {
-            using (var cb = new LinearGradientBrush(cas, Theme.Mix(Theme.Surface2, Theme.Teal, .10f), Theme.Mix(Theme.Surface2, Theme.Teal, .03f), 90f)) g.FillPath(cb, cp);
-            using (var pen = new Pen(Theme.Alpha(Theme.Teal, 120), 1.4f)) g.DrawPath(pen, cp);
-        }
-
-        // Colunas de entrada (esquerda) e saída (direita) de ar
-        float bw = 18 * Math.Min(k, 1.4f);
-        var inBar = new RectangleF(cas.X + 10, cas.Y + 14, bw, cas.Height - 28);
-        var outBar = new RectangleF(cas.Right - 10 - bw, cas.Y + 14, bw, cas.Height - 28);
-        DrawBar(g, inBar, Theme.Sky, 2);
-        DrawBar(g, outBar, Theme.Lime, 1);
-        using (var vf = Ui.Mono(7f))
-        {
-            DrawVertical(g, "ADMISSÃO", vf, Theme.Sky, new PointF(box.X + 13, inBar.Y + inBar.Height / 2));
-            DrawVertical(g, "EXAUSTÃO" + (_exRpm is float ex ? $" · {ex:0} RPM" : ""), vf, Theme.Lime, new PointF(box.Right - 13, outBar.Y + outBar.Height / 2));
-        }
-
-        // Caixas da CPU e da GPU
-        float innerL = inBar.Right + 14, innerR = outBar.X - 14, innerW = innerR - innerL;
-        float cpuW = Math.Clamp(innerW * .46f, Math.Min(120, innerW - 10), 200 * k), gpuW = Math.Clamp(innerW * .66f, Math.Min(150, innerW), 270 * k);
-        var cpuBox = new RectangleF(innerL + innerW * .5f - cpuW / 2, cas.Y + cas.Height * .14f, cpuW, 68 * k);
-        var gpuBox = new RectangleF(innerL + innerW * .5f - gpuW / 2 - 4, cpuBox.Bottom + Math.Max(18, cas.Height * .14f), gpuW, 52 * k);
-        if (gpuBox.Bottom > cas.Bottom - 8) gpuBox.Y = cas.Bottom - 8 - gpuBox.Height;
-
-        Flow(g, new PointF(inBar.Right + 2, cpuBox.Y + cpuBox.Height / 2), new PointF(cpuBox.X - 2, cpuBox.Y + cpuBox.Height / 2), Theme.Sky);
-        Flow(g, new PointF(cpuBox.Right + 2, cpuBox.Y + cpuBox.Height / 2), new PointF(outBar.X - 2, cpuBox.Y + cpuBox.Height / 2 + 10), Theme.Blue);
-        Flow(g, new PointF(inBar.Right + 2, gpuBox.Y + gpuBox.Height / 2), new PointF(gpuBox.X - 2, gpuBox.Y + gpuBox.Height / 2), Theme.Sky);
-        Flow(g, new PointF(gpuBox.Right + 2, gpuBox.Y + gpuBox.Height / 2), new PointF(outBar.X - 2, cpuBox.Y + cpuBox.Height / 2 + 18), Theme.Orange);
-
-        string T(float? v) => v is float f && !float.IsNaN(f) ? $"{f:0}°C" : "—";
-        string R(float? v) => v is float f && !float.IsNaN(f) ? $"{f:0} RPM" : "— RPM";
-        DrawChip(g, cpuBox, Theme.Sky, _cpuName, R(_cpuRpm), T(_cpuT) + " · PWM", k);
-        DrawChip(g, gpuBox, Theme.Orange, _gpuName, $"{R(_gpuRpm)} · {T(_gpuT)}", null, k);
-
-        // Rodapé do gabinete: SSD
-        using (var lp = new Pen(Theme.Alpha(Theme.Teal, 70))) g.DrawLine(lp, cas.X + 8, cas.Bottom - 0, cas.Right - 8, cas.Bottom - 0);
-        if (_driveName != "")
-            using (var sf = Ui.Mono(7.5f, false))
-                TextRenderer.DrawText(g, $"SSD · {_driveName}" + (_driveT is float dt ? $" ({dt:0}°C)" : ""), sf,
-                    new Rectangle((int)box.X + 8, (int)cas.Bottom + 6, (int)box.Width - 16, 18), Theme.SubText,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-
-        // Legenda com a rotação de cada ventoinha
-        using var lf = Ui.Mono(7.5f);
-        float colW = (Width - 8) / 2f;
-        for (int i = 0; i < spinning.Count; i++)
-        {
-            var (name, rpm, color, _) = spinning[i];
-            float x = 4 + (i % 2) * colW, y = box.Bottom + 8 + (i / 2) * 18;
-            using (var db = new SolidBrush(color)) g.FillEllipse(db, x, y + 4, 6, 6);
-            TextRenderer.DrawText(g, $"{name.ToUpperInvariant()}: {(rpm is float rv ? $"{rv:0}" : "—")} RPM", lf,
-                new Rectangle((int)x + 10, (int)y, (int)colW - 14, 16), color, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-        }
-        if (idle.Count > 0)
-        {
-            float y = box.Bottom + 8 + (spinning.Count + 1) / 2 * 18;
-            using (var dp = new Pen(Theme.SubText, 1.2f)) g.DrawEllipse(dp, 4, y + 4, 6, 6);
-            TextRenderer.DrawText(g, $"SEM ROTAÇÃO (paradas ou nada ligado): {JoinNames(idle)}", lf,
-                new Rectangle(14, (int)y, Width - 18, 16), Theme.SubText, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-        }
+        // A cena tem 360 de largura; a altura acompanha o cartão (dentro de um limite) e tudo escala junto
+        float k = Width / ChassisScene.W;
+        float h = Math.Clamp(Height / k, 340, 560);
+        if (h * k > Height) k = Height / h;
+        _canvas.Begin(g, k, (Width - ChassisScene.W * k) / 2, 0);
+        _scene.Draw(_canvas, h, _data, Palette());
+        _canvas.End();
     }
 
-    /// <summary>"Ventoinha 3, Ventoinha 4, Ventoinha 5" → "VENTOINHA 3, 4, 5".</summary>
-    static string JoinNames(List<string> names)
+    static Rgba C(Color c) => new(c.R, c.G, c.B, c.A);
+
+    static ScenePalette Palette() => new()
     {
-        static (string pre, string num) Split(string n)
+        Dark = Theme.Dark,
+        Surface = C(Theme.Surface), Surface2 = C(Theme.Surface2), Text = C(Theme.Text), SubText = C(Theme.SubText), Border = C(Theme.Border),
+        Teal = C(Theme.Teal), Sky = C(Theme.Sky), Lime = C(Theme.Lime), Blue = C(Theme.Blue), Orange = C(Theme.Orange),
+        Yellow = C(Theme.Yellow), Red = C(Theme.Red), Slate = C(Theme.Slate),
+    };
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _canvas.Dispose();
+        base.Dispose(disposing);
+    }
+}
+
+/// <summary>"Pincel" da cena do gabinete no Windows: escala as coordenadas e usa as fontes do tema.</summary>
+sealed class GdiHudCanvas : IHudCanvas, IDisposable
+{
+    Graphics _g = null!;
+    float _k = 1, _ox, _oy;
+    readonly Dictionary<Rgba, SolidBrush> _brushes = new();
+    readonly Dictionary<(HudFont, int), Font> _fonts = new();
+
+    public void Begin(Graphics g, float k, float ox, float oy) { _g = g; _k = k; _ox = ox; _oy = oy; }
+    public void End() { if (_brushes.Count > 400) { foreach (var b in _brushes.Values) b.Dispose(); _brushes.Clear(); } }
+
+    float X(float x) => _ox + x * _k;
+    float Y(float y) => _oy + y * _k;
+    RectangleF Rc(float x, float y, float w, float h) => new(X(x), Y(y), w * _k, h * _k);
+    static Color Col(Rgba c) => Color.FromArgb(c.A, c.R, c.G, c.B);
+
+    SolidBrush Brush(Rgba c)
+    {
+        if (!_brushes.TryGetValue(c, out var b)) _brushes[c] = b = new SolidBrush(Col(c));
+        return b;
+    }
+
+    Pen Pen(Rgba c, float width, float[]? dash, float offset = 0)
+    {
+        var p = new Pen(Col(c), Math.Max(0.6f, width * _k)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        if (dash != null) { p.DashPattern = dash.Select(v => Math.Max(0.1f, v / width)).ToArray(); p.DashOffset = offset / width; }
+        return p;
+    }
+
+    public void FillRect(float x, float y, float w, float h, Rgba c) => _g.FillRectangle(Brush(c), Rc(x, y, w, h));
+
+    public void FillRound(float x, float y, float w, float h, float r, Rgba c)
+    {
+        using var p = Ui.Round(Rc(x, y, w, h), r * _k);
+        _g.FillPath(Brush(c), p);
+    }
+
+    public void StrokeRound(float x, float y, float w, float h, float r, Rgba c, float width, float[]? dash = null)
+    {
+        using var p = Ui.Round(Rc(x, y, w, h), r * _k);
+        using var pen = Pen(c, width, dash);
+        _g.DrawPath(pen, p);
+    }
+
+    public void Line(float x1, float y1, float x2, float y2, Rgba c, float width, float[]? dash = null, float dashOffset = 0)
+    {
+        using var pen = Pen(c, width, dash, dashOffset);
+        _g.DrawLine(pen, X(x1), Y(y1), X(x2), Y(y2));
+    }
+
+    public void FillCircle(float cx, float cy, float r, Rgba c) => _g.FillEllipse(Brush(c), X(cx - r), Y(cy - r), 2 * r * _k, 2 * r * _k);
+
+    public void StrokeCircle(float cx, float cy, float r, Rgba c, float width, float[]? dash = null)
+    {
+        using var pen = Pen(c, width, dash);
+        _g.DrawEllipse(pen, X(cx - r), Y(cy - r), 2 * r * _k, 2 * r * _k);
+    }
+
+    public void FillPolygon(float[] xy, Rgba c)
+    {
+        var pts = new PointF[xy.Length / 2];
+        for (int i = 0; i < pts.Length; i++) pts[i] = new PointF(X(xy[2 * i]), Y(xy[2 * i + 1]));
+        _g.FillPolygon(Brush(c), pts);
+    }
+
+    Font FontFor(HudFont f, float size)
+    {
+        // Unidades da cena ≈ pixels; a fonte do Windows é em pontos (96 DPI: 1 pt = 4/3 px)
+        int key = (int)Math.Round(size * _k * 0.75f * 4);
+        if (!_fonts.TryGetValue((f, key), out var font))
         {
-            int sp = n.LastIndexOf(' ');
-            return sp > 0 && n[(sp + 1)..].All(char.IsDigit) ? (n[..sp], n[(sp + 1)..]) : (n, "");
+            float pt = Math.Max(5, key / 4f);
+            font = f switch
+            {
+                HudFont.Title => Ui.Hud(pt),
+                HudFont.MonoBold => Ui.Mono(pt),
+                HudFont.Mono => Ui.Mono(pt, false),
+                _ => Ui.F(pt),
+            };
+            _fonts[(f, key)] = font;
         }
-        var parts = names.Select(Split).ToList();
-        if (parts.Count > 1 && parts.All(p => p.num != "" && p.pre.Equals(parts[0].pre, StringComparison.OrdinalIgnoreCase)))
-            return parts[0].pre.ToUpperInvariant() + " " + string.Join(", ", parts.Select(p => p.num));
-        return string.Join(", ", names.Select(n => n.ToUpperInvariant()));
+        return font;
     }
 
-    static void DrawBar(Graphics g, RectangleF r, Color c, int fans)
+    public void Text(string s, float x, float y, float w, float h, Rgba c, float size, HudFont font, int align = -1, bool wrap = false)
     {
-        using var p = Ui.Round(r, r.Width / 2);
-        using (var b = new SolidBrush(Theme.Alpha(c, 30))) g.FillPath(b, p);
-        using (var pen = new Pen(Theme.Alpha(c, 200), 1.6f)) g.DrawPath(pen, p);
-        using var dp = new Pen(Theme.Alpha(c, 170), 1.2f) { DashStyle = DashStyle.Dot };
-        for (int i = 0; i < fans; i++)
-        {
-            float cy = r.Y + r.Height * (i + 1) / (fans + 1f);
-            g.DrawEllipse(dp, r.X + 1, cy - (r.Width - 2) / 2, r.Width - 2, r.Width - 2);
-        }
+        var flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix
+            | (align < 0 ? TextFormatFlags.Left : align == 0 ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Right)
+            | (wrap ? TextFormatFlags.WordBreak | TextFormatFlags.Top : TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        var r = Rectangle.Round(Rc(x, y, w, h));
+        // O GDI não desenha texto transparente: mistura com o fundo do cartão
+        var color = c.A >= 250 ? Col(c with { A = 255 }) : Theme.Mix(Theme.Surface2, Col(c with { A = 255 }), c.A / 255f);
+        TextRenderer.DrawText(_g, s, FontFor(font, size), r, color, flags);
     }
 
-    static void DrawVertical(Graphics g, string text, Font f, Color c, PointF center)
+    public void Dispose()
     {
-        var st = g.Save();
-        g.TranslateTransform(center.X, center.Y);
-        g.RotateTransform(-90);
-        var sz = g.MeasureString(text, f);
-        using var b = new SolidBrush(Theme.Alpha(c, 210));
-        g.DrawString(text, f, b, -sz.Width / 2, -sz.Height / 2);
-        g.Restore(st);
-    }
-
-    void Flow(Graphics g, PointF a, PointF b, Color c)
-    {
-        if (b.X - a.X < 6) return;
-        using var pen = new Pen(Theme.Alpha(c, 230), 2.2f) { DashPattern = new[] { 3f, 2.5f }, DashOffset = -_phase };
-        var mid = (a.X + b.X) / 2;
-        g.DrawBezier(pen, a, new PointF(mid, a.Y), new PointF(mid, b.Y), b);
-    }
-
-    static void DrawChip(Graphics g, RectangleF r, Color c, string title, string line1, string? line2, float k = 1)
-    {
-        using var p = Ui.Round(r, 8 * k);
-        using (var b = new SolidBrush(Theme.Mix(Theme.Surface2, c, .14f))) g.FillPath(b, p);
-        using (var pen = new Pen(Theme.Alpha(c, 220), 1.6f)) g.DrawPath(pen, p);
-        using var tf = Ui.Hud(9.5f * k);
-        using var mf = Ui.Mono(8f * k, false);
-        int th = TextRenderer.MeasureText("Ag", tf).Height, mh = TextRenderer.MeasureText("Ag", mf).Height;
-        int total = th + 2 + mh + (line2 != null ? 2 + mh : 0);
-        int y = (int)(r.Y + Math.Max(4, (r.Height - total) / 2f));
-        TextRenderer.DrawText(g, title, tf, new Rectangle((int)r.X + 4, y, (int)r.Width - 8, th), Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-        y += th + 2;
-        TextRenderer.DrawText(g, line1, mf, new Rectangle((int)r.X + 4, y, (int)r.Width - 8, mh), c, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-        if (line2 != null)
-            TextRenderer.DrawText(g, line2, mf, new Rectangle((int)r.X + 4, y + mh + 2, (int)r.Width - 8, mh), Theme.SubText, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        foreach (var b in _brushes.Values) b.Dispose();
+        foreach (var f in _fonts.Values) f.Dispose();
+        _brushes.Clear(); _fonts.Clear();
     }
 }
 

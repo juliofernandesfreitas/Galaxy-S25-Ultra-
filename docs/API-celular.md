@@ -83,6 +83,17 @@ E cada item de `fans` ganha `"role": "intake|exhaust|cpu|gpu|other"`.
 
 Desde a versão 3.5.1 o status traz também `"uptimeSec": 11520` (há quanto tempo o Windows está ligado).
 
+Desde a versão 3.6.0 o status traz também `"case"`: as ventoinhas do gabinete para o desenho do fluxo de ar
+(fluxo de ar, mapa térmico, pressão e CFM). O celular faz a mesma conta do PC com `ControleVentoinhas/Airflow.cs`.
+Sem esse campo (PC antigo) o celular usa o gabinete padrão.
+
+```json
+"case": { "fans": [ { "name": "Frente RGB", "side": "Frente", "pos": 0.45, "intake": true, "cfm": 50, "maxRpm": 1200,
+  "pressureMm": 1.2, "filter": true, "match": null, "sizeMm": 120 }, … ],
+  "ambientC": 26, "leakCm2": 60, "volumeL": 45, "filterLoss": 0.15, "otherWatts": 30 }
+```
+`side`: Frente, Topo, Tras ou Fundo. `match`: parte do nome da ventoinha lida (null = ligada direto no 12 V).
+
 ## Tudo o que o PC tem (versão 3.5.0)
 
 Mesma autenticação (`X-Token`). Respostas em JSON camelCase; datas em ISO local (`2026-11-29T20:10:00`).
