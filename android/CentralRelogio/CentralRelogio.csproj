@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<TargetFramework>net10.0-android</TargetFramework>
+		<OutputType>Exe</OutputType>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<RootNamespace>CentralRelogio</RootNamespace>
+		<ApplicationId>com.juliofreitas.controleventoinhas.relogio</ApplicationId>
+		<ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
+		<ApplicationVersion>1</ApplicationVersion>
+		<SupportedOSPlatformVersion>30.0</SupportedOSPlatformVersion>
+		<AndroidPackageFormat>apk</AndroidPackageFormat>
+		<!-- Relógios Galaxy podem rodar 32 ou 64 bits -->
+		<RuntimeIdentifiers>android-arm64;android-arm</RuntimeIdentifiers>
+	</PropertyGroup>
+	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
+		<TrimMode>partial</TrimMode>
+	</PropertyGroup>
+	<!-- Mesmo cliente do PC que o app do celular usa -->
+	<ItemGroup>
+		<Compile Include="../ControleVentoinhasMobile/Services/Models.cs" Link="Shared/Models.cs" />
+		<Compile Include="../ControleVentoinhasMobile/Services/ModelsFull.cs" Link="Shared/ModelsFull.cs" />
+		<Compile Include="../ControleVentoinhasMobile/Services/ApiClient.cs" Link="Shared/ApiClient.cs" />
+		<Compile Include="../ControleVentoinhasMobile/Services/Discovery.cs" Link="Shared/Discovery.cs" />
+		<Compile Include="../ControleVentoinhasMobile/Services/WakeOnLan.cs" Link="Shared/WakeOnLan.cs" />
+		<Compile Include="../../ControleVentoinhas/Airflow.cs" Link="Shared/Airflow.cs" />
+	</ItemGroup>
+</Project>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+	<uses-feature android:name="android.hardware.type.watch" />
+	<uses-permission android:name="android.permission.INTERNET" />
+	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+	<uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+	<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+	<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+	<uses-permission android:name="android.permission.WAKE_LOCK" />
+	<application android:label="Central do PC" android:icon="@mipmap/icone" android:usesCleartextTraffic="true"
+	             android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+		<uses-library android:name="com.google.android.wearable" android:required="false" />
+		<!-- Funciona sozinho no relógio (fala direto com o PC pelo Wi‑Fi) -->
+		<meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
+	</application>
+</manifest>
