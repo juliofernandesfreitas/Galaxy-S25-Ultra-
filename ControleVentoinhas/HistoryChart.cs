@@ -1,5 +1,7 @@
+#if WINDOWS
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
+#endif
 
 namespace ControleVentoinhas;
 
@@ -122,6 +124,8 @@ public class History
 
 public record ChartSeries(string Key, string Label, Color Color);
 
+// O gráfico desenhado (WinForms) só existe no Windows; a versão Linux usa só o History acima.
+#if WINDOWS
 public class HistoryChart : Control
 {
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -374,3 +378,4 @@ public class HistoryChart : Control
             }
     }
 }
+#endif

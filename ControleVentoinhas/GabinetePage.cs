@@ -220,7 +220,7 @@ public class GabinetePage : Panel
         // O filtro fica onde ele está no gabinete de verdade (no topo); desligado = simula sem ele
         for (int i = 0; i < _sim.Fans.Count && i < _base.Fans.Count; i++)
             if (_base.Fans[i].Filter && _sim.Fans[i].Side == _base.Fans[i].Side) _sim.Fans[i].Filter = _filter.Checked;
-        _filterText.Text = _filter.Checked ? $"Instalado · segura {_sim.FilterLoss * 100:0}% do ar das de saída" : "Sem filtro (simulação)";
+        _filterText.Text = _filter.Checked ? $"Instalado · segura {_sim.FilterLoss * 100:0}% do ar que sai por cima" : "Sem filtro (simulação)";
         _filterText.ForeColor = _filter.Checked ? Theme.Teal : Theme.SubText;
     }
 

@@ -1,0 +1,477 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using ControleVentoinhasMobile.Services;
+using QRCoder;
+
+namespace CentralDoPC.Janela;
+
+/// <summary>
+/// Aba Configurações: leitura e segurança, aparência, celular (QR code), assistente de IA, ligar/desligar e "Sobre"
+/// (drivers do Linux e o que falta para ler tudo).
+/// </summary>
+public sealed class PaginaConfiguracoes : Pagina
+{
+    public override string Nome => "Configurações";
+
+    // Leitura e segurança
+    static readonly int[] Intervalos = { 250, 500, 1000, 2000, 3000 };
+    static readonly int[] MinGrafico = { 1, 5, 10, 30, 60 };
+    readonly ComboBox _intervalo = Hud.Combo(new[] { "0,25 s", "0,5 s", "1 s", "2 s", "3 s" }, 2, 120);
+    readonly NumericUpDown _seguranca = Num(60, 100), _histerese = Num(2, 20);
+    readonly ComboBox _grafico = Hud.Combo(new[] { "1 min", "5 min", "10 min", "30 min", "60 min" }, 1, 120);
+    readonly ToggleSwitch _avisoTemp = Hud.Toggle(true), _avisoFan = Hud.Toggle(true), _iniciar = Hud.Toggle(true, Hud.Lime);
+    // Aparência
+    readonly ComboBox _tema = Hud.Combo(new[] { "Escuro", "Claro", "Sistema" }, 0, 140);
+    readonly ToggleSwitch _abrirJanela = Hud.Toggle(false);
+    readonly TextBlock _temaAviso = Hud.T("", 12, Hud.Warn, wrap: true);
+    // Celular
+    readonly ToggleSwitch _remoto = Hud.Toggle(false, Hud.Accent);
+    readonly NumericUpDown _porta = new() { Minimum = 1024, Maximum = 65534, Increment = 1, FormatString = "0", Width = 130 };
+    readonly TextBlock _remotoStatus = Hud.T("", 12.5, Hud.SubText, wrap: true);
+    readonly Image _qr = new() { Width = 196, Height = 196 };
+    readonly Border _qrBox = new() { Padding = new Thickness(10), CornerRadius = new CornerRadius(12), Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left };
+    readonly TextBlock _codigo = Hud.Num("— — —", 30, Hud.Accent);
+    readonly TextBlock _enderecos = Hud.T("", 12, Hud.SubText, font: Hud.Mono, wrap: true);
+    readonly StackPanel _aparelhos = new() { Spacing = 4 };
+    readonly StackPanel _celularCorpo = new() { Spacing = 10 };
+    // IA
+    readonly ComboBox _provedor = new() { Width = 220 };
+    readonly TextBox _chave = new() { PasswordChar = '•', Width = 320, Watermark = "cole a chave aqui" };
+    readonly TextBlock _chaveStatus = Hud.T("", 12, Hud.SubText, wrap: true);
+    readonly TextBox _geminiModelo = new() { Width = 260 }, _ollamaUrl = new() { Width = 260 }, _ollamaModelo = new() { Width = 200 };
+    readonly StackPanel _linhaChave, _linhaGemini, _linhaOllama;
+    // Ligar e desligar
+    readonly ToggleSwitch _desligarOn = Hud.Toggle(false, Hud.Danger);
+    readonly TextBox _desligarHora = new() { Width = 90, Watermark = "01:00", MaxLength = 5 };
+    readonly CheckBox _pularJogo = new() { Content = "Não desligar se um jogo estiver aberto" };
+    readonly CheckBox _redeParada = new() { Content = "Só depois que a internet ficar parada (download terminado)" };
+    readonly TextBlock _ligado = Hud.T("", 12, Hud.SubText);
+    // Sobre
+    readonly TextBlock _sobre = Hud.T("", 12.5, Hud.Text, wrap: true);
+    readonly StackPanel _drivers = new() { Spacing = 4 };
+    readonly StackPanel _notas = new() { Spacing = 6 };
+
+    bool _loading;
+    string _qrPayload = "";
+    readonly DispatcherTimer _timer;
+
+    static NumericUpDown Num(decimal min, decimal max) => new() { Minimum = min, Maximum = max, Increment = 1, FormatString = "0", Width = 110 };
+
+    public PaginaConfiguracoes()
+    {
+        // ----- Leitura e segurança -----
+        var leitura = new Cartao(Hud.Col(10,
+            Hud.CardTitle("Leitura e segurança", "Valem para o controle, o celular e os avisos", Hud.Sky),
+            Hud.Field("Ler os sensores a cada", _intervalo, "Mais rápido responde antes; mais devagar gasta menos processador"),
+            Hud.Field("Segurança: todas em 100% acima de (°C)", _seguranca, "Vale para CPU e GPU, em qualquer perfil, mesmo pausado"),
+            Hud.Field("Voltar ao normal quando cair (°C)", _histerese, "Quanto a temperatura precisa cair para a segurança soltar"),
+            Hud.Field("Minutos no gráfico da aba Ventoinhas", _grafico),
+            Hud.Field("Avisar quando esquentar demais", _avisoTemp, "Notificação na área de trabalho"),
+            Hud.Field("Avisar quando uma ventoinha parar", _avisoFan),
+            Hud.Field("Ligar o controle junto com o computador", _iniciar, "O serviço do systemd (centraldopc.service) fica habilitado")), Hud.Sky);
+        _intervalo.SelectionChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["intervalMs"] = Intervalos[Math.Max(0, _intervalo.SelectedIndex)] }); };
+        _seguranca.ValueChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["safetyTemp"] = (double)(_seguranca.Value ?? 85) }); };
+        _histerese.ValueChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["safetyHysteresis"] = (double)(_histerese.Value ?? 5) }); };
+        _grafico.SelectionChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["chartMinutes"] = MinGrafico[Math.Max(0, _grafico.SelectedIndex)] }); };
+        _avisoTemp.IsCheckedChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["notifyHighTemp"] = _avisoTemp.IsChecked == true }); };
+        _avisoFan.IsCheckedChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["notifyFanStop"] = _avisoFan.IsChecked == true }); };
+        _iniciar.IsCheckedChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["autostart"] = _iniciar.IsChecked == true }); };
+
+        // ----- Aparência e janela -----
+        var reabrir = Hud.Btn("Reabrir agora", Icone.Tipo.Atualizar);
+        reabrir.Click += (_, _) => Reabrir();
+        var temaRow = Hud.Row(10, _temaAviso, reabrir);
+        temaRow.IsVisible = false;
+        var aparencia = new Cartao(Hud.Col(10,
+            Hud.CardTitle("Aparência e janela", null, Hud.Slate),
+            Hud.Field("Tema", _tema, "Escuro é o CyberHUD de sempre. A troca vale ao reabrir a janela"),
+            temaRow,
+            Hud.Field("Abrir esta janela ao entrar no Linux", _abrirJanela, "Não precisa para controlar as ventoinhas: o serviço já faz isso sozinho"),
+            Hud.Sub("Fechar a janela não para nada: o serviço continua controlando as ventoinhas e atendendo o celular. Atalhos: Ctrl+1 a Ctrl+7 trocam de aba, F12 salva uma foto de cada aba.", 12)), Hud.Slate);
+        _abrirJanela.IsChecked = Prefs.AbrirAoEntrar;
+        _abrirJanela.IsCheckedChanged += (_, _) =>
+        {
+            try { Prefs.AbrirAoEntrar = _abrirJanela.IsChecked == true; }
+            catch (Exception e) { JanelaPrincipal.Atual?.Aviso("Não mudei a opção", e.Message, true); }
+        };
+        _tema.SelectionChanged += (_, _) =>
+        {
+            if (_loading) return;
+            string t = _tema.SelectedIndex switch { 1 => "Claro", 2 => "Sistema", _ => "Escuro" };
+            Prefs.Tema = t;
+            Salvar(new JsonObject { ["theme"] = t });
+            bool dark = Prefs.Escuro(t);
+            temaRow.IsVisible = dark != Hud.Dark;
+            _temaAviso.Text = "O tema novo aparece quando a janela abrir de novo.";
+        };
+
+        // ----- Celular -----
+        _qrBox.Child = _qr;
+        var gerar = Hud.Btn("Gerar outro código", Icone.Tipo.Atualizar);
+        var esquecer = Hud.Btn("Esquecer todos os celulares", Icone.Tipo.Lixo, Hud.Danger);
+        var copiar = Hud.IconBtn(Icone.Tipo.Copiar, "Copiar o código");
+        gerar.Click += (_, _) => _ = Acao.Rodar(async api => { var j = await api.PostAsync<JsonElement>("/api/local/pair/new"); Celular(j); }, "Não gerei outro código");
+        esquecer.Click += async (_, _) =>
+        {
+            if (!await Dialogo.Confirmar(JanelaPrincipal.Atual, "Esquecer os celulares", "Os celulares pareados vão precisar ler o QR code de novo. Continuar?", "Esquecer", perigo: true)) return;
+            await Acao.Rodar(async api => { var j = await api.PostAsync<JsonElement>("/api/local/devices/forget"); Celular(j); }, "Não esqueci os celulares");
+        };
+        copiar.Click += async (_, _) =>
+        {
+            var cb = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (cb != null) await cb.SetTextAsync(_codigo.Text?.Replace(" ", "") ?? "");
+        };
+        var qrInfo = Hud.Col(8,
+            Hud.T("CÓDIGO DE PAREAMENTO", 10, Hud.SubText, FontWeight.SemiBold, Hud.Mono),
+            Hud.Row(8, _codigo, copiar),
+            Hud.Sub("No app do celular: Conectar › Ler QR code. Ou digite o código.", 12.5),
+            _enderecos, Hud.Row(8, gerar), Hud.T("CELULARES PAREADOS", 10, Hud.SubText, FontWeight.SemiBold, Hud.Mono), _aparelhos, Hud.Row(8, esquecer));
+        var qrRow = Hud.Row(22, _qrBox, qrInfo);
+        qrRow.VerticalAlignment = VerticalAlignment.Top;
+        _celularCorpo.Children.Add(qrRow);
+        var portaRow = Hud.Row(10, _porta, Hud.Btn("Usar esta porta", Icone.Tipo.Check));
+        ((Button)portaRow.Children[1]).Click += (_, _) => Remoto(_remoto.IsChecked == true, (int)(_porta.Value ?? 5577));
+        var celular = new Cartao(Hud.Col(10,
+            Hud.CardTitle("Celular", "O app Central do PC no Android (mesmo Wi-Fi)", Hud.Accent),
+            Hud.Field("Deixar o celular ver e controlar este PC", _remoto, "Abre a porta na rede local. Só celulares pareados com o código entram"),
+            Hud.Field("Porta", portaRow),
+            _remotoStatus, _celularCorpo), Hud.Accent);
+        _remoto.IsCheckedChanged += (_, _) => { if (!_loading) Remoto(_remoto.IsChecked == true, null); };
+
+        // ----- IA -----
+        _provedor.ItemsSource = new[] { new ComboBoxItem { Content = "Google Gemini", Tag = "Gemini" }, new ComboBoxItem { Content = "Claude (Anthropic)", Tag = "Claude" }, new ComboBoxItem { Content = "IA local (Ollama)", Tag = "Local" } };
+        var salvarChave = Hud.Btn("Salvar chave", Icone.Tipo.Check, primary: true);
+        var apagarChave = Hud.IconBtn(Icone.Tipo.Lixo, "Apagar a chave salva", Hud.Danger);
+        salvarChave.Click += (_, _) =>
+        {
+            var k = (_chave.Text ?? "").Trim();
+            if (k.Length == 0) return;
+            Ia(new JsonObject { ["key"] = k, ["keyFor"] = ProvedorAtual() });
+            _chave.Text = "";
+        };
+        apagarChave.Click += (_, _) => Ia(new JsonObject { ["key"] = "", ["keyFor"] = ProvedorAtual() });
+        _linhaChave = Hud.Col(6, Hud.Row(8, _chave, salvarChave, apagarChave), _chaveStatus);
+        var salvarG = Hud.Btn("Salvar", Icone.Tipo.Check);
+        salvarG.Click += (_, _) => Ia(new JsonObject { ["geminiModel"] = _geminiModelo.Text ?? "" });
+        _linhaGemini = Hud.Row(8, Hud.T("Modelo", 12.5, Hud.SubText), _geminiModelo, salvarG);
+        var salvarO = Hud.Btn("Salvar", Icone.Tipo.Check);
+        salvarO.Click += (_, _) => Ia(new JsonObject { ["ollamaUrl"] = _ollamaUrl.Text ?? "", ["ollamaModel"] = _ollamaModelo.Text ?? "" });
+        _linhaOllama = Hud.Row(8, Hud.T("Endereço", 12.5, Hud.SubText), _ollamaUrl, Hud.T("Modelo", 12.5, Hud.SubText), _ollamaModelo, salvarO);
+        _provedor.SelectionChanged += (_, _) =>
+        {
+            if (_loading) return;
+            Ia(new JsonObject { ["provider"] = ProvedorAtual() });
+        };
+        var ia = new Cartao(Hud.Col(10,
+            Hud.CardTitle("Assistente de IA", "Monta perfis, analisa sessões e dá dicas de energia", Hud.Accent),
+            Hud.Field("Quem responde", _provedor, "Gemini tem uso grátis; Claude é pago; Ollama roda no próprio PC"),
+            _linhaChave, _linhaGemini, _linhaOllama,
+            Hud.Sub("A chave fica guardada só neste PC, cifrada, na pasta do serviço (só o administrador lê).", 11.5)), Hud.Accent);
+
+        // ----- Ligar e desligar -----
+        var salvarAg = Hud.Btn("Salvar horário", Icone.Tipo.Relogio);
+        salvarAg.Click += (_, _) => Agendar();
+        var acoes = Hud.Row(8);
+        foreach (var (t, a, icon, perigo) in new[] { ("Suspender", "sleep", Icone.Tipo.Relogio, false), ("Bloquear", "lock", Icone.Tipo.OlhoFechado, false), ("Reiniciar", "restart", Icone.Tipo.Atualizar, true), ("Desligar", "shutdown", Icone.Tipo.Desligar, true) })
+        {
+            var b = Hud.Btn(t, icon, perigo ? Hud.Danger : null);
+            string action = a, nome = t.ToLowerInvariant();
+            b.Click += async (_, _) =>
+            {
+                if (perigo && !await Dialogo.Confirmar(JanelaPrincipal.Atual, t + " o PC", $"{t} o PC daqui a 60 segundos? Dá para cancelar na faixa que aparece em cima.", t, perigo: true)) return;
+                await Acao.Rodar(api => api.PostAsync<PowerDto>("/api/power", new { action }), "Não consegui " + nome);
+            };
+            acoes.Children.Add(b);
+        }
+        var energia = new Cartao(Hud.Col(10,
+            Hud.CardTitle("Ligar e desligar", "Horário para desligar sozinho e atalhos", Hud.Danger),
+            Hud.Field("Desligar todo dia às", Hud.Row(8, _desligarOn, _desligarHora)),
+            _pularJogo, _redeParada, Hud.Row(8, salvarAg), Hud.Separator(), acoes, _ligado), Hud.Danger);
+
+        // ----- Sobre -----
+        var github = Hud.Btn("Página do projeto", Icone.Tipo.Download);
+        github.Click += (_, _) => Hud.Open("https://github.com/juliofernandesfreitas/Galaxy-S25-Ultra-/releases");
+        var sobre = new Cartao(Hud.Col(10,
+            Hud.CardTitle("Sobre", "Central do PC para Linux", Hud.Lime),
+            _sobre, new TituloHud("Drivers que o Linux carregou", Hud.Lime), _drivers, new TituloHud("Para ler tudo", Hud.Warn), _notas, Hud.Row(8, github)), Hud.Lime);
+
+        var esq = Hud.Col(14, leitura, aparencia, energia);
+        var dir = Hud.Col(14, celular, ia, sobre);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
+        grid.Children.Add(esq);
+        dir.Margin = new Thickness(14, 0, 0, 0);
+        Grid.SetColumn(dir, 1);
+        grid.Children.Add(dir);
+        grid.SizeChanged += (_, e) =>
+        {
+            bool one = e.NewSize.Width < 1100;
+            grid.ColumnDefinitions = new ColumnDefinitions(one ? "*" : "*,*");
+            grid.RowDefinitions = new RowDefinitions(one ? "Auto,Auto" : "Auto");
+            Grid.SetColumn(dir, one ? 0 : 1); Grid.SetRow(dir, one ? 1 : 0);
+            dir.Margin = one ? new Thickness(0, 14, 0, 0) : new Thickness(14, 0, 0, 0);
+        };
+        Content = Rolagem(grid);
+        _timer = new DispatcherTimer(TimeSpan.FromSeconds(4), DispatcherPriority.Background, (_, _) => _ = Info());
+    }
+
+    string ProvedorAtual() => _provedor.SelectedItem is ComboBoxItem { Tag: string t } ? t : "Gemini";
+
+    public override void Mostrada()
+    {
+        _ = Ler();
+        _timer.Start();
+    }
+
+    public override void Escondida() => _timer.Stop();
+
+    async Task Ler()
+    {
+        if (Api == null) return;
+        var s = await Acao.Pegar(api => api.GetAsync<PcSettingsDto>("/api/settings"), silencioso: true);
+        if (s != null) Ajustes(s);
+        var ai = await Acao.Json(api => api.GetAsync<JsonElement>("/api/local/ai"), silencioso: true);
+        if (ai is JsonElement a) IaMostrar(a);
+        var p = await Acao.Pegar(api => api.GetAsync<PowerDto>("/api/power"), silencioso: true);
+        if (p != null) Power(p);
+        await Info();
+    }
+
+    async Task Info()
+    {
+        var j = await Acao.Json(api => api.GetAsync<JsonElement>("/api/local/info"), silencioso: true);
+        if (j is JsonElement info) { Celular(info); Sobre(info); }
+    }
+
+    void Ajustes(PcSettingsDto s)
+    {
+        _loading = true;
+        try
+        {
+            _intervalo.SelectedIndex = Math.Max(0, Array.IndexOf(Intervalos, s.IntervalMs));
+            _seguranca.Value = (decimal)s.SafetyTemp;
+            _histerese.Value = (decimal)s.SafetyHysteresis;
+            _grafico.SelectedIndex = Math.Max(0, Array.IndexOf(MinGrafico, s.ChartMinutes));
+            _avisoTemp.IsChecked = s.NotifyHighTemp ?? true;
+            _avisoFan.IsChecked = s.NotifyFanStop ?? true;
+            _iniciar.IsChecked = s.Autostart ?? true;
+            _iniciar.IsEnabled = s.Autostart != null;
+            _tema.SelectedIndex = Prefs.Tema switch { "Claro" => 1, "Sistema" => 2, _ => 0 };
+        }
+        finally { _loading = false; }
+    }
+
+    void Salvar(JsonObject body) => _ = Acao.Rodar(async api =>
+    {
+        var s = await api.PostAsync<PcSettingsDto>("/api/settings", body);
+        Ajustes(s);
+    }, "Não salvei a configuração");
+
+    // ----- Celular -----
+
+    void Remoto(bool enabled, int? port)
+    {
+        var body = new JsonObject { ["enabled"] = enabled };
+        if (port != null) body["port"] = port;
+        _remotoStatus.Text = enabled ? "Ligando…" : "Desligando…";
+        _ = Acao.Rodar(async api =>
+        {
+            await api.PostAsync<JsonElement>("/api/local/remote", body);
+            // O servidor reinicia depois de responder: a janela reconecta sozinha
+            await Task.Delay(1500);
+            Conexao.Atual.Restart();
+            await Task.Delay(1500);
+            await Info();
+        }, "Não mudei o acesso do celular");
+    }
+
+    void Celular(JsonElement info)
+    {
+        if (info.O("remote") is not JsonElement r) return;
+        bool on = r.B("enabled");
+        _loading = true;
+        _remoto.IsChecked = on;
+        if (!_porta.IsFocused) _porta.Value = (decimal)(r.N("port") ?? 5577);
+        _loading = false;
+        string? err = r.S("error");
+        bool running = r.B("running");
+        int clients = (int)(r.N("clients") ?? 0);
+        _remotoStatus.Text = !on ? "Desligado: o serviço só atende esta janela (127.0.0.1)." :
+            err != null ? "Não abriu a porta: " + err :
+            running ? $"Aberto na porta {r.N("port"):0}" + (clients > 0 ? $" · {clients} celular(es) conectado(s) agora" : "") : "Abrindo…";
+        _remotoStatus.Foreground = Hud.B(err != null ? Hud.Danger : on && running ? Hud.Good : Hud.SubText);
+        _celularCorpo.IsVisible = on;
+        var addrs = r.Strs("addresses").ToList();
+        string code = r.S("code") ?? "";
+        _codigo.Text = code.Length == 6 ? $"{code[..3]} {code[3..]}" : code;
+        _enderecos.Text = addrs.Count == 0 ? "Sem rede local: conecte o PC no Wi-Fi ou no cabo." : "Endereços: " + string.Join("  ·  ", addrs.Select(a => $"{a}:{r.N("port"):0}"));
+        _aparelhos.Children.Clear();
+        var devs = r.A("devices").ToList();
+        if (devs.Count == 0) _aparelhos.Children.Add(Hud.Sub("Nenhum ainda.", 12));
+        foreach (var d in devs)
+        {
+            string when = DateTime.TryParse(d.S("pairedAt"), out var dt) ? dt.ToString("dd/MM/yyyy HH:mm") : "";
+            _aparelhos.Children.Add(Hud.Row(8, new Icone(Icone.Tipo.Celular, Hud.Accent) { Width = 14, Height = 14 }, Hud.T(d.S("name") ?? "Celular", 12.5), Hud.T(when, 11, Hud.SubText, font: Hud.Mono)));
+        }
+        string name = info.S("name") ?? Environment.MachineName;
+        string payload = $"cventoinhas://pair?hosts={string.Join(",", addrs)}&port={r.N("port"):0}&code={code}&name={Uri.EscapeDataString(name)}";
+        if (on && code.Length > 0 && payload != _qrPayload)
+        {
+            _qrPayload = payload;
+            try
+            {
+                using var gen = new QRCodeGenerator();
+                using var data = gen.CreateQrCode(payload, QRCodeGenerator.ECCLevel.M);
+                var png = new PngByteQRCode(data).GetGraphic(8, new byte[] { 8, 12, 21, 255 }, new byte[] { 255, 255, 255, 255 }, true);
+                _qr.Source = new Bitmap(new MemoryStream(png));
+            }
+            catch { _qr.Source = null; }
+        }
+    }
+
+    // ----- IA -----
+
+    void IaMostrar(JsonElement a)
+    {
+        _loading = true;
+        try
+        {
+            string prov = a.S("provider") ?? "Gemini";
+            _provedor.SelectedItem = ((IEnumerable<ComboBoxItem>)_provedor.ItemsSource!).FirstOrDefault(i => (string)i.Tag! == prov);
+            bool local = prov == "Local";
+            _linhaChave.IsVisible = !local;
+            _linhaGemini.IsVisible = prov == "Gemini";
+            _linhaOllama.IsVisible = local;
+            bool has = prov == "Claude" ? a.B("hasClaudeKey") : a.B("hasGeminiKey");
+            _chaveStatus.Text = local ? "" : has ? "✓ chave salva" : "sem chave";
+            _chaveStatus.Foreground = Hud.B(has ? Hud.Good : Hud.Warn);
+            if (!_geminiModelo.IsFocused) _geminiModelo.Text = a.S("geminiModel");
+            if (!_ollamaUrl.IsFocused) _ollamaUrl.Text = a.S("ollamaUrl");
+            if (!_ollamaModelo.IsFocused) _ollamaModelo.Text = a.S("ollamaModel");
+            if (a.S("missing") is string miss && !local) _chaveStatus.Text += " · " + miss;
+        }
+        finally { _loading = false; }
+    }
+
+    void Ia(JsonObject body) => _ = Acao.Rodar(async api => IaMostrar(await api.PostAsync<JsonElement>("/api/local/ai", body)), "Não salvei a IA");
+
+    // ----- Ligar e desligar -----
+
+    void Power(PowerDto p)
+    {
+        _loading = true;
+        var s = p.Schedule;
+        _desligarOn.IsChecked = s?.ShutdownAt != null;
+        if (!_desligarHora.IsFocused) _desligarHora.Text = s?.ShutdownAt ?? "01:00";
+        _pularJogo.IsChecked = s?.SkipIfGame ?? true;
+        _redeParada.IsChecked = s?.AfterIdleNetwork ?? false;
+        _loading = false;
+        string up = p.UptimeSec is long u ? $"{u / 86400} d {u % 86400 / 3600} h {u % 3600 / 60} min" : "—";
+        _ligado.Text = $"Ligado há {up}" + (p.Os != null ? $" · {p.Os}" : "") + (p.GameRunning ? " · jogo aberto agora" : "");
+    }
+
+    void Agendar()
+    {
+        string? at = _desligarOn.IsChecked == true ? (_desligarHora.Text ?? "").Trim() : null;
+        var body = new JsonObject { ["shutdownAt"] = at, ["skipIfGame"] = _pularJogo.IsChecked == true, ["afterIdleNetwork"] = _redeParada.IsChecked == true };
+        _ = Acao.Rodar(async api =>
+        {
+            Power(await api.PostAsync<PowerDto>("/api/power/schedule", body));
+            JanelaPrincipal.Atual?.Aviso("Horário salvo", at == null ? "O PC não vai desligar sozinho." : $"O PC desliga sozinho às {at} (avisa 60 s antes).");
+        }, "Não salvei o horário");
+    }
+
+    // ----- Sobre -----
+
+    string _sobreForma = "";
+    void Sobre(JsonElement info)
+    {
+        var drivers = info.Strs("drivers").ToList();
+        var notes = info.Strs("notes").ToList();
+        string forma = string.Join("|", drivers) + "#" + string.Join("|", notes) + info.S("version") + info.N("pid");
+        if (forma == _sobreForma) return;
+        _sobreForma = forma;
+        string started = DateTime.TryParse(info.S("startedAt"), out var st) ? st.ToString("dd/MM HH:mm") : "—";
+        _sobre.Text = $"Janela {AppInfo.Version} · serviço {info.S("version")} (processo {info.N("pid"):0}, rodando desde {started})\n" +
+                      $"{info.S("os")} · PC \"{info.S("name")}\"" + (info.B("simulated") ? "\nPC SIMULADO (teste): as leituras não são de verdade." : "");
+        _drivers.Children.Clear();
+        if (drivers.Count == 0) _drivers.Children.Add(Hud.Sub("Nenhum sensor de placa encontrado.", 12));
+        var row = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var d in drivers)
+        {
+            var chip = Hud.Chip(d, Hud.Lime, size: 10.5);
+            chip.Margin = new Thickness(0, 0, 6, 6);
+            row.Children.Add(chip);
+        }
+        _drivers.Children.Add(row);
+        _notas.Children.Clear();
+        if (notes.Count == 0) _notas.Children.Add(Hud.T("✓ Tudo certo: placa-mãe, processador, discos e placa de vídeo estão sendo lidos.", 12.5, Hud.Good, wrap: true));
+        foreach (var n in notes) _notas.Children.Add(Hud.ComIcone(new Icone(Icone.Tipo.Alerta, Hud.Warn) { Width = 14, Height = 14 }, Hud.T(n, 12.5, Hud.Text, wrap: true), 8));
+    }
+
+    static void Reabrir()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (exe != null)
+            {
+                Program.InstanciaUnica?.Dispose();
+                var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
+                if (exe.EndsWith("dotnet")) psi.ArgumentList.Add(typeof(Program).Assembly.Location);
+                Process.Start(psi);
+            }
+        }
+        catch { }
+        Environment.Exit(0);
+    }
+}
+
+/// <summary>Preferências só desta janela (tema e abrir ao entrar), em ~/.config/centraldopc.</summary>
+public static class Prefs
+{
+    static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create), "centraldopc");
+    static string TemaFile => Path.Combine(Dir, "tema");
+    static string AutostartFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create), "autostart", "centraldopc.desktop");
+
+    public static string Tema
+    {
+        get { try { return File.ReadAllText(TemaFile).Trim(); } catch { return "Escuro"; } }
+        set { try { Directory.CreateDirectory(Dir); File.WriteAllText(TemaFile, value); } catch { } }
+    }
+
+    /// <summary>"Sistema": segue o GNOME/KDE (prefer-dark / prefer-light); sem resposta, escuro.</summary>
+    public static bool Escuro(string tema)
+    {
+        if (tema == "Claro") return false;
+        if (tema != "Sistema") return true;
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo("gsettings", "get org.gnome.desktop.interface color-scheme") { RedirectStandardOutput = true, UseShellExecute = false });
+            if (p == null) return true;
+            string o = p.StandardOutput.ReadToEnd();
+            p.WaitForExit(2000);
+            return !o.Contains("prefer-light");
+        }
+        catch { return true; }
+    }
+
+    public static bool AbrirAoEntrar
+    {
+        get => File.Exists(AutostartFile);
+        set
+        {
+            if (!value) { File.Delete(AutostartFile); return; }
+            Directory.CreateDirectory(Path.GetDirectoryName(AutostartFile)!);
+            string exe = File.Exists("/usr/bin/centraldopc") ? "/usr/bin/centraldopc" : Environment.GetEnvironmentVariable("APPIMAGE") ?? Environment.ProcessPath ?? "centraldopc";
+            File.WriteAllText(AutostartFile, "[Desktop Entry]\nType=Application\nName=Central do PC\nComment=Ventoinhas, temperaturas e o celular\n" +
+                                             $"Exec=\"{exe}\"\nIcon=centraldopc\nTerminal=false\nX-GNOME-Autostart-enabled=true\n");
+        }
+    }
+}
