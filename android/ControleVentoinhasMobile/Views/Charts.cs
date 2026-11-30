@@ -67,7 +67,9 @@ public sealed class LineChart : GraphicsView, IDrawable
         int n = Count;
         if (n < 2 || _plot.Width <= 0) return;
         float f = Math.Clamp((p.X - _plot.Left) / _plot.Width, 0, 1);
-        _cursor = (int)Math.Round(f * (n - 1));
+        int c = (int)Math.Round(f * (n - 1));
+        if (c == _cursor) return; // mesmo ponto: nada a redesenhar
+        _cursor = c;
         Scrub?.Invoke(_cursor);
         Invalidate();
     }
@@ -76,10 +78,21 @@ public sealed class LineChart : GraphicsView, IDrawable
     {
         const float left = 40, bottom = 22, top = 6, right = 6;
         _plot = new RectF(r.Left + left, r.Top + top, r.Width - left - right, r.Height - top - bottom);
-        var vis = Series.Where(s => s.Visible).ToList();
-        var all = vis.SelectMany(s => s.Values).Where(v => v != null).Select(v => v!.Value).ToList();
-        float min = FixedMin ?? (all.Count > 0 ? all.Min() : 0);
-        float max = FixedMax ?? (all.Count > 0 ? all.Max() : 1);
+        // Sem LINQ aqui: arrastando o dedo, o gráfico redesenha a cada quadro (120 por segundo)
+        var vis = _vis;
+        vis.Clear();
+        float lo = float.MaxValue, hi = float.MinValue;
+        foreach (var s in Series)
+        {
+            if (!s.Visible) continue;
+            vis.Add(s);
+            var vals = s.Values;
+            for (int i = 0; i < vals.Count; i++)
+                if (vals[i] is { } v) { if (v < lo) lo = v; if (v > hi) hi = v; }
+        }
+        bool any = lo <= hi;
+        float min = FixedMin ?? (any ? lo : 0);
+        float max = FixedMax ?? (any ? hi : 1);
         if (Threshold is { } th) max = Math.Max(max, th);
         if (FixedMin == null) { float pad = Math.Max(1, (max - min) * 0.12f); min = Math.Max(0, min - pad); max += pad; }
         if (max - min < 1) max = min + 1;
@@ -88,7 +101,7 @@ public sealed class LineChart : GraphicsView, IDrawable
         if (FixedMin == null) min = MathF.Floor(min / step) * step;
         if (FixedMax == null) max = min + step * 4;
 
-        canvas.Font = new Font("monospace");
+        canvas.Font = MonoFont;
         canvas.FontSize = 10.5f;
         for (int i = 0; i <= 4; i++)
         {
@@ -98,7 +111,7 @@ public sealed class LineChart : GraphicsView, IDrawable
             canvas.StrokeSize = 1;
             canvas.DrawLine(_plot.Left, y, _plot.Right, y);
             canvas.FontColor = Ui.SubText;
-            canvas.DrawString($"{v:0}{AxisSuffix}", r.Left, y - 8, left - 6, 16, HorizontalAlignment.Left, VerticalAlignment.Center);
+            canvas.DrawString(AxisText(i, v), r.Left, y - 8, left - 6, 16, HorizontalAlignment.Left, VerticalAlignment.Center);
         }
         canvas.FontColor = Ui.SubText;
         canvas.DrawString(LeftLabel, _plot.Left, _plot.Bottom + 4, 120, 16, HorizontalAlignment.Left, VerticalAlignment.Top);
@@ -108,8 +121,8 @@ public sealed class LineChart : GraphicsView, IDrawable
 
         if (Threshold is { } t)
         {
-            canvas.StrokeColor = Ui.Danger.WithAlpha(0.7f);
-            canvas.StrokeDashPattern = new float[] { 5, 5 };
+            canvas.StrokeColor = DangerLine;
+            canvas.StrokeDashPattern = Dash;
             canvas.DrawLine(_plot.Left, Y(t), _plot.Right, Y(t));
             canvas.StrokeDashPattern = null;
         }
@@ -150,7 +163,7 @@ public sealed class LineChart : GraphicsView, IDrawable
         if (_cursor is { } c)
         {
             float x = X(c);
-            canvas.StrokeColor = Ui.Text.WithAlpha(0.6f);
+            canvas.StrokeColor = CursorLine;
             canvas.StrokeSize = 1;
             canvas.DrawLine(x, _plot.Top, x, _plot.Bottom);
             foreach (var s in vis)
@@ -161,6 +174,20 @@ public sealed class LineChart : GraphicsView, IDrawable
                 canvas.FillCircle(x, Y(v), 4);
             }
         }
+    }
+
+    static readonly Font MonoFont = new("monospace");
+    static readonly float[] Dash = { 5, 5 };
+    static readonly Color DangerLine = Ui.Danger.WithAlpha(0.7f), CursorLine = Ui.Text.WithAlpha(0.6f);
+    readonly List<ChartSeries> _vis = new();
+    readonly string?[] _axisText = new string?[5];
+    readonly float[] _axisValue = new float[5];
+
+    /// <summary>Texto das marcas do eixo, refeito só quando o número muda.</summary>
+    string AxisText(int i, float v)
+    {
+        if (_axisText[i] == null || _axisValue[i] != v) { _axisValue[i] = v; _axisText[i] = $"{v:0}{AxisSuffix}"; }
+        return _axisText[i]!;
     }
 
     static float NiceStep(float raw)
@@ -187,7 +214,7 @@ public sealed class ChartCard : ContentView
     {
         _title = Ui.Bold(title.ToUpperInvariant(), 17);
         Chart.HeightRequest = height;
-        Chart.Scrub += i => { _cursor = i; RenderLegend(); };
+        Chart.Scrub += i => { _cursor = i; LegendSoon(i == null); };
         Content = Ui.Card(new VerticalStackLayout { Spacing = 6, Children = { _title, Chart, _legend } }, 14);
     }
 
@@ -199,6 +226,27 @@ public sealed class ChartCard : ContentView
         foreach (var s in series) s.Visible = !_hidden.Contains(s.Key);
         Chart.SetData(series);
         RenderLegend();
+    }
+
+    long _legendAt;
+    bool _legendPending;
+
+    /// <summary>
+    /// Arrastando o dedo, a legenda (que mexe no layout) muda no máximo 20 vezes por segundo;
+    /// a linha do cursor continua a 120 fps. Ao soltar, atualiza na hora.
+    /// </summary>
+    void LegendSoon(bool now)
+    {
+        long t = Environment.TickCount64;
+        if (now || t - _legendAt >= 50) { _legendAt = t; RenderLegend(); return; }
+        if (_legendPending) return;
+        _legendPending = true;
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(50), () =>
+        {
+            _legendPending = false;
+            _legendAt = Environment.TickCount64;
+            RenderLegend();
+        });
     }
 
     void RenderLegend()
@@ -229,13 +277,17 @@ public sealed class ChartCard : ContentView
             lbl.BindingContext = s;
             float? v = _cursor is { } c && c - (n - s.Values.Count) is var k && k >= 0 && k < s.Values.Count ? s.Values[k] : s.Last;
             lbl.Opacity = s.Visible ? 1 : 0.4;
+            string valueText = v is { } x0 ? $"{x0:0}{_unitShort}" : "--";
+            string key = s.Label + "\u0001" + valueText + "\u0001" + s.Color.ToArgbHex();
+            if (lbl.ClassId == key) continue; // igual ao que já está: não mexe no layout
+            lbl.ClassId = key;
             lbl.FormattedText = new FormattedString
             {
                 Spans =
                 {
                     new Span { Text = "■ ", TextColor = s.Color },
                     new Span { Text = s.Label + " ", TextColor = Ui.Text },
-                    new Span { Text = v is { } x ? $"{x:0}{_unitShort}" : "--", TextColor = s.Color },
+                    new Span { Text = valueText, TextColor = s.Color },
                 }
             };
         }
@@ -272,16 +324,25 @@ public sealed class BarChart : GraphicsView, IDrawable
 public sealed class HeatBar : GraphicsView, IDrawable
 {
     float? _value, _max;
+    float _shown;
     Color _color = Ui.Good;
+    readonly SmoothValue _anim;
     public float Range { get; set; } = 100;
 
-    public HeatBar() { Drawable = this; HeightRequest = 14; BackgroundColor = Colors.Transparent; InputTransparent = true; }
+    public HeatBar()
+    {
+        Drawable = this; HeightRequest = 14; BackgroundColor = Colors.Transparent; InputTransparent = true;
+        // A barra desliza até a leitura nova no ritmo da tela
+        _anim = new SmoothValue(v => { _shown = v; Invalidate(); }, 0.16f, 0.03f);
+    }
 
     public void Set(float? value, float? max, Color color)
     {
         if (_value == value && _max == max && _color == color) return;
+        bool redraw = _max != max || _color != color || value == null || _value == null;
         _value = value; _max = max; _color = color;
-        Invalidate();
+        if (value is { } v) _anim.Set(v);
+        if (redraw) Invalidate();
     }
 
     public void Draw(ICanvas canvas, RectF r)
@@ -289,10 +350,10 @@ public sealed class HeatBar : GraphicsView, IDrawable
         float y = r.Center.Y - 2.5f;
         canvas.FillColor = Ui.Surface2;
         canvas.FillRectangle(r.Left, y, r.Width, 5);
-        if (_value is { } v)
+        if (_value != null)
         {
             canvas.FillColor = _color;
-            canvas.FillRectangle(r.Left, y, r.Width * Math.Clamp(v / Range, 0, 1), 5);
+            canvas.FillRectangle(r.Left, y, r.Width * Math.Clamp(_shown / Range, 0, 1), 5);
         }
         if (_max is { } m)
         {

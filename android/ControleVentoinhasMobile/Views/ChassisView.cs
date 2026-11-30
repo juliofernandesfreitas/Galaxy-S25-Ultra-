@@ -15,7 +15,7 @@ public sealed class ChassisView : GraphicsView, IDrawable
     readonly ChassisScene _scene = new();
     readonly ChassisData _data = new();
     readonly MauiHudCanvas _canvas = new();
-    IDispatcherTimer? _timer;
+    readonly ViewLoop _loop;
 
     internal static readonly ScenePalette Palette = new()
     {
@@ -34,8 +34,8 @@ public sealed class ChassisView : GraphicsView, IDrawable
         HeightRequest = H;
         _scene.View = Math.Clamp(Preferences.Default.Get("chassisView", 0), 0, ChassisScene.ViewNames.Length - 1);
         SizeChanged += (_, _) => { if (Width > 0 && Math.Abs(HeightRequest - Width * H / ChassisScene.W) > 1) HeightRequest = Width * H / ChassisScene.W; };
-        Loaded += (_, _) => Start();
-        Unloaded += (_, _) => Stop();
+        // Anima no ritmo da tela (120 fps no S25 Ultra) enquanto aparece; liga e desliga sozinho com a tela
+        _loop = new ViewLoop(this, dt => _scene.Step(dt));
     }
 
     /// <summary>0 fluxo de ar, 1 mapa térmico, 2 pressão, 3 CFM (fica guardado).</summary>
@@ -50,28 +50,14 @@ public sealed class ChassisView : GraphicsView, IDrawable
         }
     }
 
-    public void Start()
-    {
-        if (_timer != null) return;
-        _timer = Dispatcher.CreateTimer();
-        _timer.Interval = TimeSpan.FromMilliseconds(33);
-        var last = DateTime.UtcNow;
-        _timer.Tick += (_, _) =>
-        {
-            var now = DateTime.UtcNow;
-            _scene.Step((float)Math.Min(0.1, (now - last).TotalSeconds));
-            last = now;
-            Invalidate();
-        };
-        _timer.Start();
-    }
+    public void Start() => _loop.Start();
 
-    public void Stop() { _timer?.Stop(); _timer = null; }
+    public void Stop() => _loop.Stop();
 
     public void Update(StatusDto s)
     {
         Fill(_data, s);
-        if (_timer == null) Invalidate();
+        if (!_loop.Running) Invalidate();
     }
 
     /// <summary>Passa as leituras do PC para os dados do desenho (2D e 3D usam os mesmos).</summary>
@@ -107,6 +93,7 @@ public sealed class ChassisView : GraphicsView, IDrawable
 
     public void Draw(ICanvas canvas, RectF r)
     {
+        _loop.OnDraw();
         float scale = r.Width / ChassisScene.W;
         if (H * scale > r.Height && r.Height > 0) scale = r.Height / H;
         canvas.SaveState();

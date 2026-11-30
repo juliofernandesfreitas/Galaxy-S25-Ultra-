@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Maui.Controls.Shapes;
 
 namespace ControleVentoinhasMobile.Views;
@@ -128,6 +129,21 @@ public static class Ui
             new Span { Text = unit, FontSize = Math.Max(13, size * 0.4), FontFamily = FontHud, TextColor = color.WithAlpha(0.8f) },
         }
     };
+
+    sealed record BigKey(string Value, string Unit, Color Color, double Size);
+    static readonly ConditionalWeakTable<Label, BigKey> BigKeys = new();
+
+    /// <summary>
+    /// Como <see cref="Big"/>, mas só troca o texto do rótulo quando algo mudou. Cada troca faz o Android
+    /// medir a tela de novo; com o mesmo número a cada segundo isso era trabalho à toa (e travadinhas).
+    /// </summary>
+    public static void SetBig(Label label, string value, string unit, Color color, double size = 40)
+    {
+        var key = new BigKey(value, unit, color, size);
+        if (BigKeys.TryGetValue(label, out var old) && old == key) return;
+        BigKeys.AddOrUpdate(label, key);
+        label.FormattedText = Big(value, unit, color, size);
+    }
 
     public static Button Chip(string text, bool on)
     {
@@ -270,10 +286,13 @@ public sealed class ArcGauge : Grid
     readonly Label _label = new() { FontFamily = Ui.FontHudBold, TextColor = Ui.Text, HorizontalTextAlignment = TextAlignment.Center, CharacterSpacing = 1.5 };
 
     readonly VerticalStackLayout _texts;
+    readonly SmoothValue _fraction;
 
     public ArcGauge(double size)
     {
         _view = new GraphicsView { Drawable = _arc, BackgroundColor = Colors.Transparent, InputTransparent = true };
+        // O arco desliza até o valor novo no ritmo da tela, em vez de pular a cada leitura
+        _fraction = new SmoothValue(f => { _arc.Fraction = f; _view.Invalidate(); }, 0.15f, 0.0006f);
         _texts = new VerticalStackLayout { VerticalOptions = LayoutOptions.Center, Spacing = -2, Children = { _value, _unit, _label } };
         Children.Add(_view);
         Children.Add(_texts);
@@ -295,9 +314,8 @@ public sealed class ArcGauge : Grid
         _value.Text = text; _value.TextColor = color;
         _unit.Text = unit; _label.Text = label.ToUpperInvariant();
         float frac = value is { } v ? Math.Clamp(v / max, 0, 1) : 0;
-        if (Math.Abs(_arc.Fraction - frac) < 0.002f && _arc.Color == color) return;
-        _arc.Fraction = frac; _arc.Color = color;
-        _view.Invalidate();
+        if (_arc.Color != color) { _arc.Color = color; _view.Invalidate(); }
+        _fraction.Set(frac);
     }
 
     sealed class ArcDrawable : IDrawable

@@ -98,11 +98,11 @@ public sealed class SensorDetailPage : LivePage
     {
         _s = s;
         SensorStats.Add(s.Id, s.Value);
-        _now.FormattedText = Ui.Big(Ui.Temp(s.Value), "°C", Ui.Heat(s.Value), 30);
+        Ui.SetBig(_now, Ui.Temp(s.Value), "°C", Ui.Heat(s.Value), 30);
         var mn = SensorStats.Min(s.Id);
         var mx = SensorStats.Max(s.Id);
-        _min.FormattedText = Ui.Big(Ui.Temp(mn), "°C", Ui.Teal, 30);
-        _max.FormattedText = Ui.Big(Ui.Temp(mx), "°C", Ui.Heat(mx), 30);
+        Ui.SetBig(_min, Ui.Temp(mn), "°C", Ui.Teal, 30);
+        Ui.SetBig(_max, Ui.Temp(mx), "°C", Ui.Heat(mx), 30);
     }
 
     protected override int PollSeconds => 3;

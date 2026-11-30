@@ -130,7 +130,7 @@ public sealed class GamePage : LivePage
     {
         var p = s.Perf;
         bool hasFps = p?.Fps is > 0;
-        _fps.FormattedText = Ui.Big(hasFps ? $"{p!.Fps:0}" : "--", "", hasFps ? Ui.Fps : Ui.SubText, _wide ? 56 : 72);
+        Ui.SetBig(_fps, hasFps ? $"{p!.Fps:0}" : "--", "", hasFps ? Ui.Fps : Ui.SubText, _wide ? 56 : 72);
         _fpsInfo.Text = hasFps
             ? $"{(p!.FpsApp is { Length: > 0 } app ? app.ToUpperInvariant() + " · " : "")}{(p.FrameTimeMs is { } ft ? $"{ft:0.0} ms" : "")}"
             : p == null ? "ATUALIZE O PROGRAMA DO PC PARA VER FPS E USO" : "NENHUM JOGO NA TELA DO PC";

@@ -81,8 +81,8 @@ public sealed class DashboardPage : LivePage
 
         public void Set(string value, string unit, Color valueColor, float? bar, string foot)
         {
-            _value.FormattedText = Ui.Big(value, unit, valueColor, 30);
-            _bar.Progress = Math.Clamp((bar ?? 0) / 100.0, 0, 1);
+            Ui.SetBig(_value, value, unit, valueColor, 30);
+            _bar.SetSmooth((bar ?? 0) / 100.0);
             _foot.Text = foot.ToUpperInvariant();
         }
     }

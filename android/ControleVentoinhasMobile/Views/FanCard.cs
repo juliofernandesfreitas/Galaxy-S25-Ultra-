@@ -21,6 +21,7 @@ public sealed class FanCard : ContentView
     string? _pendingMode;
     DateTime _ignoreUntil;
     FanDto? _fan;
+    string? _rpmText;
 
     /// <summary>Espaço embaixo dos controles (o editor de curva da aba Ventoinhas).</summary>
     public ContentView Extra { get; } = new();
@@ -133,17 +134,22 @@ public sealed class FanCard : ContentView
     {
         _fan = fan;
         _name.Text = fan.Name;
-        _rpm.FormattedText = new FormattedString
+        string rpm = fan.Rpm is { } r ? $"{r:0}" : "--";
+        if (rpm != _rpmText) // só refaz o texto (e o layout) quando o número muda
         {
-            Spans =
+            _rpmText = rpm;
+            _rpm.FormattedText = new FormattedString
             {
-                new Span { Text = fan.Rpm is { } r ? $"{r:0}" : "--", FontFamily = Ui.FontMonoBold, FontSize = 20, TextColor = Ui.Text },
-                new Span { Text = " RPM", FontSize = 13, FontFamily = Ui.FontHud, TextColor = Ui.SubText }
-            }
-        };
+                Spans =
+                {
+                    new Span { Text = rpm, FontFamily = Ui.FontMonoBold, FontSize = 20, TextColor = Ui.Text },
+                    new Span { Text = " RPM", FontSize = 13, FontFamily = Ui.FontHud, TextColor = Ui.SubText }
+                }
+            };
+        }
         _status.Text = fan.Status;
         _percent.Text = fan.Applied is { } a ? $"{a:0}%" : "BIOS";
-        _bar.Progress = Math.Clamp((fan.Applied ?? 0) / 100.0, 0, 1);
+        _bar.SetSmooth((fan.Applied ?? 0) / 100.0);
 
         var roleColor = FanRoles.ColorOf(fan);
         _stripe.Color = fan.Alert ? Ui.Danger : roleColor;

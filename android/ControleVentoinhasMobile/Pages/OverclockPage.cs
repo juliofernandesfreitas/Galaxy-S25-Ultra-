@@ -10,6 +10,7 @@ public sealed class OverclockPage : LivePage
     readonly Label _state = Ui.Sub("", 14);
     readonly Label _core = new(), _mem = new(), _power = new();
     readonly Grid _live = new() { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 10 };
+    Label[]? _liveValues;
     readonly View _testCard;
     readonly Label _testText = new() { FontFamily = Ui.FontBody, FontSize = 15, TextColor = Ui.Text };
     readonly ProgressBar _testBar = Ui.Meter(Ui.Orange);
@@ -85,12 +86,10 @@ public sealed class OverclockPage : LivePage
         _gpu.Text = o.Gpu ?? "Placa de vídeo";
         var active = o.Profiles.FirstOrDefault(p => p.Key == o.ActiveKey);
         _state.Text = o.Current.Stock ? "Padrão de fábrica" : active != null ? $"Perfil aplicado: {active.Name}" : $"Ajuste: {o.Phase}";
-        _core.FormattedText = Ui.Big(o.Current.CoreMhz.ToString("+0;-0;0"), " MHz", Ui.Orange, 24);
-        _mem.FormattedText = Ui.Big(o.Current.MemMhz.ToString("+0;-0;0"), " MHz", Ui.Blue, 24);
-        _power.FormattedText = Ui.Big($"{o.Current.PowerPercent:0}", "%", Ui.Yellow, 24);
+        Ui.SetBig(_core, o.Current.CoreMhz.ToString("+0;-0;0"), " MHz", Ui.Orange, 24);
+        Ui.SetBig(_mem, o.Current.MemMhz.ToString("+0;-0;0"), " MHz", Ui.Blue, 24);
+        Ui.SetBig(_power, $"{o.Current.PowerPercent:0}", "%", Ui.Yellow, 24);
 
-        _live.Clear();
-        _live.RowDefinitions.Clear();
         if (o.Live is { } l)
         {
             var cells = new (string, string, Color)[]
@@ -101,22 +100,40 @@ public sealed class OverclockPage : LivePage
                 ("Clock memória", l.MemMhz is { } m ? $"{m:0} MHz" : "--", Ui.Blue),
                 ("Consumo", l.PowerW is { } p ? $"{p:0} W" : "--", Ui.Yellow),
             };
+            // Os cartões são feitos uma vez; a cada leitura só os números mudam (antes eram refeitos a cada 2 s)
+            if (_liveValues == null)
+            {
+                _live.Clear();
+                _live.RowDefinitions.Clear();
+                _liveValues = new Label[cells.Length];
+                for (int i = 0; i < cells.Length; i++)
+                {
+                    if (i % 2 == 0) _live.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                    _liveValues[i] = new Label { FontFamily = Ui.FontMonoBold, FontSize = 20 };
+                    var cell = Ui.Card(new VerticalStackLayout { Children = { Ui.Caption(cells[i].Item1), _liveValues[i] } }, 10);
+                    cell.Margin = new Thickness(0, 0, 0, 8);
+                    _live.Add(cell, i % 2, i / 2);
+                }
+            }
             for (int i = 0; i < cells.Length; i++)
             {
-                if (i % 2 == 0) _live.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-                var (k, v, col) = cells[i];
-                var cell = Ui.Card(new VerticalStackLayout { Children = { Ui.Caption(k), new Label { Text = v, FontFamily = Ui.FontMonoBold, FontSize = 20, TextColor = col } } }, 10);
-                cell.Margin = new Thickness(0, 0, 0, 8);
-                _live.Add(cell, i % 2, i / 2);
+                _liveValues[i].Text = cells[i].Item2;
+                _liveValues[i].TextColor = cells[i].Item3;
             }
         }
-        else _live.Add(Ui.Sub("O PC não mandou a leitura ao vivo.", 14));
+        else if (_liveValues != null || _live.Count == 0)
+        {
+            _liveValues = null;
+            _live.Clear();
+            _live.RowDefinitions.Clear();
+            _live.Add(Ui.Sub("O PC não mandou a leitura ao vivo.", 14));
+        }
 
         _testCard.IsVisible = o.TestRunning;
         if (o.TestRunning)
         {
             _testText.Text = (o.TestText ?? "Testando…") + (o.TestStep is { } st && o.TestSteps is { } ts ? $"\nEtapa {st} de {ts}" : "");
-            _testBar.Progress = o.TestStep is { } a && o.TestSteps is { } b && b > 0 ? Math.Clamp(a / (double)b, 0, 1) : 0;
+            _testBar.SetSmooth(o.TestStep is { } a && o.TestSteps is { } b && b > 0 ? Math.Clamp(a / (double)b, 0, 1) : 0);
         }
 
         string key = string.Join("|", o.Profiles.Select(p => p.Key + p.Status + p.Suspect + p.Stable?.CoreMhz + p.Stable?.MemMhz + p.Stable?.PowerPercent)) + o.ActiveKey + o.TestRunning;

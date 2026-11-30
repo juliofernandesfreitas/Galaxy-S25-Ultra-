@@ -85,8 +85,8 @@ public sealed class PerformancePage : LivePage
 
         public void Set(float? v, string sub, float max = 100)
         {
-            _value.FormattedText = Ui.Big(v is { } x ? x.ToString("0") : "--", _unit == "" ? "" : " " + _unit, Ui.Text, 36);
-            _bar.Progress = v is { } y ? Math.Clamp(y / max, 0, 1) : 0;
+            Ui.SetBig(_value, v is { } x ? x.ToString("0") : "--", _unit == "" ? "" : " " + _unit, Ui.Text, 36);
+            _bar.SetSmooth(v is { } y ? Math.Clamp(y / max, 0, 1) : 0);
             _sub.Text = sub;
         }
     }
