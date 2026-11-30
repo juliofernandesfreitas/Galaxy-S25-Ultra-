@@ -263,6 +263,21 @@ sealed class HwmonChip : Hw
         return c;
     }
 
+    /// <summary>
+    /// Placa NVIDIA com o driver nouveau (sem a NVML): só a temperatura e a RPM, se o kernel mostrar.
+    /// Sem controle: na linha GTX 10 o nouveau não mexe na ventoinha (fica no automático da placa).
+    /// </summary>
+    public static HwmonChip Nouveau(HwmonDir d, int instance)
+    {
+        string name = d.Device != null && LinuxHardware.NvidiaNome(Sysfs.Text(Path.Combine(d.Device, "device"))) is { } n0 ? n0 : "NVIDIA";
+        var c = new HwmonChip(d, name, HardwareType.GpuNvidia, new Identifier("gpu-nvidia", instance.ToString(CultureInfo.InvariantCulture)));
+        foreach (var (n, input, label) in Hwmon.Inputs(d.Path, "temp"))
+            c.Add(n == 1 ? "GPU Core" : label ?? $"GPU #{n}", n - 1, SensorType.Temperature, () => Hwmon.Milli(input));
+        foreach (var (n, input, _) in Hwmon.Inputs(d.Path, "fan"))
+            c.Add("GPU Fan", n - 1, SensorType.Fan, () => Sysfs.Long(input));
+        return c;
+    }
+
     void AddFans(Func<int, string> fanName, int autoMode)
     {
         foreach (var (n, input, _) in Hwmon.Inputs(_dir.Path, "fan"))
@@ -665,13 +680,77 @@ static class LinuxHardware
         if (cpu) list.Add(LinuxCpu.Create(dirs));
         if (gpu)
         {
-            list.AddRange(NvidiaGpu.All());
+            var nvml = NvidiaGpu.All();
+            list.AddRange(nvml);
             int a = 0;
             foreach (var d in dirs.Where(d => d.Name == "amdgpu")) list.Add(HwmonChip.AmdGpu(d, a++));
+            if (nvml.Count == 0) NvidiaSemNvml(dirs, list);
         }
         if (board) list.Add(BuildBoard(dirs));
         if (storage) list.AddRange(Drive.All(dirs));
     }
+
+    /// <summary>
+    /// Placa NVIDIA que a NVML não achou: com o driver nouveau (o que já vem no Linux) mostra a temperatura pelo
+    /// hwmon dele e avisa para instalar o da NVIDIA. No nouveau a linha GTX 10 fica presa no clock baixo
+    /// (ele não consegue subir o clock dessas placas) e não há consumo nem controle da ventoinha.
+    /// </summary>
+    static void NvidiaSemNvml(List<HwmonDir> dirs, List<IHardware> list)
+    {
+        var placas = PlacasNvidia();
+        if (placas.Count == 0) return;
+        int i = 0;
+        foreach (var d in dirs.Where(d => d.Name == "nouveau")) list.Add(HwmonChip.Nouveau(d, i++));
+        var (id, driver) = placas[0];
+        string placa = NvidiaNome(id) is { } nome ? "A " + nome.Replace("NVIDIA GeForce ", "") : "A placa de vídeo NVIDIA";
+        // Maxwell, Pascal (GTX 9xx e 10xx) e Volta: a série 580 do driver é a última que tem suporte a elas
+        string serie = int.TryParse(id?.Replace("0x", ""), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int dev) && dev >= 0x1300 && dev < 0x1e00
+            ? " (série 580, a última que suporta essa linha)" : "";
+        string comoInstalar = "No Ubuntu e no Mint: Drivers adicionais, ou \"sudo ubuntu-drivers install\". Depois reinicie o PC.";
+        Notes.Add(driver switch
+        {
+            "nouveau" => $"{placa} está com o driver nouveau: ela fica em clock baixo e o programa não lê o consumo nem controla a ventoinha dela. Instale o driver da NVIDIA{serie}. {comoInstalar}",
+            "nvidia" => "O driver da NVIDIA está carregado, mas a parte de leitura dele (NVML, libnvidia-ml.so.1) não respondeu. Reinstale o pacote do driver (nvidia-utils) e reinicie o PC.",
+            _ => $"{placa} está sem driver de vídeo. Instale o driver da NVIDIA{serie}. {comoInstalar}",
+        });
+    }
+
+    /// <summary>Placas NVIDIA no barramento PCI: (id do modelo, driver em uso).</summary>
+    static List<(string? Id, string? Driver)> PlacasNvidia()
+    {
+        var list = new List<(string?, string?)>();
+        try
+        {
+            var root = Sysfs.P("bus/pci/devices");
+            if (!Directory.Exists(root)) return list;
+            foreach (var d in Directory.GetDirectories(root).Order())
+            {
+                if (Sysfs.Text(Path.Combine(d, "vendor")) != "0x10de") continue;
+                // 0x0300 VGA, 0x0302 3D (o áudio HDMI da mesma placa é 0x0403)
+                if (Sysfs.Text(Path.Combine(d, "class")) is not { } cls || !(cls.StartsWith("0x0300") || cls.StartsWith("0x0302"))) continue;
+                string? driver = null;
+                var link = Path.Combine(d, "driver");
+                if (Directory.Exists(link)) driver = Path.GetFileName(Sysfs.RealPath(link) ?? "");
+                list.Add((Sysfs.Text(Path.Combine(d, "device")), string.IsNullOrEmpty(driver) ? null : driver));
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    /// <summary>Nome do modelo pelo id do PCI (só os da linha GTX 10 mais comuns; os outros ficam "NVIDIA").</summary>
+    internal static string? NvidiaNome(string? id) => id?.ToLowerInvariant() switch
+    {
+        "0x1c82" => "NVIDIA GeForce GTX 1050 Ti",
+        "0x1c81" => "NVIDIA GeForce GTX 1050",
+        "0x1c83" => "NVIDIA GeForce GTX 1050 3GB",
+        "0x1c03" => "NVIDIA GeForce GTX 1060 6GB",
+        "0x1c02" => "NVIDIA GeForce GTX 1060 3GB",
+        "0x1b81" => "NVIDIA GeForce GTX 1070",
+        "0x1b80" => "NVIDIA GeForce GTX 1080",
+        "0x1d01" => "NVIDIA GeForce GT 1030",
+        _ => null,
+    };
 
     static Board BuildBoard(List<HwmonDir> dirs)
     {

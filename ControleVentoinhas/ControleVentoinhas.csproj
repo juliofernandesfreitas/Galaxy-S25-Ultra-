@@ -12,9 +12,19 @@
     <Product>Central do PC</Product>
     <AssemblyName>CentralDoPC</AssemblyName>
     <RootNamespace>ControleVentoinhas</RootNamespace>
-    <Version>3.9.0</Version>
+    <Version>3.10.0</Version>
     <NoWarn>$(NoWarn);WFO5001;WFO1000</NoWarn>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+
+  <!--
+    Publicado já compilado (ReadyToRun) para processadores com AVX2 (Ryzen e Intel de 2013 para cá): abre mais rápido
+    e as abas não engasgam na primeira vez que aparecem. O arquivo fica maior. Num processador sem AVX2, o .NET ignora
+    essa parte e compila na hora, como antes. Só vale no "dotnet publish -r ...".
+  -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishReadyToRunCrossgen2ExtraArgs>--instruction-set:x86-64-v3</PublishReadyToRunCrossgen2ExtraArgs>
   </PropertyGroup>
 
   <PropertyGroup>

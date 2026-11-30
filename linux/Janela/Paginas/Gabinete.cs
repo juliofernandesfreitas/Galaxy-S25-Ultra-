@@ -156,9 +156,28 @@ public sealed class PaginaGabinete : Pagina
         Arrumar(1600);
         _grid.SizeChanged += (_, e) => Arrumar(e.NewSize.Width);
         Content = Rolagem(_grid);
-        SizeChanged += (_, e) => _cena.Height = Math.Max(520, e.NewSize.Height - 150);
+        // As colunas com a altura delas mesmas (não a da linha inteira), para a conta do simulador
+        _esq.VerticalAlignment = _meio.VerticalAlignment = _dir.VerticalAlignment = VerticalAlignment.Top;
+        SizeChanged += (_, _) => AjustarCena();
+        _esq.SizeChanged += (_, _) => AjustarCena();
         Camadas();
         Info();
+    }
+
+    double _chrome = 170;
+
+    /// <summary>
+    /// Como no Windows: o simulador acompanha a coluna da esquerda, sem passar da altura da janela (no mínimo 620),
+    /// para o gabinete inteiro caber na tela cheia sem rolar.
+    /// </summary>
+    void AjustarCena()
+    {
+        if (Bounds.Height <= 0) return;
+        if (_meio.Bounds.Height > 0 && _cena.Bounds.Height > 0) _chrome = _meio.Bounds.Height - _cena.Bounds.Height;
+        double vista = Bounds.Height - 32;                     // a parte visível da aba (sem as margens da rolagem)
+        double alvo = _modo == 3 && _esq.Bounds.Height > 0 ? Math.Min(_esq.Bounds.Height, vista) : vista;
+        double h = Math.Max(450, Math.Round(Math.Max(620, alvo) - _chrome));
+        if (double.IsNaN(_cena.Height) || Math.Abs(_cena.Height - h) > 1) _cena.Height = h;
     }
 
     int _modo = -1;
@@ -190,6 +209,7 @@ public sealed class PaginaGabinete : Pagina
             Pos(_meio, 0, 0); Pos(_esq, 0, 1); Pos(_dir, 0, 2);
             _esq.Margin = _dir.Margin = new Thickness(0, 14, 0, 0);
         }
+        Dispatcher.UIThread.Post(AjustarCena, DispatcherPriority.Background);
         static void Pos(Control c, int col, int row) { Grid.SetColumn(c, col); Grid.SetRow(c, row); }
     }
 

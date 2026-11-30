@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -305,7 +306,8 @@ public sealed class CenaGabinete : Control
     readonly ChassisData _data = new();
     readonly object _lock = new();
     ScenePalette _pal = CenaPaleta.Get();
-    DispatcherTimerLite? _timer;
+    Func<double, bool>? _passo;   // anda um quadro (no relógio da janela: 75 por segundo num monitor de 75 Hz)
+    bool _anexado;
     float _k = 1, _ox;
     SkiaHudCanvas? _canvas;   // um só: guarda os pincéis e o caminho reaproveitado
     Point _down, _last;
@@ -314,13 +316,44 @@ public sealed class CenaGabinete : Control
 
     public CenaGabinete(bool tresD)
     {
-        if (tresD) _3d = new ChassisScene3D { CellMm = 20 };
+        // A imagem do ar é montada com um pedaço por núcleo de verdade (8 no Ryzen 7 5700X)
+        if (tresD) _3d = new ChassisScene3D { CellMm = 20, AirThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8) };
         else _2d = new ChassisScene();
         ClipToBounds = true;
         if (tresD) Cursor = new Cursor(StandardCursorType.SizeWestEast);
     }
 
     public float BaseHeight => _3d != null ? 470 + ChassisScene3D.FooterHeight(_3d.Layers) : 380;
+
+    // Medidas para Configurações › Sobre (o desenho roda na linha de desenho do Avalonia)
+    public static CenaGabinete? Ultima3D { get; private set; }
+    public static CenaGabinete? Ultima2D { get; private set; }
+    double _desenhoMs, _porSeg;
+    long _contaIni, _contaUlt;
+    int _conta;
+    /// <summary>Tempo médio de um desenho (ms).</summary>
+    public double DesenhoMs => _desenhoMs;
+    /// <summary>Desenhos por segundo (o último segundo na tela).</summary>
+    public double DesenhosPorSegundo => _porSeg;
+    /// <summary>Tempo para montar a imagem do ar (ms), nas outras linhas; 0 no 2D.</summary>
+    public double ArMs => _3d?.AirMs ?? 0;
+    public int Nucleos => _3d?.AirThreads ?? 0;
+
+    void Medir(long t0)
+    {
+        long agora = Stopwatch.GetTimestamp();
+        double ms = (agora - t0) * 1000.0 / Stopwatch.Frequency;
+        _desenhoMs = _desenhoMs == 0 ? ms : _desenhoMs + (ms - _desenhoMs) * 0.1;
+        // Desenhos por segundo; parou mais de 1/4 s: recomeça a contar
+        if (_contaIni == 0 || (agora - _contaUlt) * 4 > Stopwatch.Frequency) { _contaIni = agora; _conta = 0; }
+        else if (++_conta > 0 && agora - _contaIni >= Stopwatch.Frequency)
+        {
+            _porSeg = _conta * (double)Stopwatch.Frequency / (agora - _contaIni);
+            _contaIni = agora; _conta = 0;
+        }
+        _contaUlt = agora;
+        if (_3d != null) Ultima3D = this; else Ultima2D = this;
+    }
     public float SceneWidth => _3d != null ? ChassisScene3D.W : ChassisScene.W;
 
     public CaseLayer Layers
@@ -363,7 +396,8 @@ public sealed class CenaGabinete : Control
     public void Update(StatusDto s)
     {
         lock (_lock) { CenaPaleta.Fill(_data, s); Ajuste?.Invoke(_data, s); }
-        if (_timer == null) InvalidateVisual();
+        // Coberta por um jogo em tela cheia: nem a leitura nova redesenha (a física fica parada)
+        if (!Anim.Paused) InvalidateVisual();
     }
 
     protected override Size MeasureOverride(Size available)
@@ -377,21 +411,24 @@ public sealed class CenaGabinete : Control
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _timer ??= new DispatcherTimerLite(_3d != null ? 16 : 33, dt =>
-        {
-            if (!IsEffectivelyVisible) return;
-            lock (_lock) { if (_3d != null) _3d.Step(dt); else _2d!.Step(dt); }
-            InvalidateVisual();
-        });
-        _timer.Start();
+        _anexado = true;
+        Andar();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
-        _timer?.Stop();
-        _timer = null;
+        _anexado = false;
     }
+
+    /// <summary>Ar, poeira e hélices andam a cada quadro enquanto a cena está à vista; escondida, para (e volta no próximo desenho).</summary>
+    void Andar() => Anim.Run(_passo ??= dt =>
+    {
+        if (!_anexado || !IsEffectivelyVisible) return false;
+        lock (_lock) { if (_3d != null) _3d.Step((float)dt); else _2d!.Step((float)dt); }
+        InvalidateVisual();
+        return true;
+    });
 
     /// <summary>Avança a física sem esperar o relógio (para as fotos de prévia).</summary>
     public void Advance(float seconds)
@@ -446,14 +483,24 @@ public sealed class CenaGabinete : Control
     {
         float w = (float)Bounds.Width, h = (float)Bounds.Height;
         if (w < 10 || h < 10) return;
+        if (_anexado && !App.Prints) Andar();   // voltou a aparecer (troca de aba): o relógio volta a andar
         float sceneH = BaseHeight;
         float k = w / SceneWidth;
+        // Como no Windows: no 2D a altura da cena acompanha o cartão (de 340 a 560) e tudo escala junto
+        if (_2d != null) sceneH = Math.Clamp(h / k, 340, 560);
         if (sceneH * k > h) k = h / sceneH;
         _k = k; _ox = (w - SceneWidth * k) / 2;
         context.Custom(new Op(new Rect(Bounds.Size), this, k, _ox, sceneH));
     }
 
     void DrawScene(SKCanvas canvas, float k, float ox, float sceneH)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        try { DrawSceneNow(canvas, k, ox, sceneH); }
+        finally { Medir(t0); }
+    }
+
+    void DrawSceneNow(SKCanvas canvas, float k, float ox, float sceneH)
     {
         var hc = _canvas ??= new SkiaHudCanvas();
         hc.Canvas = canvas;
@@ -488,25 +535,4 @@ public sealed class CenaGabinete : Control
             owner.DrawScene(lease.SkCanvas, k, ox, sceneH);
         }
     }
-}
-
-/// <summary>Relógio simples na thread da janela, com o tempo do quadro em segundos.</summary>
-sealed class DispatcherTimerLite
-{
-    readonly Avalonia.Threading.DispatcherTimer _t;
-    double _last;
-
-    public DispatcherTimerLite(int ms, Action<float> tick)
-    {
-        _t = new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(ms), Avalonia.Threading.DispatcherPriority.Render, (_, _) =>
-        {
-            double now = Anim.Now;
-            float dt = (float)Math.Clamp(now - _last, 0.001, 0.1);
-            _last = now;
-            tick(dt);
-        });
-    }
-
-    public void Start() { _last = Anim.Now; _t.Start(); }
-    public void Stop() => _t.Stop();
 }

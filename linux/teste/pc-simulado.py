@@ -10,6 +10,7 @@ serviço devolve a ventoinha).
 Uso:
     python3 pc-simulado.py PASTA            # cria e fica simulando (Ctrl+C para parar)
     python3 pc-simulado.py PASTA --uma-vez  # só cria
+    python3 pc-simulado.py PASTA --nouveau  # a GTX 1050 Ti com o driver nouveau (sem o driver da NVIDIA)
 Depois:
     CENTRALDOPC_SYSFS=PASTA CENTRALDOPC_RUN=PASTA/run XDG_CONFIG_HOME=PASTA/config centraldopc-servico
 """
@@ -55,6 +56,9 @@ K10 = "devices/pci0000:00/0000:00:18.3/hwmon/hwmon1"
 NVME_DEV = "devices/pci0000:00/0000:00:01.2/0000:01:00.0/nvme/nvme0"
 NVME = NVME_DEV + "/hwmon0"
 EC = "devices/platform/asus-ec-sensors/hwmon/hwmon3"
+GPU_DEV = "devices/pci0000:00/0000:00:03.1/0000:07:00.0"
+GPU = GPU_DEV + "/hwmon/hwmon4"
+NOUVEAU = "--nouveau" in sys.argv
 
 # Ventoinhas do NCT6798D: (número, nome no conector, RPM no máximo, ligada?)
 FANS = [
@@ -113,6 +117,20 @@ def build():
         w(f"{EC}/temp{n}_label", label)
         w(f"{EC}/temp{n}_input", -40000 if label == "T_Sensor" else 35000)
     link(EC, "class/hwmon/hwmon3")
+
+    if NOUVEAU:
+        # GTX 1050 Ti (GP107) no PCI, com o driver nouveau e o hwmon dele (temperatura e RPM, sem pwm)
+        w(GPU_DEV + "/vendor", "0x10de")
+        w(GPU_DEV + "/device", "0x1c82")
+        w(GPU_DEV + "/class", "0x030000")
+        os.makedirs(os.path.join(ROOT, "bus/pci/drivers/nouveau"), exist_ok=True)
+        link("bus/pci/drivers/nouveau", GPU_DEV + "/driver")
+        link(GPU_DEV, "bus/pci/devices/0000:07:00.0")
+        w(GPU + "/name", "nouveau")
+        link(GPU_DEV, GPU + "/device")
+        w(GPU + "/temp1_input", 38000)
+        w(GPU + "/fan1_input", 1100)
+        link(GPU, "class/hwmon/hwmon4")
 
     cpuinfo = []
     for c in range(16):
@@ -186,6 +204,9 @@ def step(t, dt):
 
     def mc(v):
         return int(round(v * 8)) * 125   # o NCT anda de 0,125 °C
+
+    if NOUVEAU:
+        w(f"{GPU}/temp1_input", int((state["systin"] + 12 + load * 25) * 1000))
 
     w(f"{K10}/temp1_input", mc(state["cpu"]))
     w(f"{K10}/temp3_input", mc(state["ccd"]))
