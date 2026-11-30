@@ -209,6 +209,10 @@ public class AppConfig
     public List<Profile> Profiles { get; set; } = new();
     public Dictionary<string, FanInfo> FanInfo { get; set; } = new();
     public bool ShowHidden { get; set; }
+    /// <summary>Ventoinhas do gabinete (posição, entrada/saída, CFM) para o desenho do fluxo de ar. null = o gabinete do Júlio.</summary>
+    public CaseSetup? Case { get; set; }
+    /// <summary>Variação do desenho do gabinete: 0 fluxo de ar, 1 mapa térmico, 2 pressão, 3 CFM.</summary>
+    public int ChassisView { get; set; }
     public int ChartMinutes { get; set; } = 5;
     /// <summary>Nome, gráfico e aviso de cada sensor de temperatura (id do sensor → preferências).</summary>
     public Dictionary<string, SensorPrefs> Sensors { get; set; } = new();

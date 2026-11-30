@@ -1,1 +1,1 @@
-Ventoinhas: cada ventoinha ganhou gráficos dos últimos 10 min (rotação e a temperatura que ela segue), e o espaço vazio dos modos Auto e Manual sumiu.
+Gabinete: o fluxo térmico agora tem 4 variações (fluxo de ar, mapa térmico, pressão e CFM) com as ventoinhas no lugar de verdade, a pressão de dentro e quanto ar entra sem filtro.

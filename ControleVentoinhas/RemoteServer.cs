@@ -44,7 +44,8 @@ public record HardwareDto(string? Cpu, string? Gpu, string? Board, string? Ram);
 public record StatusDto(string App, string Version, string Name, bool SafetyActive, bool Paused,
     string ActiveProfile, List<string> Profiles, List<TempDto> Temps, List<FanDto> Fans,
     int? IntervalMs = null, PerfDto? Perf = null, List<DiskDto>? Disks = null,
-    RecordingDto? Recording = null, HardwareDto? Hardware = null, long? UptimeSec = null);
+    RecordingDto? Recording = null, HardwareDto? Hardware = null, long? UptimeSec = null,
+    CaseSetup? Case = null);
 
 record PairRequest(string? Code, string? Device);
 record NameRequest(string? Name);
@@ -326,10 +327,12 @@ public sealed partial class RemoteServer : IDisposable
             _cfg.IntervalMs, perf, disks,
             rec == null ? null : new RecordingDto(rec.Name, (int)rec.Seconds),
             _hardware ??= HardwareInfo(),
-            Environment.TickCount64 / 1000);
+            Environment.TickCount64 / 1000,
+            _cfg.Case ?? DefaultCase);
     }
 
     HardwareDto? _hardware;
+    static readonly CaseSetup DefaultCase = CaseSetup.Default();
 
     HardwareDto? HardwareInfo()
     {

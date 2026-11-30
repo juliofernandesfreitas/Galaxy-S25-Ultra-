@@ -60,6 +60,7 @@ public partial class MainForm : Form, IRemoteHost
     GpuOcPage? _ocPage;
     readonly EnergyTracker _energy;
     EnergyPage? _energyPage;
+    GabinetePage? _gabPage;
     /// <summary>Aba que abre ao clicar no balão de aviso (null = só mostra a janela).</summary>
     string? _balloonPage;
     const string UpdatePage = "\u0001atualizar";
@@ -101,6 +102,8 @@ public partial class MainForm : Form, IRemoteHost
 
         BuildLayout();
         BuildFansPage();
+        _gabPage = new GabinetePage(_cfg, _hw, () => _saver.Request());
+        AddPage("Gabinete", _gabPage);
         BuildChartsPage();
         BuildSensorsPage();
         _sessionsPage = new SessionsPage(_cfg, _hw, _sessions, () => _saver.Request());
@@ -345,7 +348,7 @@ public partial class MainForm : Form, IRemoteHost
             using (var pen = new Pen(Theme.Alpha(Theme.Accent, 80))) g.DrawPath(pen, path);
         };
         int nx = 10;
-        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Overclock", Icon2.Bolt), ("Configurações", Icon2.Gear) })
+        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gabinete", Icon2.Eye), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Overclock", Icon2.Bolt), ("Configurações", Icon2.Gear) })
         {
             var b = new NavItem(name, icon) { Tint = NavTint(name), Location = new Point(nx, 6) };
             if (name == "Configurações") b.Width = 100;
@@ -483,7 +486,7 @@ public partial class MainForm : Form, IRemoteHost
 
     static Color NavTint(string page) => page switch
     {
-        "Ventoinhas" => Theme.Sky, "Gráficos" => Theme.Blue, "Sensores" => Theme.Orange,
+        "Ventoinhas" => Theme.Sky, "Gabinete" => Theme.Red, "Gráficos" => Theme.Blue, "Sensores" => Theme.Orange,
         "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, _ => Theme.Slate
     };
 
@@ -600,7 +603,16 @@ public partial class MainForm : Form, IRemoteHost
         // Esquerda: desenho do gabinete
         var flowCard = new Card { Padding = new Padding(14, 12, 14, 12) };
         flowCard.Controls.Add(_chassis);
-        flowCard.Controls.Add(new HudTitle("Fluxo térmico do gabinete", "Caminho do ar · leituras reais dos sensores") { Dock = DockStyle.Top, Dot = Theme.Teal });
+        // Variações do desenho: fluxo de ar, mapa térmico, pressão e CFM
+        var views = new Segmented(ChassisScene.ViewNames) { ItemColors = new[] { Theme.Sky, Theme.Orange, Theme.Teal, Theme.Lime } };
+        _chassis.View = Math.Clamp(_cfg.ChassisView, 0, ChassisScene.ViewNames.Length - 1);
+        views.SelectedIndex = _chassis.View;
+        views.SelectedIndexChanged += (_, _) => { _chassis.View = views.SelectedIndex; _cfg.ChassisView = views.SelectedIndex; _saver.Request(); };
+        var viewsRow = new Panel { Dock = DockStyle.Top, Height = views.Height + 8, BackColor = Theme.Surface };
+        views.Location = new Point(0, 0);
+        viewsRow.Controls.Add(views);
+        flowCard.Controls.Add(viewsRow);
+        flowCard.Controls.Add(new HudTitle("Fluxo térmico do gabinete", "Visto pela janela · estimativa com os dados de cada ventoinha") { Dock = DockStyle.Top, Dot = Theme.Teal });
         _flowCard = flowCard;
 
         // Direita: perfis + ventoinhas
@@ -1316,6 +1328,7 @@ public partial class MainForm : Form, IRemoteHost
             _miniChart.Limit = _cfg.SafetyTemp;
             _miniChart.Invalidate();
         }
+        if (_gabPage is { Visible: true }) _gabPage.OnSnapshot(snap);
         if (_pages["Gráficos"].page.Visible) { UpdateChartStats(); _tempChart.Invalidate(); _rpmChart.Invalidate(); }
         if (_pages["Sensores"].page.Visible) _sensors?.RefreshValues(snap);
         if (_pages["Sessões"].page.Visible && _sessions.Current != null) _sessionsPage?.RefreshState();
