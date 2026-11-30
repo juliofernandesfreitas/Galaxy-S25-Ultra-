@@ -127,7 +127,7 @@ public sealed class SensorsPage : LivePage
         var hot = _sensors.Where(x => x.Value != null).OrderByDescending(x => x.Value).FirstOrDefault();
         _hotName.Text = hot == null ? "--" : $"{ChipName(GroupInfo(hot).Title)} · {RowName(hot)}";
         _hotInfo.Text = $"{_sensors.Count} sensores · máximas desde {SensorStats.Since:HH:mm}";
-        _hotValue.FormattedText = Ui.Big(Ui.Temp(hot?.Value), "°C", Ui.Heat(hot?.Value), 46);
+        Ui.SetBig(_hotValue, Ui.Temp(hot?.Value), "°C", Ui.Heat(hot?.Value), 46);
 
         var groups = _sensors.GroupBy(x => GroupInfo(x).Title).OrderBy(g => GroupInfo(g.First()).Order).ToList();
         string key = _filter + "#" + string.Join("|", groups.Select(g => g.Key + ":" + string.Join(",", g.Select(x => x.Id + "=" + x.Label))));
@@ -204,7 +204,7 @@ public sealed class SensorsPage : LivePage
             _s = s;
             _name.Text = RowName(s) + (s.AlertActive ? "  ⚠" : "");
             var c = s.AlertActive ? Ui.Danger : Ui.Heat(s.Value);
-            _value.FormattedText = Ui.Big(Ui.Temp(s.Value), "°C", s.Value == null ? Ui.SubText : c, 26);
+            Ui.SetBig(_value, Ui.Temp(s.Value), "°C", s.Value == null ? Ui.SubText : c, 26);
             _bar.Set(s.Value, SensorStats.Max(s.Id), c);
         }
     }

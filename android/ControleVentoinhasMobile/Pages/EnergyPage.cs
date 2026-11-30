@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using ControleVentoinhasMobile.Services;
 using ControleVentoinhasMobile.Views;
 
@@ -25,6 +26,7 @@ public sealed class EnergyPage : LivePage
     readonly VerticalStackLayout _prefs = new();
     EnergyDto? _e;
     EnergyStatesDto? _states;
+    string? _billText;
     int _tick;
 
     public EnergyPage() : base("Energia")
@@ -97,26 +99,30 @@ public sealed class EnergyPage : LivePage
     void Show(EnergyDto e)
     {
         _e = e;
-        _now.FormattedText = Ui.Big(Ui.Num(e.Now.WallW), " W", Ui.Text, 36);
+        Ui.SetBig(_now, Ui.Num(e.Now.WallW), " W", Ui.Text, 36);
         _nowSub.Text = "na tomada · estimativa" + (e.Now.CpuW is { } c ? $"\nCPU {c:0} W · GPU {Ui.Num(e.Now.GpuW)} W" : "");
 
         var cost = e.Month.Cost;
         var cents = cost.ToString("0.00", Br);
         int comma = cents.IndexOf(',');
-        _bill.FormattedText = new FormattedString
+        if (cents != _billText) // só refaz o texto (e o layout) quando o valor muda
         {
-            Spans =
+            _billText = cents;
+            _bill.FormattedText = new FormattedString
             {
-                new Span { Text = "R$ ", FontFamily = Ui.FontMonoBold, FontSize = 22, TextColor = Ui.Teal },
-                new Span { Text = cents[..comma], FontFamily = Ui.FontMonoBold, FontSize = 36, TextColor = Ui.Teal },
-                new Span { Text = cents[comma..], FontFamily = Ui.FontMonoBold, FontSize = 15, TextColor = Ui.Teal },
-            }
-        };
+                Spans =
+                {
+                    new Span { Text = "R$ ", FontFamily = Ui.FontMonoBold, FontSize = 22, TextColor = Ui.Teal },
+                    new Span { Text = cents[..comma], FontFamily = Ui.FontMonoBold, FontSize = 36, TextColor = Ui.Teal },
+                    new Span { Text = cents[comma..], FontFamily = Ui.FontMonoBold, FontSize = 15, TextColor = Ui.Teal },
+                }
+            };
+        }
         if (e.Month.Goal > 0)
         {
             float pct = cost / e.Month.Goal * 100;
             _billSub.Text = $"meta {Money(e.Month.Goal)} · {pct:0}%";
-            _goalBar.Progress = Math.Clamp(pct / 100, 0, 1);
+            _goalBar.SetSmooth(Math.Clamp(pct / 100, 0, 1));
             _goalBar.ProgressColor = pct > 100 ? Ui.Danger : pct > 85 ? Ui.Warn : Ui.Teal;
             _goalBar.IsVisible = true;
         }
@@ -126,30 +132,45 @@ public sealed class EnergyPage : LivePage
             _goalBar.IsVisible = false;
         }
 
-        // Hoje, ontem, 30 dias
-        _days.Clear();
-        _days.Add(KeyValue("Hoje", $"{Kwh(e.Today.Kwh)} · {Money(e.Today.Cost)}"));
+        // Hoje, ontem, 30 dias (as listas só são refeitas quando o conteúdo muda)
+        var days = new List<(string Key, string Value, Color? Color)> { ("Hoje", $"{Kwh(e.Today.Kwh)} · {Money(e.Today.Cost)}", null) };
         if (e.Days.Count >= 2)
         {
             var y = e.Days[^2];
-            _days.Add(KeyValue("Ontem", $"{Kwh(y.Kwh)} · {Money(y.Cost)}"));
+            days.Add(("Ontem", $"{Kwh(y.Kwh)} · {Money(y.Cost)}", null));
         }
-        _days.Add(KeyValue("Últimos 30 dias", $"{Kwh(e.Last30.Kwh)} · {Money(e.Last30.Cost)}"));
+        days.Add(("Últimos 30 dias", $"{Kwh(e.Last30.Kwh)} · {Money(e.Last30.Cost)}", null));
         if (e.Month.ForecastCost is { } fc)
-            _days.Add(KeyValue("Previsão do mês", $"{Kwh(e.Month.ForecastKwh ?? 0)} · {Money(fc)}", Ui.Teal));
+            days.Add(("Previsão do mês", $"{Kwh(e.Month.ForecastKwh ?? 0)} · {Money(fc)}", Ui.Teal));
         if (e.Today.OnHours is { } on)
-            _days.Add(KeyValue("PC ligado hoje", Hours(on)));
+            days.Add(("PC ligado hoje", Hours(on), null));
         if (e.Today.PeakW is { } pk)
-            _days.Add(KeyValue("Pico de hoje", $"{pk:0} W"));
-        _bars.SetData(e.Days.Select(d => d.Kwh).ToList());
+            days.Add(("Pico de hoje", $"{pk:0} W", null));
+        if (ListChanged(_days, string.Join("|", days.Select(d => d.Key + "=" + d.Value))))
+        {
+            _days.Clear();
+            foreach (var d in days) _days.Add(KeyValue(d.Key, d.Value, d.Color));
+        }
+        var kwh = e.Days.Select(d => d.Kwh).ToList();
+        if (ListChanged(_bars, string.Join("|", kwh))) _bars.SetData(kwh);
 
         // Jogos
-        _games.Clear();
-        foreach (var g in e.Games.Take(8))
-            _games.Add(KeyValue(g.Name, $"{g.Hours.ToString("0.#", Br)} h · {Money(g.Cost)}", Ui.Orange));
+        var games = e.Games.Take(8).Select(g => (g.Name, Value: $"{g.Hours.ToString("0.#", Br)} h · {Money(g.Cost)}")).ToList();
+        if (ListChanged(_games, string.Join("|", games.Select(g => g.Name + "=" + g.Value))))
+        {
+            _games.Clear();
+            foreach (var g in games) _games.Add(KeyValue(g.Name, g.Value, Ui.Orange));
+        }
         _gamesSection.IsVisible = _gamesCard.IsVisible = e.Games.Count > 0;
+        _aiButton.IsEnabled = !e.AiBusy;
+        _aiButton.Text = e.AiBusy ? "A IA ESTÁ PENSANDO…" : "✦  PEDIR DICAS PARA A IA";
+
+        // Ajustes: refeitos só quando algum ajuste ou a tarifa mudam
+        if (ListChanged(_prefs, JsonSerializer.Serialize(new { e.Prefs, e.Tariff }, Json.Options))) ShowPrefs(e);
 
         // Dicas
+        string tipsKey = string.Join("|", e.Tips.Select(t => $"{t.Level}:{t.Title}:{t.Detail}")) + "#" + e.AiTips + "#" + e.AiTipsAt + "#" + e.AiError;
+        if (!ListChanged(_tips, tipsKey)) return;
         _tips.Clear();
         foreach (var t in e.Tips)
             _tips.Add(new Label
@@ -173,10 +194,6 @@ public sealed class EnergyPage : LivePage
             _tips.Add(new Label { Text = err, FontFamily = Ui.FontBody, FontSize = 13, TextColor = Ui.Danger });
         if (e.Tips.Count == 0 && e.AiTips == null)
             _tips.Add(Ui.Sub("Sem dicas por enquanto. Elas aparecem depois de alguns dias de medição.", 14));
-        _aiButton.IsEnabled = !e.AiBusy;
-        _aiButton.Text = e.AiBusy ? "A IA ESTÁ PENSANDO…" : "✦  PEDIR DICAS PARA A IA";
-
-        ShowPrefs(e);
     }
 
     void ShowPrefs(EnergyDto e)
