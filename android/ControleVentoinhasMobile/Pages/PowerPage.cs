@@ -152,15 +152,22 @@ public sealed class PowerPage : LivePage
         return $"{Math.Max(1, t.Minutes)} min";
     }
 
+    string? _savedWol;
+
     void Show(PowerDto p)
     {
         _power = p;
         _name.Text = p.Name is { Length: > 0 } n ? n : _name.Text;
         _info.Text = Info(null, p);
 
-        // Guarda o endereço da placa para ligar o PC quando ele estiver desligado
-        if (WakeOnLan.TryParseMac(p.Mac, out _))
+        // Guarda o endereço da placa para ligar o PC quando ele estiver desligado (só quando muda: gravar a
+        // lista de PCs a cada consulta era trabalho à toa na thread da tela)
+        string wol = $"{p.Mac}|{p.Broadcast}|{p.Wired}|{p.Adapter}";
+        if (wol != _savedWol && WakeOnLan.TryParseMac(p.Mac, out _))
+        {
+            _savedWol = wol;
             ConnectionStore.UpdateCurrent(pc => { pc.Mac = p.Mac; pc.Broadcast = p.Broadcast; pc.Wired = p.Wired; pc.Adapter = p.Adapter; });
+        }
         ShowWol();
 
         _sync = true;

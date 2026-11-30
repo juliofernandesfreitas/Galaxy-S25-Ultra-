@@ -31,17 +31,25 @@ public sealed class FansPage : LivePage
         foreach (var p in _panels.Values) p.ShowHistory(h);
     }
 
+    string? _profileKey;
+
     protected override void Render(StatusDto s)
     {
-        _profile.FormattedText = new FormattedString
+        // Texto novo só quando o perfil (ou a pausa) muda: trocar a cada segundo refazia o layout da tela
+        string key = s.ActiveProfile + (s.Paused ? "|p" : "|");
+        if (key != _profileKey)
         {
-            Spans =
+            _profileKey = key;
+            _profile.FormattedText = new FormattedString
             {
-                new Span { Text = "Perfil ativo: " },
-                new Span { Text = s.ActiveProfile, TextColor = Ui.Text, FontFamily = Ui.FontHudBold },
-                new Span { Text = s.Paused ? " · controle pausado no PC" : " · as mudanças valem para ele" },
-            }
-        };
+                Spans =
+                {
+                    new Span { Text = "Perfil ativo: " },
+                    new Span { Text = s.ActiveProfile, TextColor = Ui.Text, FontFamily = Ui.FontHudBold },
+                    new Span { Text = s.Paused ? " · controle pausado no PC" : " · as mudanças valem para ele" },
+                }
+            };
+        }
         var old = _cards.Values.ToHashSet();
         SyncFans(_fans, _cards, s.Fans, withControls: true);
         foreach (var (id, card) in _cards)
@@ -166,9 +174,13 @@ public sealed class FansPage : LivePage
             var fan = s.Fans.FirstOrDefault(f => f.Id == Id);
             if (_detail != null)
             {
-                _editor.CurrentTemp = s.Temp(_detail.Settings.TempSource)?.Value;
-                _editor.CurrentPercent = fan?.Applied;
-                if (fan != null) _editor.LineColor = FanRoles.ColorOf(fan) == Ui.Good ? Ui.Teal : FanRoles.ColorOf(fan);
+                float? temp = s.Temp(_detail.Settings.TempSource)?.Value, pct = fan?.Applied;
+                var color = fan == null ? _editor.LineColor : FanRoles.ColorOf(fan) == Ui.Good ? Ui.Teal : FanRoles.ColorOf(fan);
+                // Só redesenha a curva se a linha da temperatura (ou a cor) mudou
+                if (temp == _editor.CurrentTemp && pct == _editor.CurrentPercent && color == _editor.LineColor) return;
+                _editor.CurrentTemp = temp;
+                _editor.CurrentPercent = pct;
+                _editor.LineColor = color;
                 _editor.Invalidate();
             }
         }

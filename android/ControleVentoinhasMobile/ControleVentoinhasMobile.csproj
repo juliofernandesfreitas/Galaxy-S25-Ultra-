@@ -12,8 +12,8 @@
 
 		<ApplicationTitle>Central do PC</ApplicationTitle>
 		<ApplicationId>com.juliofreitas.controleventoinhas</ApplicationId>
-		<ApplicationDisplayVersion>2.5.0</ApplicationDisplayVersion>
-		<ApplicationVersion>13</ApplicationVersion>
+		<ApplicationDisplayVersion>2.5.1</ApplicationDisplayVersion>
+		<ApplicationVersion>14</ApplicationVersion>
 
 		<SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
 
@@ -24,7 +24,8 @@
 
 	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
 		<TrimMode>partial</TrimMode>
-		<RunAOTCompilation>false</RunAOTCompilation>
+		<!-- Tudo compilado antes (AOT): sem compilar código na hora ao abrir cada tela, o que dava trancos -->
+		<RunAOTCompilation>true</RunAOTCompilation>
 		<AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
 	</PropertyGroup>
 

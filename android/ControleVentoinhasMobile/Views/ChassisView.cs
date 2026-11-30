@@ -7,14 +7,14 @@ namespace ControleVentoinhasMobile.Views;
 /// <summary>
 /// "Fluxo térmico do gabinete" com 4 variações (fluxo de ar, mapa térmico, pressão e CFM).
 /// O desenho é o mesmo do programa do PC (ChassisScene.cs, compartilhado); aqui só entram as leituras
-/// e o "pincel" do MAUI. Desenhado num espaço de 360 de largura e escalado para a largura da tela.
+/// e o "pincel" direto no Canvas do Android (<see cref="Hud"/>). Desenhado num espaço de 360 de largura e
+/// escalado para a largura da tela.
 /// </summary>
-public sealed class ChassisView : GraphicsView, IDrawable
+public sealed class ChassisView : GraphicsView, IDrawable, IHudDrawable
 {
     const float H = 380;
     readonly ChassisScene _scene = new();
     readonly ChassisData _data = new();
-    readonly MauiHudCanvas _canvas = new();
     readonly ViewLoop _loop;
 
     internal static readonly ScenePalette Palette = new()
@@ -96,16 +96,14 @@ public sealed class ChassisView : GraphicsView, IDrawable
         _loop.OnDraw();
         float scale = r.Width / ChassisScene.W;
         if (H * scale > r.Height && r.Height > 0) scale = r.Height / H;
-        canvas.SaveState();
-        canvas.Translate(r.Left + (r.Width - ChassisScene.W * scale) / 2, r.Top);
-        canvas.Scale(scale, scale);
-        _canvas.Canvas = canvas;
-        _scene.Draw(_canvas, H, _data, Palette);
-        canvas.RestoreState();
+        // Direto no Canvas do Android (120 quadros por segundo sem a camada do MAUI); ver Hud
+        Hud.Draw(canvas, r, this, r.Left + (r.Width - ChassisScene.W * scale) / 2, r.Top, scale);
     }
+
+    void IHudDrawable.DrawHud(IHudCanvas c, RectF r) => _scene.Draw(c, H, _data, Palette);
 }
 
-/// <summary>"Pincel" da cena do gabinete no celular (Microsoft.Maui.Graphics).</summary>
+/// <summary>"Pincel" da cena pelo Microsoft.Maui.Graphics (reserva, quando o Canvas do Android não vem; ver <see cref="Hud"/>).</summary>
 sealed class MauiHudCanvas : IHudCanvas
 {
     public ICanvas Canvas = null!;
