@@ -20,7 +20,9 @@ public static class MauiProgram
 				fonts.AddFont("Rajdhani_600SemiBold.ttf", "Hud");
 			});
 
-
+#if ANDROID
+		Haptics.Install();
+#endif
 		return builder.Build();
 	}
 }

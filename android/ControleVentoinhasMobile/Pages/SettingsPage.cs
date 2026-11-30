@@ -59,6 +59,16 @@ public sealed class SettingsPage : LivePage
                                 "O widget atualiza a cada minuto (a cada 3 s com o app aberto) e tem botão para trocar de perfil.")));
 
         Body.Add(Ui.Section("Sobre", Ui.Slate));
+        Body.Add(Ui.Section("Tela", Ui.Accent));
+        Body.Add(Ui.Card(new VerticalStackLayout
+        {
+            Children =
+            {
+                Toggle("Cores vivas (tela P3)", "Gráficos, medidores e o gabinete usam toda a faixa de cores da tela do celular (Display P3), " +
+                       "com tons mais fortes. Desligado: cores padrão (sRGB), iguais às do PC.",
+                    VividColors.On, v => VividColors.On = v),
+            }
+        }, 14, Ui.Accent));
         Body.Add(Ui.Section("Atualização do app", Ui.Teal));
         var check = Ui.Outline("Procurar atualização agora");
         check.Margin = new Thickness(0, 10, 0, 0);

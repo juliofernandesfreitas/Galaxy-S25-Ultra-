@@ -7,6 +7,7 @@ public partial class AppShell : Shell
     public AppShell()
     {
         InitializeComponent();
+        Loaded += (_, _) => _ = PrewarmTabsAsync();
         Routing.RegisterRoute("graficos", typeof(ChartsPage));
         Routing.RegisterRoute("sessoes", typeof(SessionsPage));
         Routing.RegisterRoute("overclock", typeof(OverclockPage));
@@ -20,5 +21,23 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("ligar", typeof(PowerPage));
         Routing.RegisterRoute("pcs", typeof(PcsPage));
         Routing.RegisterRoute("gabinete", typeof(GabinetePage));
+    }
+
+    /// <summary>
+    /// Memória sobra no S25 Ultra: logo depois de abrir, monta as outras abas aos poucos (uma por vez, sem
+    /// travar a tela), para a primeira troca de aba já encontrar a página pronta.
+    /// </summary>
+    async Task PrewarmTabsAsync()
+    {
+        await Task.Delay(1500);
+        foreach (var item in Items)
+            foreach (var section in item.Items)
+                foreach (var content in section.Items)
+                {
+                    if (content == CurrentItem?.CurrentItem?.CurrentItem) continue;
+                    try { ((IShellContentController)content).GetOrCreateContent(); }
+                    catch { }
+                    await Task.Delay(120);
+                }
     }
 }

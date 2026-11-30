@@ -22,6 +22,10 @@ public static class FrameClock
     static float _minDt = float.MaxValue;
     static int _frames;
     static readonly List<TaskCompletionSource> _waiters = new();
+    static long _drawTicks, _lastWork;
+
+    /// <summary>Tempo gasto desenhando no quadro atual (Hud.Draw soma aqui); vai para a dica de desempenho.</summary>
+    internal static void AddDrawTicks(long ticks) => _drawTicks += ticks;
 
     /// <summary>Duração de um quadro da tela, em segundos (medida nos próprios quadros: 1/120 a 120 Hz).</summary>
     public static float Period { get; private set; } = 1 / 60f;
@@ -97,12 +101,21 @@ public static class FrameClock
             _minDt = float.MaxValue;
         }
 
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+#if ANDROID
+        // Trabalho do quadro anterior (animação + desenho) para a dica de desempenho do Android
+        if (_lastWork > 0 && _subs.Length > 0)
+            PerfHint.Report((_lastWork + _drawTicks) * (1_000_000_000L / System.Diagnostics.Stopwatch.Frequency), (long)(Period * 1e9f));
+        _drawTicks = 0;
+#endif
         var subs = _subs;
         for (int i = 0; i < subs.Length; i++)
         {
             try { subs[i](dt); }
             catch (Exception ex) { System.Diagnostics.Debug.WriteLine("FrameClock: " + ex); }
         }
+
+        _lastWork = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
 
         if (_waiters.Count > 0)
         {

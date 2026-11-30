@@ -41,13 +41,32 @@ public sealed class LiveService
         }
     }
 
+    bool _bg;
+
+    /// <summary>
+    /// App em segundo plano só com os alertas: 1 leitura a cada 5 s basta (o rádio Wi‑Fi dorme entre
+    /// elas e a bateria agradece). Volta a 1 por segundo ao abrir o app.
+    /// </summary>
+    public bool Background
+    {
+        get => _bg;
+        set
+        {
+            if (_bg == value) return;
+            _bg = value;
+            _ = SendRateAsync();
+        }
+    }
+
+    int RateMs => _fast ? 250 : _bg ? 5000 : 1000;
+
     async Task SendRateAsync()
     {
         var ws = _ws;
         if (ws?.State != WebSocketState.Open) return;
         try
         {
-            var msg = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { type = "setRate", ms = _fast ? 250 : 1000 }));
+            var msg = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { type = "setRate", ms = RateMs }));
             await ws.SendAsync(msg, WebSocketMessageType.Text, true, CancellationToken.None);
         }
         catch { }
@@ -57,6 +76,17 @@ public sealed class LiveService
     {
         Stop();
         if (!ConnectionStore.HasPc) return;
+        // Abre na hora: mostra as últimas leituras salvas (as mesmas do widget) enquanto conecta
+        if (Status == null)
+        {
+            var (saved, when) = WidgetBridge.Load();
+            if (saved != null && (DateTime.Now - when).TotalHours < 12)
+            {
+                Status = saved;
+                LastUpdate = when;
+                MainThread.BeginInvokeOnMainThread(() => Changed?.Invoke());
+            }
+        }
         Api = new ApiClient(ConnectionStore.Host, ConnectionStore.Port, await ConnectionStore.GetTokenAsync());
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
@@ -120,14 +150,14 @@ public sealed class LiveService
                 await ws.ConnectAsync(api.WebSocketUri, connectCts.Token);
             }
             _ws = ws;
-            if (_fast) await SendRateAsync();
+            if (RateMs != 1000) await SendRateAsync();
             var buffer = new byte[64 * 1024];
             using var ms = new MemoryStream();
             while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
             {
                 // Sem dados por 8 s = conexão morta
                 using var recvCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                recvCts.CancelAfter(TimeSpan.FromSeconds(8));
+                recvCts.CancelAfter(TimeSpan.FromSeconds(_bg ? 15 : 8));
                 var r = await ws.ReceiveAsync(buffer, recvCts.Token);
                 if (r.MessageType == WebSocketMessageType.Close) break;
                 ms.Write(buffer, 0, r.Count);
