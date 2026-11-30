@@ -49,7 +49,7 @@ public sealed class AlertsPage : LivePage
             {
                 RowOf("Botão na cortina", "Puxe a cortina do Android, toque no lápis e arraste \"Perfil do PC\". Cada toque troca o perfil.", Badge("Novo", Ui.Teal)),
                 Line(),
-                RowOf("Notificação fixa com as temperaturas", "CPU, GPU e consumo sempre à vista, também com a tela desligada", _fixed),
+                RowOf("Notificação fixa com as temperaturas", "CPU, GPU e consumo sempre à vista, também com a tela desligada e na Now Bar da tela de bloqueio", _fixed),
             }
         }, 14, Ui.Accent));
 

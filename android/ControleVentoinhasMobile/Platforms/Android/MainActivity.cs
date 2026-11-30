@@ -10,6 +10,10 @@ namespace ControleVentoinhasMobile;
 [IntentFilter(new[] { Intent.ActionView },
     Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
     DataScheme = "cventoinhas", DataHost = "pair")]
+// Atalhos dos perfis (ícone do app, tela inicial, Modos e Rotinas): cventoinhas://perfil?nome=X
+[IntentFilter(new[] { Intent.ActionView },
+    Categories = new[] { Intent.CategoryDefault },
+    DataScheme = "cventoinhas", DataHost = "perfil")]
 public class MainActivity : MauiAppCompatActivity
 {
     /// <summary>
@@ -41,6 +45,13 @@ public class MainActivity : MauiAppCompatActivity
     {
         base.OnResume();
         HighFrameRate.Apply(this);
+        LowLatencyWifi.Acquire(this);
+    }
+
+    protected override void OnPause()
+    {
+        LowLatencyWifi.Release();
+        base.OnPause();
     }
 
     protected override void OnDestroy()
@@ -58,6 +69,13 @@ public class MainActivity : MauiAppCompatActivity
     static void HandleIntent(Intent? intent)
     {
         if (intent?.Action != Intent.ActionView || intent.DataString is not { } uri) return;
+        if (intent.Data?.Host == "perfil")
+        {
+            var name = intent.Data.GetQueryParameter("nome");
+            if (!string.IsNullOrEmpty(name))
+                Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(() => _ = Services.ProfileShortcuts.HandleAsync(name));
+            return;
+        }
         Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(() => App.HandlePairLink(uri));
     }
 }

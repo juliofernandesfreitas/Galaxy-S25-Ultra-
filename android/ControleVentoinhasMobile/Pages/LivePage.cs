@@ -224,6 +224,9 @@ public abstract class LivePage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+#if ANDROID
+        if (_land) SystemBars.Show(false);
+#endif
         LiveService.Instance.Changed += OnChanged;
         OnChanged();
         int gen = ++_pollGen;
@@ -237,8 +240,43 @@ public abstract class LivePage : ContentPage
             });
     }
 
+    // ---------- Horizontal e DeX ----------
+
+    /// <summary>Tela que vira tela cheia na horizontal (sem cabeçalho nem barras do Android).</summary>
+    protected virtual bool ImmersiveLandscape => false;
+    bool _land;
+    double _wide = -1;
+
+    protected override void OnSizeAllocated(double width, double height)
+    {
+        base.OnSizeAllocated(width, height);
+        if (width <= 0 || height <= 0) return;
+        // DeX, monitor ou celular deitado: conteúdo centralizado com largura boa de ler, em vez de esticado
+        double max = width > 1000 ? 1000 : -1;
+        if (max != _wide)
+        {
+            _wide = max;
+            Body.MaximumWidthRequest = max > 0 ? max : double.PositiveInfinity;
+            Body.HorizontalOptions = max > 0 ? LayoutOptions.Center : LayoutOptions.Fill;
+        }
+        bool land = ImmersiveLandscape && width > height;
+        if (land == _land) return;
+        _land = land;
+        Header.IsVisible = !land;
+#if ANDROID
+        SystemBars.Show(!land);
+#endif
+        OnLandscape(land, height);
+    }
+
+    /// <summary>Entrou ou saiu da tela cheia na horizontal (height = altura disponível).</summary>
+    protected virtual void OnLandscape(bool landscape, double height) { }
+
     protected override void OnDisappearing()
     {
+#if ANDROID
+        if (_land) SystemBars.Show(true);
+#endif
         base.OnDisappearing();
         _pollGen++;
         LiveService.Instance.Changed -= OnChanged;

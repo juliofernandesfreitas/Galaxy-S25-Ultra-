@@ -70,10 +70,19 @@ public sealed class Chassis3DView : GraphicsView, IDrawable
 
     float SceneH => BaseH + ChassisScene3D.FooterHeight(_scene.Layers);
 
+    double _maxH = double.PositiveInfinity;
+
+    /// <summary>Altura máxima (tela cheia na horizontal: a cena encolhe para caber e fica centralizada).</summary>
+    public double MaxSceneHeight
+    {
+        get => _maxH;
+        set { _maxH = value; Resize(); }
+    }
+
     void Resize()
     {
-        if (Width <= 0) { HeightRequest = SceneH; return; }
-        double h = Width * SceneH / ChassisScene3D.W;
+        if (Width <= 0) { HeightRequest = Math.Min(SceneH, _maxH); return; }
+        double h = Math.Min(Width * SceneH / ChassisScene3D.W, _maxH);
         if (Math.Abs(HeightRequest - h) > 1) HeightRequest = h;
     }
 

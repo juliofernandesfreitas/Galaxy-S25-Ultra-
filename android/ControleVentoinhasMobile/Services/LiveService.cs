@@ -228,6 +228,7 @@ public sealed class LiveService
         }
         SetState(LinkState.Online, force: true);
         WidgetBridge.OnStatus(s);
+        ProfileShortcuts.OnStatus(s);
         PerfHistory.Add(s);
         try { AlertMonitor.OnStatus(s); } catch { }
     }
