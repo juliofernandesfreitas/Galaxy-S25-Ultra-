@@ -38,10 +38,81 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
         Drawable = this;
         BackgroundColor = Colors.Transparent;
         HeightRequest = 200;
-        StartInteraction += (_, e) => { HoldParent(true); MoveCursor(e.Touches.FirstOrDefault()); };
-        DragInteraction += (_, e) => MoveCursor(e.Touches.FirstOrDefault());
-        EndInteraction += (_, _) => { HoldParent(false); _cursor = null; Scrub?.Invoke(null); Invalidate(); };
-        CancelInteraction += (_, _) => { HoldParent(false); _cursor = null; Scrub?.Invoke(null); Invalidate(); };
+        StartInteraction += (_, e) =>
+        {
+            HoldParent(true);
+            _moved = false;
+            if (e.Touches.Length >= 2) BeginPinch(e.Touches);
+            else { _downX = e.Touches.FirstOrDefault().X; MoveCursor(e.Touches.FirstOrDefault()); }
+        };
+        DragInteraction += (_, e) =>
+        {
+            if (e.Touches.Length >= 2)
+            {
+                if (!_pinching) BeginPinch(e.Touches);
+                Pinch(e.Touches);
+            }
+            else if (!_pinching)
+            {
+                var p = e.Touches.FirstOrDefault();
+                if (Math.Abs(p.X - _downX) > 6) _moved = true;
+                MoveCursor(p);
+            }
+        };
+        EndInteraction += (_, _) => { EndGesture(); };
+        CancelInteraction += (_, _) => { _moved = true; EndGesture(); };
+    }
+
+    // ---------- Zoom: pinça para aproximar (e mover), dois toques para voltar ao todo ----------
+
+    float _z0, _z1 = 1;                // janela visível, em fração do histórico (0 = mais antigo, 1 = agora)
+    bool _pinching, _moved;
+    float _pd0, _pm0, _pz0, _pz1, _downX;
+    long _lastTap;
+
+    public bool Zoomed => _z1 - _z0 < 0.999f;
+
+    void BeginPinch(PointF[] t)
+    {
+        _pinching = true;
+        _moved = true;
+        _pd0 = Math.Max(10, Math.Abs(t[0].X - t[1].X));
+        _pm0 = (t[0].X + t[1].X) / 2;
+        _pz0 = _z0; _pz1 = _z1;
+        if (_cursor != null) { _cursor = null; Scrub?.Invoke(null); }
+    }
+
+    void Pinch(PointF[] t)
+    {
+        if (_plot.Width <= 0) return;
+        float d = Math.Max(10, Math.Abs(t[0].X - t[1].X)), m = (t[0].X + t[1].X) / 2;
+        int n = Count;
+        float minSpan = n > 5 ? Math.Max(4f / (n - 1), 0.02f) : 1;
+        float span0 = _pz1 - _pz0;
+        float span = Math.Clamp(span0 * _pd0 / d, minSpan, 1);
+        // O ponto do histórico que estava sob o meio dos dedos continua sob o meio dos dedos
+        float fm = _pz0 + Math.Clamp((_pm0 - _plot.Left) / _plot.Width, 0, 1) * span0;
+        float z0 = fm - Math.Clamp((m - _plot.Left) / _plot.Width, 0, 1) * span;
+        z0 = Math.Clamp(z0, 0, 1 - span);
+        if (Math.Abs(z0 - _z0) < 1e-5f && Math.Abs(span - (_z1 - _z0)) < 1e-5f) return;
+        _z0 = z0; _z1 = z0 + span;
+        Invalidate();
+    }
+
+    void EndGesture()
+    {
+        HoldParent(false);
+        bool wasPinch = _pinching;
+        _pinching = false;
+        _cursor = null;
+        Scrub?.Invoke(null);
+        if (!wasPinch && !_moved)
+        {
+            long now = Environment.TickCount64;
+            if (now - _lastTap < 350 && Zoomed) { _z0 = 0; _z1 = 1; _lastTap = 0; }   // dois toques: volta ao todo
+            else _lastTap = now;
+        }
+        Invalidate();
     }
 
     /// <summary>Enquanto o dedo está no gráfico, a tela não rola.</summary>
@@ -66,7 +137,7 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
         int n = Count;
         if (n < 2 || _plot.Width <= 0) return;
         float f = Math.Clamp((p.X - _plot.Left) / _plot.Width, 0, 1);
-        int c = (int)Math.Round(f * (n - 1));
+        int c = (int)Math.Round((_z0 + f * (_z1 - _z0)) * (n - 1));
         if (c == _cursor) return; // mesmo ponto: nada a redesenhar
         _cursor = c;
         Scrub?.Invoke(_cursor);
@@ -86,13 +157,19 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
         // Sem LINQ aqui: arrastando o dedo, o gráfico redesenha a cada quadro (120 por segundo)
         var vis = _vis;
         vis.Clear();
+        int n = Count;
+        // Janela visível (zoom), em índices do histórico
+        float ia = _z0 * Math.Max(1, n - 1), ib = _z1 * Math.Max(1, n - 1);
+        if (ib - ia < 1e-3f) ib = ia + 1;
+        int i0v = (int)MathF.Floor(ia), i1v = (int)MathF.Ceiling(ib);
         float lo = float.MaxValue, hi = float.MinValue;
         foreach (var s in Series)
         {
             if (!s.Visible) continue;
             vis.Add(s);
             var vals = s.Values;
-            for (int i = 0; i < vals.Count; i++)
+            int off = n - vals.Count;
+            for (int i = Math.Max(0, i0v - off); i < vals.Count && i + off <= i1v; i++)
                 if (vals[i] is { } v) { if (v < lo) lo = v; if (v > hi) hi = v; }
         }
         bool any = lo <= hi;
@@ -120,7 +197,7 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
             float y = _plot.Bottom - _plot.Height * i / 4f;
             c.Text(AxisText(i, v), r.Left, y - 8, left - 6, 16, Hud.SubText, 10.5f, ControleVentoinhas.HudFont.Mono, -1);
         }
-        c.Text(LeftLabel, _plot.Left, _plot.Bottom + 4, 120, 13, Hud.SubText, 10.5f, ControleVentoinhas.HudFont.Mono, -1);
+        c.Text(Zoomed ? ZoomText() : LeftLabel, _plot.Left, _plot.Bottom + 4, Zoomed ? 220 : 120, 13, Hud.SubText, 10.5f, ControleVentoinhas.HudFont.Mono, -1);
         c.Text(RightLabel, _plot.Right - 120, _plot.Bottom + 4, 120, 13, Hud.SubText, 10.5f, ControleVentoinhas.HudFont.Mono, 1);
 
         float Y(float v) => _plot.Bottom - (Math.Clamp(v, min, max) - min) / (max - min) * _plot.Height;
@@ -128,9 +205,9 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
         if (Threshold is { } t)
             c.Line(_plot.Left, Y(t), _plot.Right, Y(t), DangerLine, 1, Dash);
 
-        int n = Count;
         if (n < 2) return;
-        float X(int i) => _plot.Left + _plot.Width * i / (n - 1);
+        float span = ib - ia;
+        float X(int i) => Math.Clamp(_plot.Left + _plot.Width * (i - ia) / span, _plot.Left, _plot.Right);
 
         foreach (var s in vis)
         {
@@ -140,12 +217,13 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
             if (_xy.Length < vals.Count * 2 + 4) _xy = new float[vals.Count * 2 + 4];
             bool fill = Fill && vis.Count == 1;
             // Cada trecho sem buraco vira uma linha (e, com preenchimento, uma área até o chão)
-            int i0 = 0;
-            while (i0 < vals.Count)
+            // Só a parte visível (com um ponto a mais de cada lado, preso na borda)
+            int i0 = Math.Max(0, i0v - offset), iEnd = Math.Min(vals.Count, i1v - offset + 1);
+            while (i0 < iEnd)
             {
-                while (i0 < vals.Count && vals[i0] == null) i0++;
+                while (i0 < iEnd && vals[i0] == null) i0++;
                 int k = 0, first = i0;
-                while (i0 < vals.Count && vals[i0] is { } v)
+                while (i0 < iEnd && vals[i0] is { } v)
                 {
                     _xy[k++] = X(i0 + offset);
                     _xy[k++] = Y(v);
@@ -163,7 +241,7 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
             }
         }
 
-        if (_cursor is { } cur)
+        if (_cursor is { } cur && cur >= i0v && cur <= i1v)
         {
             float x = X(cur);
             c.Line(x, _plot.Top, x, _plot.Bottom, CursorLine, 1);
@@ -174,6 +252,16 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
                 c.FillCircle(x, Y(v), 4, s.Color.ToRgba());
             }
         }
+    }
+
+    string? _zoomText;
+    float _zoomTextSpan = -1;
+
+    string ZoomText()
+    {
+        float sp = _z1 - _z0;
+        if (sp != _zoomTextSpan) { _zoomTextSpan = sp; _zoomText = $"ZOOM {1 / sp:0.#}× · 2 toques volta"; }
+        return _zoomText!;
     }
 
     static readonly float[] Dash = { 5, 5 };

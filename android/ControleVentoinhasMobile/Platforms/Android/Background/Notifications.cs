@@ -21,12 +21,33 @@ static class Notifications
         {
             Description = "Temperatura alta, ventoinha parada, disco com problema, PC desconectado e fim de sessão",
         });
+        // Um canal por tipo de alerta, cada um com a sua vibração (dá para saber o que é sem olhar)
+        foreach (var (kind, name, pattern) in Kinds)
+        {
+            var ch = new NotificationChannel(ChannelAlerts + "_" + kind, name, kind == "ses" ? NotificationImportance.Default : NotificationImportance.High)
+            {
+                Description = "Vibração própria: " + name.ToLowerInvariant(),
+            };
+            ch.EnableVibration(true);
+            ch.SetVibrationPattern(pattern);
+            nm.CreateNotificationChannel(ch);
+        }
         nm.CreateNotificationChannel(new NotificationChannel(ChannelMonitor, "Monitor em segundo plano", NotificationImportance.Low)
         {
             Description = "Notificação fixa com as temperaturas enquanto o app vigia o PC com a tela desligada",
         });
         _created = true;
     }
+
+    /// <summary>Tipos de alerta: canal, nome e vibração (pausa, vibra, pausa, vibra… em ms).</summary>
+    public static readonly (string Kind, string Name, long[] Pattern)[] Kinds =
+    {
+        ("temp", "Temperatura alta", new long[] { 0, 600, 200, 600, 200, 600 }),      // três longas: urgente
+        ("fan", "Ventoinha parada", new long[] { 0, 150, 100, 150, 100, 150, 100, 150 }), // quatro curtinhas
+        ("off", "PC desconectado", new long[] { 0, 800, 400, 800 }),                  // duas longas e lentas
+        ("disk", "Disco com problema", new long[] { 0, 200, 150, 700 }),              // curta e longa
+        ("ses", "Fim de sessão", new long[] { 0, 120 }),                              // um toque leve
+    };
 
     public static PendingIntent OpenApp(Context ctx)
     {
@@ -35,10 +56,14 @@ static class Notifications
         return PendingIntent.GetActivity(ctx, 0, intent, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent)!;
     }
 
-    public static void Alert(Context ctx, string title, string text, int level)
+    public static void Alert(Context ctx, string title, string text, int level, string kind = "")
     {
         EnsureChannels(ctx);
-        var n = new NotificationCompat.Builder(ctx, ChannelAlerts)
+        int k = Array.FindIndex(Kinds, x => x.Kind == kind);
+        string channel = k >= 0 ? ChannelAlerts + "_" + kind : ChannelAlerts;
+        var b = new NotificationCompat.Builder(ctx, channel);
+        if (k >= 0) b.SetVibrate(Kinds[k].Pattern);   // Android 7 (sem canais) usa direto
+        var n = b
             .SetSmallIcon(Resource.Drawable.ic_stat_fan)
             .SetContentTitle(title)
             .SetContentText(text)

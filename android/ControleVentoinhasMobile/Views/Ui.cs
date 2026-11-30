@@ -11,11 +11,16 @@ namespace ControleVentoinhasMobile.Views;
 public static class Ui
 {
     // Mesmos valores do Theme.cs (modo escuro) da Central do PC
-    public static readonly Color Back = Color.FromArgb("#05080F");
-    public static readonly Color Bar = Color.FromArgb("#080C15");
-    public static readonly Color Surface = Color.FromArgb("#0A0F1A");
-    public static readonly Color Surface2 = Color.FromArgb("#070B14");
-    public static readonly Color Elevated = Color.FromArgb("#0E1624");
+    /// <summary>
+    /// Preto puro (AMOLED): na tela do S25 pixel preto fica apagado (economiza bateria) e as cores do HUD
+    /// ganham mais contraste. Lido ao abrir o app (a troca vale na próxima abertura).
+    /// </summary>
+    public static readonly bool Amoled = Preferences.Default.Get("amoled", true);
+    public static readonly Color Back = Color.FromArgb(Amoled ? "#000000" : "#05080F");
+    public static readonly Color Bar = Color.FromArgb(Amoled ? "#000000" : "#080C15");
+    public static readonly Color Surface = Color.FromArgb(Amoled ? "#05080D" : "#0A0F1A");
+    public static readonly Color Surface2 = Color.FromArgb(Amoled ? "#020305" : "#070B14");
+    public static readonly Color Elevated = Color.FromArgb(Amoled ? "#0A111C" : "#0E1624");
     public static readonly Color Border = Color.FromArgb("#1B293A");
     public static readonly Color HudBorder = Color.FromArgb("#193448");
     public static readonly Color HudGrid = Color.FromArgb("#0C1420");
