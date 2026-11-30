@@ -15,6 +15,10 @@ public class GabinetePage : Panel
 
     readonly ChassisView _chassis = new() { Dock = DockStyle.Fill, Is3D = true };
     readonly LayerBar _views = new();
+    // Como o ar aparece e o que vai escrito no 3D
+    readonly Segmented _airStyle = new(ChassisScene3D.StyleInfo.Select(i => i.Short).ToArray()) { ItemColors = new[] { Theme.Sky, Theme.Teal, Theme.Lime, Theme.Orange } };
+    readonly Toggle _showNames = new() { Checked = true, Tint = Theme.Yellow };
+    readonly Toggle _showRpm = new() { Checked = true, Tint = Theme.Teal };
     readonly Card _scenCard, _fanCard, _loadCard, _simCard, _telCard, _infoCard;
     readonly List<ScenarioItem> _scenarios = new();
     readonly Toggle _filter = new() { Checked = true, Tint = Theme.Teal };
@@ -128,6 +132,13 @@ public class GabinetePage : Panel
         // ----- Meio: o gabinete -----
         _simCard = new Card { Padding = new Padding(14, 12, 14, 12) };
         _simCard.Controls.Add(_chassis);
+        // Estilo do ar + nomes + RPM (quebra em duas linhas se o cartão for estreito)
+        var optsRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, BackColor = Theme.Surface, Padding = new Padding(0, 0, 0, 6) };
+        _airStyle.Margin = new Padding(0, 0, 14, 4);
+        optsRow.Controls.Add(_airStyle);
+        optsRow.Controls.Add(Labeled("Nomes", _showNames));
+        optsRow.Controls.Add(Labeled("RPM", _showRpm));
+        _simCard.Controls.Add(optsRow);
         var viewsRow = new Panel { Dock = DockStyle.Top, Height = _views.Height + 8, BackColor = Theme.Surface };
         viewsRow.Controls.Add(_views);
         _simCard.Controls.Add(viewsRow);
@@ -136,6 +147,21 @@ public class GabinetePage : Panel
         _chassis.Layers = _views.Value;
         _views.Changed += (_, _) => { _chassis.Layers = _views.Value; _cfg.CaseLayers = (int)_views.Value; _save(); };
         _chassis.PartClicked += id => { _selected = id; _chassis.Selected = id; ShowInfo(); };
+        var scene = _chassis.Scene3D!;
+        _airStyle.SelectedIndex = Math.Clamp(cfg.CaseAirStyle, 0, ChassisScene3D.StyleInfo.Length - 1);
+        _showNames.Checked = cfg.CaseShowNames;
+        _showRpm.Checked = cfg.CaseShowFanSpeeds;
+        scene.Style = ChassisScene3D.StyleInfo[_airStyle.SelectedIndex].Style;
+        scene.ShowNames = _showNames.Checked;
+        scene.ShowFanSpeeds = _showRpm.Checked;
+        _airStyle.SelectedIndexChanged += (_, _) =>
+        {
+            if (_airStyle.SelectedIndex < 0) return;
+            scene.Style = ChassisScene3D.StyleInfo[_airStyle.SelectedIndex].Style;
+            _cfg.CaseAirStyle = _airStyle.SelectedIndex; _save(); _chassis.Invalidate();
+        };
+        _showNames.CheckedChanged += (_, _) => { scene.ShowNames = _showNames.Checked; _cfg.CaseShowNames = _showNames.Checked; _save(); _chassis.Invalidate(); };
+        _showRpm.CheckedChanged += (_, _) => { scene.ShowFanSpeeds = _showRpm.Checked; _cfg.CaseShowFanSpeeds = _showRpm.Checked; _save(); _chassis.Invalidate(); };
 
         // ----- Direita: telemetria e inspeção -----
         _telCard = new Card { Padding = new Padding(14, 12, 14, 12) };
@@ -150,6 +176,20 @@ public class GabinetePage : Panel
         Resize += (_, _) => LayoutPage();
         ApplyScenario(0);
         ShowInfo();
+    }
+
+    /// <summary>Chave com o nome do lado (clicar no nome também liga e desliga).</summary>
+    static Control Labeled(string text, Toggle t)
+    {
+        var font = Ui.Semi(9f);
+        int lw = TextRenderer.MeasureText(text, font).Width;
+        var p = new Panel { Height = 32, Width = lw + 8 + t.Width + 2, BackColor = Theme.Surface, Margin = new Padding(0, 0, 14, 4) };
+        var l = new Label { Text = text, AutoSize = false, Font = font, ForeColor = Theme.Text, BackColor = Theme.Surface, Cursor = Cursors.Hand, TextAlign = ContentAlignment.MiddleLeft, Bounds = new Rectangle(0, 0, lw + 4, 32) };
+        l.Click += (_, _) => t.Checked = !t.Checked;
+        t.Location = new Point(lw + 8, (32 - t.Height) / 2);
+        p.Controls.Add(l);
+        p.Controls.Add(t);
+        return p;
     }
 
     void LayoutPage()

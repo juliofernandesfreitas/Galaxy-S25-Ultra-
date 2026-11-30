@@ -7,14 +7,23 @@ namespace ControleVentoinhasMobile.Views;
 /// Gabinete 3D do celular: o mesmo desenho e a mesma física do programa do PC (ChassisScene3D + CaseFluid,
 /// compartilhados). Arrastar para os lados gira o gabinete; tocar numa peça mostra os dados dela.
 /// No celular a grade da física é um pouco maior (25 mm) e há menos fumaça, para não pesar.
+/// Anda no ritmo da tela (120 Hz) pelo <see cref="ViewLoop"/>; a física e a imagem do ar rodam em linhas
+/// separadas, então a tela só desenha. No Android desenha direto no Canvas nativo (<see cref="AndroidHudCanvas"/>).
 /// </summary>
 public sealed class Chassis3DView : GraphicsView, IDrawable
 {
     const float BaseH = 440;
-    readonly ChassisScene3D _scene = new() { CellMm = 25, PuffMax = 1100 };
+    // Ar a 40% da resolução da tela (é macio; a placa de vídeo amplia de graça) e montado com 2 núcleos
+    readonly ChassisScene3D _scene = new()
+    {
+        CellMm = 25, PuffMax = 1100, AirResolution = 0.4f, AirThreads = Math.Clamp(Environment.ProcessorCount / 4, 1, 2),
+    };
     readonly ChassisData _data = new();
     readonly MauiHudCanvas _canvas = new();
-    IDispatcherTimer? _timer;
+#if ANDROID
+    readonly AndroidHudCanvas _native = new();
+#endif
+    readonly ViewLoop _loop;
     float _k = 1, _ox;
     PointF _down, _last;
     bool _dragged;
@@ -27,10 +36,15 @@ public sealed class Chassis3DView : GraphicsView, IDrawable
         Drawable = this;
         BackgroundColor = Colors.Transparent;
         _scene.Layers = (CaseLayer)Math.Clamp(Preferences.Default.Get("caseLayers", (int)CaseLayer.Fluxo), 0, 15);
+        _scene.Style = (AirStyle)Math.Clamp(Preferences.Default.Get("caseAirStyle", 0), 0, ChassisScene3D.StyleInfo.Length - 1);
+        _scene.ShowNames = Preferences.Default.Get("caseShowNames", true);
+        _scene.ShowFanSpeeds = Preferences.Default.Get("caseShowFanSpeeds", true);
         Resize();
         SizeChanged += (_, _) => Resize();
-        Loaded += (_, _) => Start();
-        Unloaded += (_, _) => Stop();
+        // Quadros no ritmo da tela enquanto aparece (começa no Loaded, para no Unloaded, dorme escondido)
+        _loop = new ViewLoop(this, dt => _scene.Step(dt));
+        // Saiu da tela de vez (voltou do Gabinete): para as linhas da física e do ar. Se voltar, elas recomeçam.
+        Unloaded += (_, _) => _scene.Dispose();
         StartInteraction += (_, e) => { _down = _last = e.Touches[0]; _dragged = false; };
         DragInteraction += (_, e) =>
         {
@@ -75,36 +89,64 @@ public sealed class Chassis3DView : GraphicsView, IDrawable
         }
     }
 
-    public void Start()
+    /// <summary>Como o ar aparece (fumaça, feixes, fios, quente e frio). Fica guardado.</summary>
+    public AirStyle AirStyle
     {
-        if (_timer != null) return;
-        _timer = Dispatcher.CreateTimer();
-        _timer.Interval = TimeSpan.FromMilliseconds(33);
-        var last = DateTime.UtcNow;
-        _timer.Tick += (_, _) =>
-        {
-            var now = DateTime.UtcNow;
-            _scene.Step((float)Math.Min(0.1, (now - last).TotalSeconds));
-            last = now;
-            Invalidate();
-        };
-        _timer.Start();
+        get => _scene.Style;
+        set { _scene.Style = value; Preferences.Default.Set("caseAirStyle", (int)value); Invalidate(); }
     }
 
-    public void Stop() { _timer?.Stop(); _timer = null; }
+    /// <summary>Nomes das peças. Fica guardado.</summary>
+    public bool ShowNames
+    {
+        get => _scene.ShowNames;
+        set { _scene.ShowNames = value; Preferences.Default.Set("caseShowNames", value); Invalidate(); }
+    }
+
+    /// <summary>Velocidade (RPM) das ventoinhas. Fica guardado.</summary>
+    public bool ShowFanSpeeds
+    {
+        get => _scene.ShowFanSpeeds;
+        set { _scene.ShowFanSpeeds = value; Preferences.Default.Set("caseShowFanSpeeds", value); Invalidate(); }
+    }
+
+    public void Start() => _loop.Start();
+
+    public void Stop() => _loop.Stop();
 
     public void Update(StatusDto s)
     {
         ChassisView.Fill(_data, s);
-        if (_timer == null) Invalidate();
+        if (!_loop.Running) Invalidate();
     }
 
     public void Draw(ICanvas canvas, RectF r)
     {
+        _loop.OnDraw();
         float h = SceneH;
         float k = r.Width / ChassisScene3D.W;
         if (h * k > r.Height && r.Height > 0) k = r.Height / h;
         _k = k; _ox = r.Left + (r.Width - ChassisScene3D.W * k) / 2;
+#if ANDROID
+        // Direto no Canvas do Android: o MAUI guarda a escala da tela (densidade) só para ele, o Canvas nativo
+        // chega sem escala nenhuma
+        if (canvas is ScalingCanvas sc && sc.ParentCanvas is Microsoft.Maui.Graphics.Platform.PlatformCanvas pc && pc.Canvas is Android.Graphics.Canvas nc)
+        {
+            float dens = sc.GetScale();
+            int save = nc.Save();
+            try
+            {
+                nc.Scale(dens, dens);
+                nc.Translate(_ox, r.Top);
+                nc.Scale(k, k);
+                _native.Begin(nc, k * dens);
+                _scene.Draw(_native, h, _data, ChassisView.Palette);
+                _native.End();
+            }
+            finally { nc.RestoreToCount(save); }
+            return;
+        }
+#endif
         canvas.SaveState();
         canvas.Translate(_ox, r.Top);
         canvas.Scale(k, k);

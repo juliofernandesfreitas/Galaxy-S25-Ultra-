@@ -14,6 +14,9 @@ public sealed class GabinetePage : LivePage
     static readonly CultureInfo Br = new("pt-BR");
     readonly Chassis3DView _view = new();
     readonly FlexLayout _chips = new() { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap, Margin = new Thickness(0, 0, 0, 4) };
+    // Como o ar aparece + nomes e RPM
+    readonly FlexLayout _styleChips = new() { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap, Margin = new Thickness(0, 0, 0, 4) };
+    readonly List<Button> _styleButtons = new();
     readonly Label _sum = new() { FontFamily = Ui.FontMono, FontSize = 14, TextColor = Ui.Text };
     readonly Label _infoTitle = new() { FontFamily = Ui.FontHudBold, FontSize = 17, TextColor = Ui.Accent };
     readonly Label _info = Ui.Sub("", 14);
@@ -21,7 +24,7 @@ public sealed class GabinetePage : LivePage
 
     public GabinetePage() : base("Gabinete", "Menu")
     {
-        Body.Add(Ui.Sub("Arraste para os lados para girar. Toque numa peça para ver os dados. Camadas ligam juntas.", 14));
+        Body.Add(Ui.Sub("Arraste para os lados para girar. Toque numa peça para ver os dados. Camadas ligam juntas; embaixo, o jeito de mostrar o ar e o que vai escrito.", 14));
         Body.Add(new ContentView { HeightRequest = 10 });
         for (int i = 0; i < ChassisScene3D.LayerInfo.Length; i++)
         {
@@ -37,6 +40,26 @@ public sealed class GabinetePage : LivePage
             _chips.Add(b);
         }
         Body.Add(_chips);
+        for (int i = 0; i < ChassisScene3D.StyleInfo.Length; i++)
+        {
+            var style = ChassisScene3D.StyleInfo[i].Style;
+            var b = SmallChip(ChassisScene3D.StyleInfo[i].Short, _view.AirStyle == style, Ui.Teal);
+            b.Clicked += (_, _) =>
+            {
+                _view.AirStyle = style;
+                try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch { }
+                for (int k = 0; k < _styleButtons.Count; k++) Paint(_styleButtons[k], ChassisScene3D.StyleInfo[k].Style == style, Ui.Teal);
+            };
+            _styleButtons.Add(b);
+            _styleChips.Add(b);
+        }
+        var names = SmallChip("Nomes", _view.ShowNames, Ui.Yellow);
+        names.Clicked += (_, _) => { _view.ShowNames = !_view.ShowNames; Paint(names, _view.ShowNames, Ui.Yellow); };
+        var rpm = SmallChip("RPM", _view.ShowFanSpeeds, Ui.Yellow);
+        rpm.Clicked += (_, _) => { _view.ShowFanSpeeds = !_view.ShowFanSpeeds; Paint(rpm, _view.ShowFanSpeeds, Ui.Yellow); };
+        _styleChips.Add(names);
+        _styleChips.Add(rpm);
+        Body.Add(_styleChips);
         Body.Add(Ui.Card(_view, 4));
         Body.Add(Ui.Section("Resumo do ar", Ui.Teal));
         Body.Add(Ui.Card(_sum, 14, Ui.Teal));
@@ -44,6 +67,23 @@ public sealed class GabinetePage : LivePage
         Body.Add(Ui.Card(new VerticalStackLayout { Spacing = 6, Children = { _infoTitle, _info } }, 14));
         _view.PartClicked += id => { _selected = id; ShowInfo(); };
         ShowInfo();
+    }
+
+    static Button SmallChip(string text, bool on, Color color)
+    {
+        var b = Ui.Chip(text, on);
+        b.FontSize = 12.5; b.Padding = new Thickness(10, 4); b.MinimumHeightRequest = 34;
+        Paint(b, on, color);
+        return b;
+    }
+
+    /// <summary>Chip aceso na cor da opção (azul-esverdeado = estilo do ar, amarelo = o que vai escrito).</summary>
+    static void Paint(Button b, bool on, Color color)
+    {
+        Ui.StyleChip(b, on);
+        if (!on) return;
+        b.BackgroundColor = color;
+        b.BorderColor = color;
     }
 
     protected override void Render(StatusDto s)

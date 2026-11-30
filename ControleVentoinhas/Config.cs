@@ -215,6 +215,12 @@ public class AppConfig
     public int ChassisView { get; set; }
     /// <summary>Camadas ligadas no gabinete 3D (1 fluxo, 2 térmico, 4 pressão, 8 CFM).</summary>
     public int CaseLayers { get; set; } = 1;
+    /// <summary>Como o ar aparece no gabinete 3D: 0 fumaça, 1 feixes de luz, 2 fios de corrente, 3 quente e frio.</summary>
+    public int CaseAirStyle { get; set; }
+    /// <summary>Nomes das peças no gabinete 3D.</summary>
+    public bool CaseShowNames { get; set; } = true;
+    /// <summary>Velocidade (RPM) das ventoinhas no gabinete 3D.</summary>
+    public bool CaseShowFanSpeeds { get; set; } = true;
     public int ChartMinutes { get; set; } = 5;
     /// <summary>Nome, gráfico e aviso de cada sensor de temperatura (id do sensor → preferências).</summary>
     public Dictionary<string, SensorPrefs> Sensors { get; set; } = new();

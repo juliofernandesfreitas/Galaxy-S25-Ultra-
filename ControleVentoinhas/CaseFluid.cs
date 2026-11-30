@@ -56,6 +56,10 @@ public sealed class CaseFluid
     /// <summary>Maior divergência que sobrou depois da projeção (1/s): mostra que a massa está sendo conservada.</summary>
     public float MaxDivergence { get; private set; }
     public float SimTime { get; private set; }
+    /// <summary>Maior velocidade do ar na grade no último passo (mm/s): limita o tamanho do passo (CFL).</summary>
+    public float MaxSpeed { get; private set; } = 1;
+    /// <summary>Menor lado de célula (mm).</summary>
+    public float MinCell => Math.Min(HX, Math.Min(HY, HZ));
     /// <summary>Entradas de ar (posição, vazão em mm³/s, se é fresta) para soltar partículas.</summary>
     public IReadOnlyList<(Vector3 pos, float flux, bool leak)> Inlets => _inlets;
     string _key = "", _geo = "";
@@ -97,6 +101,7 @@ public sealed class CaseFluid
         Array.Clear(_fu); Array.Clear(_fv); Array.Clear(_fw);
         Array.Clear(_solid); Array.Clear(_heat); Array.Clear(_inflowCell);
         _swirl.Clear();
+        _assigned.Clear();
         Array.Fill(_drag, Vector3.Zero);
         _inlets.Clear();
 
@@ -126,7 +131,7 @@ public sealed class CaseFluid
             _fv[IV(i, j, k)] = j == 0 || j == NY || _solid[C(i, j - 1, k)] != 0 || _solid[C(i, j, k)] != 0;
         for (int k = 0; k <= NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
             _fw[IW(i, j, k)] = k == 0 || k == NZ || _solid[C(i, j, k - 1)] != 0 || _solid[C(i, j, k)] != 0;
-        if (first) { Array.Clear(_u); Array.Clear(_v); Array.Clear(_w); Array.Fill(_t, Ambient); }
+        if (first) { Array.Clear(_u); Array.Clear(_v); Array.Clear(_w); Array.Clear(_q); Array.Fill(_t, Ambient); }
         else
         {
             // Faces que deixaram de ser impostas voltam a ser livres com o valor que tinham; as paredes ficam em 0
@@ -154,8 +159,8 @@ public sealed class CaseFluid
             bool atMax = f.Side is CaseSide.Frente or CaseSide.Topo;      // face no lado "+" da grade
             // Entrando: velocidade para dentro. Saindo: para fora.
             float sign = f.Intake ? (atMax ? -1 : 1) : (atMax ? 1 : -1);
-            SetFaces(faces, flux, sign, f.Intake, false, f.Intake ? null : outlets);
-            if (f.Intake) inFlux += flux; else outFlux += flux;
+            float applied = SetFaces(faces, flux, sign, f.Intake, false, f.Intake ? null : outlets);
+            if (f.Intake) inFlux += applied; else outFlux += applied;
             if (f.Intake)
             {
                 float vAx = flux / (MathF.PI * (r * r - hub * hub));
@@ -181,16 +186,18 @@ public sealed class CaseFluid
                 RectY(NY, 360, 415, 10, 190),    // topo aberto na frente
                 RectY(0, 240, 316, 152, 196),    // furos do chão
             };
+            float applied = 0;
             for (int n = 0; n < regions.Length; n++)
             {
                 bool atMax = n == 2;
                 float sign = inward ? (atMax ? -1 : 1) : (atMax ? 1 : -1);
-                SetFaces(regions[n], total * g[n].share, sign, inward, true, inward ? null : outlets);
+                applied += SetFaces(regions[n], total * g[n].share, sign, inward, true, inward ? null : outlets);
             }
-            if (inward) inFlux += total; else outFlux += total;
+            if (inward) inFlux += applied; else outFlux += applied;
         }
-        // Massa: o que entra tem que sair (acerta a sobra de arredondamento nas saídas)
-        _qScale = outFlux > 0 ? inFlux / outFlux : 1;
+        // Massa: o que entra tem que sair (acerta a sobra de arredondamento nas saídas). Conta só o que foi
+        // de fato colocado na grade (face encostada em peça ou já usada por outra entrada não conta).
+        _qScale = outFlux > 0 && inFlux > 0 ? inFlux / outFlux : 1;
         foreach (var (comp, idx, _) in outlets)
             if (comp == 0) _u[idx] *= _qScale; else _v[idx] *= _qScale;
 
@@ -199,7 +206,7 @@ public sealed class CaseFluid
         {
             float flux = Math.Clamp(62f * cr / 1500f, 0, 90) * MmPerCfm;          // ventoinha de 120 mm de cooler: ~62 CFM a 1500 RPM
             int iPlane = (int)MathF.Round(186.5f / HX);
-            SetFaces(DiskX(iPlane, 330, 71, 15, 56), flux, -1, false, false, null, internalFan: true);
+            SetFaces(DiskX(iPlane, 330, 71, 15, 56), flux, -1, false, false, null);
             AddSwirl(0, iPlane - 1, 330, 71, 56, flux / (MathF.PI * (56 * 56 - 15 * 15)));
         }
         if (hasGpu && gpuFanRpm is float gr && gr > 50)
@@ -208,10 +215,13 @@ public sealed class CaseFluid
             int jPlane = (int)MathF.Round(197 / HY);
             foreach (var gx in new[] { 70f, 175f })
             {
-                SetFaces(DiskY(jPlane, gx, 63, 10, 38), flux, 1, false, false, null, internalFan: true);
+                SetFaces(DiskY(jPlane, gx, 63, 10, 38), flux, 1, false, false, null);
                 AddSwirl(1, jPlane, gx, 63, 38, flux / (MathF.PI * (38 * 38 - 10 * 10)));
             }
         }
+
+        // Matriz da pressão só depois de marcar todas as faces impostas (paredes, ventoinhas, frestas)
+        BuildPressureMatrix();
 
         // Calor: CPU no cooler, GPU no dissipador; o resto (placa, VRM, memórias, HD) perto de cada peça
         Heat(124, 255, 12, 174, 405, 131, cpuW);
@@ -357,17 +367,22 @@ public sealed class CaseFluid
         return l;
     }
 
-    /// <summary>Impõe a vazão (mm³/s) dividida igualmente pelas faces livres do disco.</summary>
-    void SetFaces(List<(int comp, int idx, float area, Vector3 at)> faces, float flux, float sign, bool inlet, bool leak,
-        List<(int comp, int idx, float sign)>? outlets, bool internalFan = false)
+    readonly HashSet<long> _assigned = new();
+
+    /// <summary>Impõe a vazão (mm³/s) dividida igualmente pelas faces livres do disco. Devolve a vazão colocada.</summary>
+    float SetFaces(List<(int comp, int idx, float area, Vector3 at)> faces, float flux, float sign, bool inlet, bool leak,
+        List<(int comp, int idx, float sign)>? outlets)
     {
-        // Numa face de borda encostada numa peça sólida o ar não passa
-        var ok = faces.Where(f => internalFan || !TouchesSolid(f.comp, f.idx)).ToList();
-        if (ok.Count == 0) return;
+        // Numa face encostada numa peça sólida o ar não passa (uma ventoinha não tira ar de dentro de uma peça:
+        // isso criaria ar do nada e a pressão não fecharia). Face já usada por outra entrada/saída também não.
+        // A vazão total fica nas faces que sobram.
+        var ok = faces.Where(f => !TouchesSolid(f.comp, f.idx) && !_assigned.Contains(((long)f.comp << 32) | (uint)f.idx)).ToList();
+        if (ok.Count == 0) return 0;
         float area = ok.Sum(f => f.area);
         float vel = flux / area * sign;
         foreach (var f in ok)
         {
+            _assigned.Add(((long)f.comp << 32) | (uint)f.idx);
             if (f.comp == 0) { _u[f.idx] = vel; _fu[f.idx] = true; } else { _v[f.idx] = vel; _fv[f.idx] = true; }
             outlets?.Add((f.comp, f.idx, sign));
             if (inlet)
@@ -377,6 +392,7 @@ public sealed class CaseFluid
                 if (cell >= 0) _inflowCell[cell] = true;
             }
         }
+        return flux;
     }
 
     bool TouchesSolid(int comp, int idx)
@@ -501,6 +517,7 @@ public sealed class CaseFluid
         for (int f = 0; f < _u.Length; f++) vmax = Math.Max(vmax, Math.Abs(_u[f]));
         for (int f = 0; f < _v.Length; f++) vmax = Math.Max(vmax, Math.Abs(_v[f]));
         for (int f = 0; f < _w.Length; f++) vmax = Math.Max(vmax, Math.Abs(_w[f]));
+        MaxSpeed = vmax;
         int sub = Math.Max(1, (int)MathF.Ceiling(vmax * dt / Math.Min(HX, Math.Min(HY, HZ)) / 0.45f));
         float h = dt / sub;
         float k0 = h / (Rho * Cp * HX * HY * HZ * 1e-9f);   // °C por W·s numa célula
@@ -651,31 +668,172 @@ public sealed class CaseFluid
         return (lo, hi);
     }
 
+    // ---------------- Pressão (projeção) ----------------
+    // Sistema A·q = −div(u*): A = laplaciano só pelas faces livres (paredes e peças não deixam o ar passar).
+    // Resolvido por gradiente conjugado com pré-condicionador MIC(0) até a divergência ficar ~0 (massa conservada
+    // de verdade em todo passo), começando da pressão do passo anterior (converge em poucas voltas).
+    float[] _adiag = Array.Empty<float>(), _ax = Array.Empty<float>(), _ay = Array.Empty<float>(), _az = Array.Empty<float>(), _prec = Array.Empty<float>();
+    float[] _pr = Array.Empty<float>(), _pz = Array.Empty<float>(), _ps = Array.Empty<float>(), _pb = Array.Empty<float>();
+    /// <summary>Voltas do gradiente conjugado no último passo.</summary>
+    public int PressureIterations { get; private set; }
+
+    void BuildPressureMatrix()
+    {
+        int n = NX * NY * NZ;
+        if (_adiag.Length != n)
+        {
+            _adiag = new float[n]; _ax = new float[n]; _ay = new float[n]; _az = new float[n]; _prec = new float[n];
+            _pr = new float[n]; _pz = new float[n]; _ps = new float[n]; _pb = new float[n];
+        }
+        float ix2 = 1 / (HX * HX), iy2 = 1 / (HY * HY), iz2 = 1 / (HZ * HZ);
+        for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
+        {
+            int c = C(i, j, k);
+            _adiag[c] = _ax[c] = _ay[c] = _az[c] = 0;
+            if (_solid[c] != 0) continue;
+            float d = 0;
+            if (!_fu[IU(i, j, k)]) d += ix2; if (!_fu[IU(i + 1, j, k)]) d += ix2;
+            if (!_fv[IV(i, j, k)]) d += iy2; if (!_fv[IV(i, j + 1, k)]) d += iy2;
+            if (!_fw[IW(i, j, k)]) d += iz2; if (!_fw[IW(i, j, k + 1)]) d += iz2;
+            _adiag[c] = d;
+            if (i < NX - 1 && !_fu[IU(i + 1, j, k)]) _ax[c] = -ix2;
+            if (j < NY - 1 && !_fv[IV(i, j + 1, k)]) _ay[c] = -iy2;
+            if (k < NZ - 1 && !_fw[IW(i, j, k + 1)]) _az[c] = -iz2;
+        }
+        // MIC(0) (Bridson): fatoração incompleta modificada
+        const float tau = 0.97f, safety = 0.25f;
+        int sx = 1, sy = NX, sz = NX * NY;
+        for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
+        {
+            int c = C(i, j, k);
+            _prec[c] = 0;
+            float ad = _adiag[c];
+            if (ad <= 0) continue;
+            float e = ad;
+            if (i > 0) { int m = c - sx; float a = _ax[m] * _prec[m]; e -= a * a + tau * _ax[m] * (_ay[m] + _az[m]) * _prec[m] * _prec[m]; }
+            if (j > 0) { int m = c - sy; float a = _ay[m] * _prec[m]; e -= a * a + tau * _ay[m] * (_ax[m] + _az[m]) * _prec[m] * _prec[m]; }
+            if (k > 0) { int m = c - sz; float a = _az[m] * _prec[m]; e -= a * a + tau * _az[m] * (_ax[m] + _ay[m]) * _prec[m] * _prec[m]; }
+            if (e < safety * ad) e = ad;
+            _prec[c] = 1 / MathF.Sqrt(e);
+        }
+    }
+
+    void ApplyA(float[] x, float[] y)
+    {
+        int sx = 1, sy = NX, sz = NX * NY;
+        for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
+        {
+            int c = C(i, j, k);
+            if (_adiag[c] <= 0) { y[c] = 0; continue; }
+            float v = _adiag[c] * x[c];
+            if (i < NX - 1) v += _ax[c] * x[c + sx]; if (i > 0) v += _ax[c - sx] * x[c - sx];
+            if (j < NY - 1) v += _ay[c] * x[c + sy]; if (j > 0) v += _ay[c - sy] * x[c - sy];
+            if (k < NZ - 1) v += _az[c] * x[c + sz]; if (k > 0) v += _az[c - sz] * x[c - sz];
+            y[c] = v;
+        }
+    }
+
+    void ApplyPrecon(float[] r, float[] z)
+    {
+        int sx = 1, sy = NX, sz = NX * NY, n = _adiag.Length;
+        // L·q = r (q guardado em z)
+        for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
+        {
+            int c = C(i, j, k);
+            if (_adiag[c] <= 0) { z[c] = 0; continue; }
+            float t = r[c];
+            if (i > 0) { int m = c - sx; t -= _ax[m] * _prec[m] * z[m]; }
+            if (j > 0) { int m = c - sy; t -= _ay[m] * _prec[m] * z[m]; }
+            if (k > 0) { int m = c - sz; t -= _az[m] * _prec[m] * z[m]; }
+            z[c] = t * _prec[c];
+        }
+        // Lᵀ·z = q
+        for (int k = NZ - 1; k >= 0; k--) for (int j = NY - 1; j >= 0; j--) for (int i = NX - 1; i >= 0; i--)
+        {
+            int c = C(i, j, k);
+            if (_adiag[c] <= 0) continue;
+            float t = z[c];
+            if (i < NX - 1) t -= _ax[c] * _prec[c] * z[c + sx];
+            if (j < NY - 1) t -= _ay[c] * _prec[c] * z[c + sy];
+            if (k < NZ - 1) t -= _az[c] * _prec[c] * z[c + sz];
+            z[c] = t * _prec[c];
+        }
+    }
+
+    double Dot(float[] a, float[] b)
+    {
+        double s = 0;
+        for (int c = 0; c < a.Length; c++) s += a[c] * b[c];
+        return s;
+    }
+
+    static float MaxAbs(float[] a)
+    {
+        float m = 0;
+        for (int c = 0; c < a.Length; c++) { float v = MathF.Abs(a[c]); if (v > m) m = v; }
+        return m;
+    }
+
+    /// <summary>Divergência que pode sobrar depois da projeção (1/s). Abaixo disso o ar é considerado incompressível.</summary>
+    public float Tolerance { get; set; } = 0.004f;
+
     void Project(float dt)
     {
-        float ix2 = 1 / (HX * HX), iy2 = 1 / (HY * HY), iz2 = 1 / (HZ * HZ);
-        const float omega = 1.7f;
-        Array.Clear(_q);
-        for (int it = 0; it < Iterations; it++)
+        if (_adiag.Length != _t.Length) BuildPressureMatrix();
+        // b = −div(u*) nas células de ar (média tirada: o sistema só tem solução se o que entra = o que sai)
+        double mean = 0; int nf = 0;
+        for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
         {
-            for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
+            int c = C(i, j, k);
+            if (_adiag[c] <= 0) { _pb[c] = 0; continue; }
+            float div = (_u[IU(i + 1, j, k)] - _u[IU(i, j, k)]) / HX + (_v[IV(i, j + 1, k)] - _v[IV(i, j, k)]) / HY + (_w[IW(i, j, k + 1)] - _w[IW(i, j, k)]) / HZ;
+            _pb[c] = -div; mean += -div; nf++;
+        }
+        if (nf > 0)
+        {
+            float m = (float)(mean / nf);
+            for (int c = 0; c < _pb.Length; c++) if (_adiag[c] > 0) _pb[c] -= m;
+        }
+        // r = b − A·q (q do passo anterior)
+        ApplyA(_q, _pz);
+        for (int c = 0; c < _pr.Length; c++) _pr[c] = _pb[c] - _pz[c];
+        int it = 0;
+        if (MaxAbs(_pr) > Tolerance)
+        {
+            ApplyPrecon(_pr, _pz);
+            Array.Copy(_pz, _ps, _ps.Length);
+            double sigma = Dot(_pz, _pr);
+            for (it = 1; it <= Iterations; it++)
             {
-                int c = C(i, j, k);
-                if (_solid[c] != 0) continue;
-                int fl = IU(i, j, k), fr = IU(i + 1, j, k), fd = IV(i, j, k), fu = IV(i, j + 1, k), fb = IW(i, j, k), ff = IW(i, j, k + 1);
-                float div = (_u[fr] - _u[fl]) / HX + (_v[fu] - _v[fd]) / HY + (_w[ff] - _w[fb]) / HZ;
-                // Correção da pressão nesta célula (Gauss-Seidel com sobre-relaxação), mexendo só nas faces livres
-                float diag = 0;
-                if (!_fu[fl]) diag += ix2; if (!_fu[fr]) diag += ix2;
-                if (!_fv[fd]) diag += iy2; if (!_fv[fu]) diag += iy2;
-                if (!_fw[fb]) diag += iz2; if (!_fw[ff]) diag += iz2;
-                if (diag <= 0) continue;
-                float dq = -omega * div / diag;
-                _q[c] += dq;
-                if (!_fu[fl]) _u[fl] -= dq / HX; if (!_fu[fr]) _u[fr] += dq / HX;
-                if (!_fv[fd]) _v[fd] -= dq / HY; if (!_fv[fu]) _v[fu] += dq / HY;
-                if (!_fw[fb]) _w[fb] -= dq / HZ; if (!_fw[ff]) _w[ff] += dq / HZ;
+                ApplyA(_ps, _pz);
+                double den = Dot(_pz, _ps);
+                if (Math.Abs(den) < 1e-30) break;
+                float alpha = (float)(sigma / den);
+                for (int c = 0; c < _q.Length; c++) { _q[c] += alpha * _ps[c]; _pr[c] -= alpha * _pz[c]; }
+                if (MaxAbs(_pr) <= Tolerance) break;
+                ApplyPrecon(_pr, _pz);
+                double sNew = Dot(_pz, _pr);
+                float beta = (float)(sNew / sigma);
+                sigma = sNew;
+                for (int c = 0; c < _ps.Length; c++) _ps[c] = _pz[c] + beta * _ps[c];
             }
+        }
+        PressureIterations = it;
+        // u = u* − ∇q nas faces livres (entre duas células de ar)
+        for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 1; i < NX; i++)
+        {
+            int f = IU(i, j, k); if (_fu[f]) continue;
+            _u[f] -= (_q[C(i, j, k)] - _q[C(i - 1, j, k)]) / HX;
+        }
+        for (int k = 0; k < NZ; k++) for (int j = 1; j < NY; j++) for (int i = 0; i < NX; i++)
+        {
+            int f = IV(i, j, k); if (_fv[f]) continue;
+            _v[f] -= (_q[C(i, j, k)] - _q[C(i, j - 1, k)]) / HY;
+        }
+        for (int k = 1; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
+        {
+            int f = IW(i, j, k); if (_fw[f]) continue;
+            _w[f] -= (_q[C(i, j, k)] - _q[C(i, j, k - 1)]) / HZ;
         }
         // Resto da divergência (deve ficar perto de zero)
         float maxDiv = 0;
@@ -689,8 +847,8 @@ public sealed class CaseFluid
         _pScale = Rho * 1e-6f / dt;   // q (mm²/s) → Pa
     }
     float _pScale = 1;
-    /// <summary>Voltas do cálculo da pressão por passo (mais = mais exato e mais lento).</summary>
-    public int Iterations { get; set; } = 30;
+    /// <summary>Máximo de voltas do gradiente conjugado por passo.</summary>
+    public int Iterations { get; set; } = 120;
 
     Vector3 Back(Vector3 p, float dt)
     {
