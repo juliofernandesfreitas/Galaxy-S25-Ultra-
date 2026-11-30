@@ -51,17 +51,21 @@ public sealed class SmoothValue
 {
     readonly Action<float> _apply;
     readonly float _smooth, _eps;
+    readonly VisualElement? _owner;
     float _value = float.NaN, _target, _vel;
     IDisposable? _sub;
 
     /// <param name="apply">Recebe o valor de cada quadro (redesenhar, mudar a barra...).</param>
     /// <param name="smoothTime">Quanto tempo leva para chegar perto (s). 0,16 s ≈ chega em meio segundo.</param>
     /// <param name="epsilon">Diferença que já conta como "chegou".</param>
-    public SmoothValue(Action<float> apply, float smoothTime = 0.16f, float epsilon = 0.0005f)
+    /// <param name="owner">View que se mexe: enquanto anda, ela pede taxa alta à tela (Android 15+), senão o
+    /// sistema pode achar que uma barra pequena se mexendo não precisa de 120 Hz.</param>
+    public SmoothValue(Action<float> apply, float smoothTime = 0.16f, float epsilon = 0.0005f, VisualElement? owner = null)
     {
         _apply = apply;
         _smooth = Math.Max(0.01f, smoothTime);
         _eps = epsilon;
+        _owner = owner;
     }
 
     public float Value => float.IsNaN(_value) ? _target : _value;
@@ -74,14 +78,17 @@ public sealed class SmoothValue
         if (float.IsNaN(_value)) { Jump(target); return; }
         if (target == _target && _sub == null) return;
         _target = target;
-        _sub ??= FrameClock.Subscribe(Tick);
+        if (_sub == null)
+        {
+            _sub = FrameClock.Subscribe(Tick);
+            Vote(true);
+        }
     }
 
     /// <summary>Vai direto para o valor, sem animar.</summary>
     public void Jump(float target)
     {
-        _sub?.Dispose();
-        _sub = null;
+        Stop();
         _value = _target = target;
         _vel = 0;
         _apply(target);
@@ -99,10 +106,22 @@ public sealed class SmoothValue
         {
             _value = _target;
             _vel = 0;
-            _sub?.Dispose();
-            _sub = null;
+            Stop();
         }
         _apply(_value);
+    }
+
+    void Stop()
+    {
+        if (_sub == null) return;
+        _sub.Dispose();
+        _sub = null;
+        Vote(false);
+    }
+
+    void Vote(bool on)
+    {
+        if (_owner != null) HighFrameRate.SetAnimating(_owner, on);
     }
 }
 
@@ -114,7 +133,7 @@ public static class SmoothBars
     /// <summary>Leva a barra até <paramref name="progress"/> (0 a 1) com suavidade.</summary>
     public static void SetSmooth(this ProgressBar bar, double progress)
     {
-        var v = Values.GetValue(bar, b => new SmoothValue(p => b.Progress = p, 0.14f, 0.0008f));
+        var v = Values.GetValue(bar, b => new SmoothValue(p => b.Progress = p, 0.14f, 0.0008f, b));
         v.Set((float)Math.Clamp(progress, 0, 1));
     }
 }

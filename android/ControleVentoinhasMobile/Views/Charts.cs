@@ -1,5 +1,4 @@
 using Microsoft.Maui.Graphics;
-using Font = Microsoft.Maui.Graphics.Font;
 
 namespace ControleVentoinhasMobile.Views;
 
@@ -19,7 +18,7 @@ public sealed class ChartSeries
 /// Gráfico de linhas no estilo do PC: grade discreta, eixo Y com 5 marcas, "-N min" e "agora".
 /// Arrastar o dedo mostra os valores daquele instante (evento <see cref="Scrub"/>).
 /// </summary>
-public sealed class LineChart : GraphicsView, IDrawable
+public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
 {
     public List<ChartSeries> Series { get; private set; } = new();
     public float? FixedMin { get; set; }
@@ -74,7 +73,13 @@ public sealed class LineChart : GraphicsView, IDrawable
         Invalidate();
     }
 
-    public void Draw(ICanvas canvas, RectF r)
+    public void Draw(ICanvas canvas, RectF r) => Hud.Draw(canvas, r, this);
+
+    /// <summary>
+    /// Desenho direto no Canvas do Android (<see cref="Hud"/>): arrastando o dedo o gráfico redesenha a cada
+    /// quadro, e pelo MAUI cada texto virava um StaticLayout e cada linha um caminho Java novo.
+    /// </summary>
+    public void DrawHud(ControleVentoinhas.IHudCanvas c, RectF r)
     {
         const float left = 40, bottom = 22, top = 6, right = 6;
         _plot = new RectF(r.Left + left, r.Top + top, r.Width - left - right, r.Height - top - bottom);
@@ -101,31 +106,27 @@ public sealed class LineChart : GraphicsView, IDrawable
         if (FixedMin == null) min = MathF.Floor(min / step) * step;
         if (FixedMax == null) max = min + step * 4;
 
-        canvas.Font = MonoFont;
-        canvas.FontSize = 10.5f;
+        // Grade (as 5 linhas numa chamada só) e números do eixo
+        var grid = _gridSegs;
+        for (int i = 0; i <= 4; i++)
+        {
+            float y = _plot.Bottom - _plot.Height * i / 4f;
+            grid[i * 4] = _plot.Left; grid[i * 4 + 1] = y; grid[i * 4 + 2] = _plot.Right; grid[i * 4 + 3] = y;
+        }
+        c.Lines(grid, Hud.Grid, 1);
         for (int i = 0; i <= 4; i++)
         {
             float v = min + (max - min) * i / 4f;
             float y = _plot.Bottom - _plot.Height * i / 4f;
-            canvas.StrokeColor = Ui.HudGrid;
-            canvas.StrokeSize = 1;
-            canvas.DrawLine(_plot.Left, y, _plot.Right, y);
-            canvas.FontColor = Ui.SubText;
-            canvas.DrawString(AxisText(i, v), r.Left, y - 8, left - 6, 16, HorizontalAlignment.Left, VerticalAlignment.Center);
+            c.Text(AxisText(i, v), r.Left, y - 8, left - 6, 16, Hud.SubText, 10.5f, ControleVentoinhas.HudFont.Mono, -1);
         }
-        canvas.FontColor = Ui.SubText;
-        canvas.DrawString(LeftLabel, _plot.Left, _plot.Bottom + 4, 120, 16, HorizontalAlignment.Left, VerticalAlignment.Top);
-        canvas.DrawString(RightLabel, _plot.Right - 120, _plot.Bottom + 4, 120, 16, HorizontalAlignment.Right, VerticalAlignment.Top);
+        c.Text(LeftLabel, _plot.Left, _plot.Bottom + 4, 120, 13, Hud.SubText, 10.5f, ControleVentoinhas.HudFont.Mono, -1);
+        c.Text(RightLabel, _plot.Right - 120, _plot.Bottom + 4, 120, 13, Hud.SubText, 10.5f, ControleVentoinhas.HudFont.Mono, 1);
 
         float Y(float v) => _plot.Bottom - (Math.Clamp(v, min, max) - min) / (max - min) * _plot.Height;
 
         if (Threshold is { } t)
-        {
-            canvas.StrokeColor = DangerLine;
-            canvas.StrokeDashPattern = Dash;
-            canvas.DrawLine(_plot.Left, Y(t), _plot.Right, Y(t));
-            canvas.StrokeDashPattern = null;
-        }
+            c.Line(_plot.Left, Y(t), _plot.Right, Y(t), DangerLine, 1, Dash);
 
         int n = Count;
         if (n < 2) return;
@@ -133,53 +134,53 @@ public sealed class LineChart : GraphicsView, IDrawable
 
         foreach (var s in vis)
         {
-            var path = new PathF();
-            bool open = false;
-            int first = -1, lastIdx = -1;
-            int offset = n - s.Values.Count;
-            for (int i = 0; i < s.Values.Count; i++)
+            var col = s.Color.ToRgba();
+            var vals = s.Values;
+            int offset = n - vals.Count;
+            if (_xy.Length < vals.Count * 2 + 4) _xy = new float[vals.Count * 2 + 4];
+            bool fill = Fill && vis.Count == 1;
+            // Cada trecho sem buraco vira uma linha (e, com preenchimento, uma área até o chão)
+            int i0 = 0;
+            while (i0 < vals.Count)
             {
-                if (s.Values[i] is not { } v) { open = false; continue; }
-                float x = X(i + offset), y = Y(v);
-                if (!open) { path.MoveTo(x, y); open = true; if (first < 0) first = i + offset; }
-                else path.LineTo(x, y);
-                lastIdx = i + offset;
+                while (i0 < vals.Count && vals[i0] == null) i0++;
+                int k = 0, first = i0;
+                while (i0 < vals.Count && vals[i0] is { } v)
+                {
+                    _xy[k++] = X(i0 + offset);
+                    _xy[k++] = Y(v);
+                    i0++;
+                }
+                if (k == 0) break;
+                if (k == 2) continue; // ponto solto: sem linha (igual antes)
+                if (fill)
+                {
+                    _xy[k] = X(i0 - 1 + offset); _xy[k + 1] = _plot.Bottom;
+                    _xy[k + 2] = X(first + offset); _xy[k + 3] = _plot.Bottom;
+                    c.FillPoly(_xy.AsSpan(0, k + 4), col.Alpha(0.14f));
+                }
+                c.Polyline(_xy.AsSpan(0, k), col, 2, false);
             }
-            if (Fill && vis.Count == 1 && first >= 0)
-            {
-                var fill = new PathF(path);
-                fill.LineTo(X(lastIdx), _plot.Bottom);
-                fill.LineTo(X(first), _plot.Bottom);
-                fill.Close();
-                canvas.FillColor = s.Color.WithAlpha(0.14f);
-                canvas.FillPath(fill);
-            }
-            canvas.StrokeColor = s.Color;
-            canvas.StrokeSize = 2;
-            canvas.StrokeLineJoin = LineJoin.Round;
-            canvas.DrawPath(path);
         }
 
-        if (_cursor is { } c)
+        if (_cursor is { } cur)
         {
-            float x = X(c);
-            canvas.StrokeColor = CursorLine;
-            canvas.StrokeSize = 1;
-            canvas.DrawLine(x, _plot.Top, x, _plot.Bottom);
+            float x = X(cur);
+            c.Line(x, _plot.Top, x, _plot.Bottom, CursorLine, 1);
             foreach (var s in vis)
             {
-                int i = c - (n - s.Values.Count);
+                int i = cur - (n - s.Values.Count);
                 if (i < 0 || i >= s.Values.Count || s.Values[i] is not { } v) continue;
-                canvas.FillColor = s.Color;
-                canvas.FillCircle(x, Y(v), 4);
+                c.FillCircle(x, Y(v), 4, s.Color.ToRgba());
             }
         }
     }
 
-    static readonly Font MonoFont = new("monospace");
     static readonly float[] Dash = { 5, 5 };
-    static readonly Color DangerLine = Ui.Danger.WithAlpha(0.7f), CursorLine = Ui.Text.WithAlpha(0.6f);
+    static readonly ControleVentoinhas.Rgba DangerLine = Ui.Danger.WithAlpha(0.7f).ToRgba(), CursorLine = Ui.Text.WithAlpha(0.6f).ToRgba();
     readonly List<ChartSeries> _vis = new();
+    readonly float[] _gridSegs = new float[5 * 4];
+    float[] _xy = new float[64];
     readonly string?[] _axisText = new string?[5];
     readonly float[] _axisValue = new float[5];
 
@@ -295,7 +296,7 @@ public sealed class ChartCard : ContentView
 }
 
 /// <summary>Barras simples (consumo dos últimos 30 dias); a última fica destacada.</summary>
-public sealed class BarChart : GraphicsView, IDrawable
+public sealed class BarChart : GraphicsView, IDrawable, IHudDrawable
 {
     IReadOnlyList<float> _values = Array.Empty<float>();
     public Color BarColor { get; set; } = Color.FromArgb("#1E3A4A");
@@ -305,23 +306,27 @@ public sealed class BarChart : GraphicsView, IDrawable
 
     public void SetData(IReadOnlyList<float> values) { _values = values; Invalidate(); }
 
-    public void Draw(ICanvas canvas, RectF r)
+    public void Draw(ICanvas canvas, RectF r) => Hud.Draw(canvas, r, this);
+
+    public void DrawHud(ControleVentoinhas.IHudCanvas c, RectF r)
     {
         int n = _values.Count;
         if (n == 0) return;
-        float max = Math.Max(0.001f, _values.Max());
+        float max = 0.001f;
+        for (int i = 0; i < n; i++) max = Math.Max(max, _values[i]);
         float gap = 3, w = (r.Width - gap * (n - 1)) / n;
+        var bar = BarColor.ToRgba();
+        var last = LastColor.ToRgba();
         for (int i = 0; i < n; i++)
         {
             float h = Math.Max(2, _values[i] / max * (r.Height - 2));
-            canvas.FillColor = i == n - 1 ? LastColor : BarColor;
-            canvas.FillRectangle(r.Left + i * (w + gap), r.Bottom - h, w, h);
+            c.FillRect(r.Left + i * (w + gap), r.Bottom - h, w, h, i == n - 1 ? last : bar);
         }
     }
 }
 
 /// <summary>Barra fina de temperatura com o tracinho da máxima.</summary>
-public sealed class HeatBar : GraphicsView, IDrawable
+public sealed class HeatBar : GraphicsView, IDrawable, IHudDrawable
 {
     float? _value, _max;
     float _shown;
@@ -333,7 +338,7 @@ public sealed class HeatBar : GraphicsView, IDrawable
     {
         Drawable = this; HeightRequest = 14; BackgroundColor = Colors.Transparent; InputTransparent = true;
         // A barra desliza até a leitura nova no ritmo da tela
-        _anim = new SmoothValue(v => { _shown = v; Invalidate(); }, 0.16f, 0.03f);
+        _anim = new SmoothValue(v => { _shown = v; Invalidate(); }, 0.16f, 0.03f, this);
     }
 
     public void Set(float? value, float? max, Color color)
@@ -345,21 +350,21 @@ public sealed class HeatBar : GraphicsView, IDrawable
         if (redraw) Invalidate();
     }
 
-    public void Draw(ICanvas canvas, RectF r)
+    public void Draw(ICanvas canvas, RectF r) => Hud.Draw(canvas, r, this);
+
+    public void DrawHud(ControleVentoinhas.IHudCanvas c, RectF r)
     {
         float y = r.Center.Y - 2.5f;
-        canvas.FillColor = Ui.Surface2;
-        canvas.FillRectangle(r.Left, y, r.Width, 5);
+        c.FillRect(r.Left, y, r.Width, 5, Hud.Surface2);
         if (_value != null)
         {
-            canvas.FillColor = _color;
-            canvas.FillRectangle(r.Left, y, r.Width * Math.Clamp(_shown / Range, 0, 1), 5);
+            float w = r.Width * Math.Clamp(_shown / Range, 0, 1);
+            if (w > 0) c.FillRect(r.Left, y, w, 5, _color.ToRgba());
         }
         if (_max is { } m)
         {
             float x = r.Left + r.Width * Math.Clamp(m / Range, 0, 1);
-            canvas.FillColor = Ui.HudCorner;
-            canvas.FillRectangle(x - 1, r.Top, 2, r.Height);
+            c.FillRect(x - 1, r.Top, 2, r.Height, Hud.Corner);
         }
     }
 }

@@ -284,13 +284,14 @@ sealed class AndroidHudCanvas : IHudCanvas, IDisposable
         if (!wrap)
         {
             // Uma linha, centrada na vertical da caixa; corta com "…" se não couber
-            if (_text.MeasureText(s) > w + 0.5f)
+            float tw = _text.MeasureText(s);
+            if (tw > w + 0.5f)
             {
                 int n = s.Length;
                 while (n > 1 && _text.MeasureText(s[..n] + "…") > w) n = Math.Max(1, n - Math.Max(1, (n - 1) / 8));
                 s = s[..n].TrimEnd() + "…";
+                tw = _text.MeasureText(s);
             }
-            float tw = _text.MeasureText(s);
             float tx = align < 0 ? x : align == 0 ? x + (w - tw) / 2 : x + w - tw;
             _c.DrawText(s, tx, y + h / 2 - (asc + desc) / 2, _text);
             return;

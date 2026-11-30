@@ -34,7 +34,7 @@ public sealed class MenuView : ContentView
         ("Sistema", "⚙", "Configurações", Ui.Slate, "//mais/config", false),
     };
 
-    readonly Action _close;
+    readonly Func<Task> _close;
     readonly Label _pc = new() { FontFamily = Ui.FontHud, FontSize = 13, TextColor = Ui.SubText, MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation };
     readonly Ellipse _dot = new() { WidthRequest = 8, HeightRequest = 8, Fill = Ui.Good, VerticalOptions = LayoutOptions.Center };
     readonly Grid _profiles = new() { ColumnSpacing = 5, RowSpacing = 5, Margin = new Thickness(0, 10, 0, 0) };
@@ -45,7 +45,7 @@ public sealed class MenuView : ContentView
     List<string> _names = new();
     bool _sync;
 
-    public MenuView(string current, Action close)
+    public MenuView(string current, Func<Task> close)
     {
         _close = close;
         WidthRequest = MenuWidth;
@@ -65,7 +65,7 @@ public sealed class MenuView : ContentView
         change.Clicked += async (_, _) =>
         {
             if (await Ui.CurrentPage!.DisplayAlertAsync("Trocar de PC?", "Volta para a lista de PCs da rede. O pareamento deste continua salvo.", "Trocar", "Cancelar"))
-            { _close(); App.ShowConnect(); }
+            { await _close(); App.ShowConnect(); }
         };
         var top = new Grid { ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 10 };
         top.Add(logo, 0, 0);
@@ -121,11 +121,9 @@ public sealed class MenuView : ContentView
         }, 0, 0);
         root.Add(new ScrollView { Content = list }, 0, 1);
         root.Add(new VerticalStackLayout { Children = { new BoxView { HeightRequest = 1, Color = Ui.Border }, foot } }, 0, 2);
-        Content = new Border
-        {
-            StrokeThickness = 0, Padding = 0, Content = root, BackgroundColor = Ui.Surface2,
-            Shadow = new Shadow { Brush = Colors.Black, Opacity = 0.5f, Radius = 24, Offset = new Point(8, 0) },
-        };
+        // Sem Shadow do MAUI: no Android ele refaz uma imagem borrada do tamanho da tela a cada abertura e a cada
+        // mudança de layout do menu. A sombra agora é uma faixa em degradê que anda junto (LivePage).
+        Content = new Border { StrokeThickness = 0, Padding = 0, Content = root, BackgroundColor = Ui.Surface2 };
         // Borda direita
         var edge = new BoxView { WidthRequest = 1, Color = Ui.HudBorder, HorizontalOptions = LayoutOptions.End };
         root.Add(edge, 0, 0);
@@ -154,7 +152,9 @@ public sealed class MenuView : ContentView
         {
             Command = new Command(async () =>
             {
-                _close();
+                // Fecha o menu deslizando e só então abre a tela: montar a tela nova segura a thread da tela,
+                // e com as duas coisas juntas o menu parava no meio do caminho
+                await _close();
                 if (on) return;
                 try { await Shell.Current.GoToAsync(it.Route); } catch { }
             })

@@ -9,6 +9,7 @@ public sealed class DisksPage : LivePage
 {
     static readonly CultureInfo Br = new("pt-BR");
     readonly VerticalStackLayout _list = new() { Spacing = 10 };
+    readonly Dictionary<string, Label> _temps = new();
     string _key = "";
 
     public DisksPage() : base("Discos", "Menu")
@@ -20,19 +21,30 @@ public sealed class DisksPage : LivePage
 
     protected override void Render(StatusDto s)
     {
-        string key = string.Join("|", s.Disks.Select(d => $"{d.Id}:{d.Health}:{d.LifePercent}:{d.WrittenTb}:{d.Temp}:{d.Reason}"));
-        if (key == _key) return;
-        _key = key;
-        _list.Clear();
-        if (s.Disks.Count == 0)
+        // Os cartões só são refeitos quando muda algo além da temperatura; a temperatura troca no lugar
+        // (refazer os cartões a cada grau refazia o layout da tela)
+        string key = string.Join("|", s.Disks.Select(d => $"{d.Id}:{d.Health}:{d.LifePercent}:{d.WrittenTb}:{d.Temp != null}:{d.Reason}"));
+        if (key != _key)
         {
-            _list.Add(Ui.Card(Ui.Sub("O PC ainda não mandou a saúde dos discos (precisa do programa do PC 3.5 ou mais novo, e a primeira leitura leva alguns segundos).")));
-            return;
+            _key = key;
+            _list.Clear();
+            _temps.Clear();
+            if (s.Disks.Count == 0)
+            {
+                _list.Add(Ui.Card(Ui.Sub("O PC ainda não mandou a saúde dos discos (precisa do programa do PC 3.5 ou mais novo, e a primeira leitura leva alguns segundos).")));
+                return;
+            }
+            foreach (var d in s.Disks) _list.Add(Card(d));
         }
-        foreach (var d in s.Disks) _list.Add(Card(d));
+        foreach (var d in s.Disks)
+            if (d.Temp is { } t && _temps.TryGetValue(d.Id, out var label))
+            {
+                label.Text = $"{t:0} °C";
+                label.TextColor = Ui.Heat(t);
+            }
     }
 
-    static View Card(DiskDto d)
+    View Card(DiskDto d)
     {
         var color = d.Health switch { "Crítica" => Ui.Danger, "Atenção" => Ui.Warn, _ => Ui.Good };
         var head = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 10 };
@@ -49,7 +61,12 @@ public sealed class DisksPage : LivePage
             box.Add(bar);
         }
         if (d.WrittenTb is { } tb) box.Add(KeyValue("Total gravado", $"{tb.ToString("0.0", Br)} TB"));
-        if (d.Temp is { } t) box.Add(KeyValue("Temperatura", $"{t:0} °C", Ui.Heat(t)));
+        if (d.Temp is { } t)
+        {
+            var row = KeyValue("Temperatura", $"{t:0} °C", Ui.Heat(t));
+            _temps[d.Id] = (Label)row.Children[1];
+            box.Add(row);
+        }
         if (!string.IsNullOrEmpty(d.Reason))
             box.Add(new Label { Text = d.Reason, FontFamily = Ui.FontBody, FontSize = 14, TextColor = color, Margin = new Thickness(0, 6, 0, 0) });
         return Ui.Card(box, 14, color);

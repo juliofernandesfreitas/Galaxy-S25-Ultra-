@@ -62,7 +62,7 @@ public abstract class LivePage : ContentPage
 
     readonly Grid _overlay = new() { IsVisible = false };
     MenuView? _menu;
-    BoxView? _scrim;
+    BoxView? _scrim, _shade;
     int _menuAnim;
 
     protected bool MenuOpen => _overlay.IsVisible;
@@ -88,16 +88,27 @@ public abstract class LivePage : ContentPage
             _scrim.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await CloseMenuAsync()) });
             var swipe = new SwipeGestureRecognizer { Direction = SwipeDirection.Left };
             swipe.Swiped += async (_, _) => await CloseMenuAsync();
-            _menu = new MenuView(Title, () => _ = CloseMenuAsync()) { TranslationX = -MenuView.MenuWidth };
+            _menu = new MenuView(Title, CloseMenuAsync) { TranslationX = -MenuView.MenuWidth };
             _menu.GestureRecognizers.Add(swipe);
+            // Sombra à direita do menu: faixa em degradê que desliza junto (barata, sem imagem borrada)
+            _shade = new BoxView
+            {
+                WidthRequest = 28, HorizontalOptions = LayoutOptions.Start, InputTransparent = true,
+                Margin = new Thickness(MenuView.MenuWidth, 0, 0, 0), TranslationX = -MenuView.MenuWidth,
+                Background = new LinearGradientBrush(new GradientStopCollection
+                {
+                    new(Colors.Black.WithAlpha(0.42f), 0), new(Colors.Black.WithAlpha(0.12f), 0.45f), new(Colors.Transparent, 1),
+                }, new Point(0, 0), new Point(1, 0)),
+            };
             _overlay.Add(_scrim);
+            _overlay.Add(_shade);
             _overlay.Add(_menu);
         }
         int gen = ++_menuAnim;
         _menu.Render();
         if (!_overlay.IsVisible)
         {
-            _menu.TranslationX = -MenuView.MenuWidth;
+            _menu.TranslationX = _shade!.TranslationX = -MenuView.MenuWidth;
             _scrim!.Opacity = 0;
             _overlay.IsVisible = true;
             // Deixa o Android medir o menu antes de começar, para o primeiro quadro da animação não engasgar
@@ -123,6 +134,7 @@ public abstract class LivePage : ContentPage
     {
         var menu = _menu!;
         var scrim = _scrim!;
+        var shade = _shade!;
         float w = (float)MenuView.MenuWidth;
         float from = (float)menu.TranslationX, to = open ? 0 : -w;
         float scrimFrom = (float)scrim.Opacity, scrimTo = open ? 1 : 0;
@@ -130,7 +142,7 @@ public abstract class LivePage : ContentPage
         HighFrameRate.SetAnimating(menu, true);
         return Motion.Run((open ? 0.24f : 0.19f) * share, Ease.OutCubic, k =>
         {
-            menu.TranslationX = from + (to - from) * k;
+            menu.TranslationX = shade.TranslationX = from + (to - from) * k;
             scrim.Opacity = scrimFrom + (scrimTo - scrimFrom) * k;
             if (k >= 1) HighFrameRate.SetAnimating(menu, false);
         }, () => gen == _menuAnim);

@@ -247,32 +247,47 @@ public static class Ui
         CurrentPage?.DisplayAlertAsync("Central do PC", message, "OK") ?? Task.CompletedTask;
 }
 
-/// <summary>Cantoneiras em "L" nos quatro cantos de um cartão.</summary>
-sealed class CornersDrawable(Color color) : IDrawable
+/// <summary>Cantoneiras em "L" nos quatro cantos de um cartão (traço de 2, ponta quadrada).</summary>
+sealed class CornersDrawable(Color color) : IDrawable, IHudDrawable
 {
-    public void Draw(ICanvas canvas, RectF r)
+    readonly ControleVentoinhas.Rgba _c = color.ToRgba();
+
+    public void Draw(ICanvas canvas, RectF r) => Hud.Draw(canvas, r, this);
+
+    public void DrawHud(ControleVentoinhas.IHudCanvas c, RectF r)
     {
-        const float len = 12, w = 2;
-        canvas.StrokeColor = color;
-        canvas.StrokeSize = w;
-        canvas.StrokeLineCap = LineCap.Square;
-        float l = r.Left + 1, t = r.Top + 1, rt = r.Right - 1, b = r.Bottom - 1;
-        canvas.DrawLine(l, t, l + len, t); canvas.DrawLine(l, t, l, t + len);
-        canvas.DrawLine(rt, t, rt - len, t); canvas.DrawLine(rt, t, rt, t + len);
-        canvas.DrawLine(l, b, l + len, b); canvas.DrawLine(l, b, l, b - len);
-        canvas.DrawLine(rt, b, rt - len, b); canvas.DrawLine(rt, b, rt, b - len);
+        // Retângulos cheios no lugar das linhas: os mesmos pixels, sem criar um caminho por linha
+        const float len = 12, a = len + 2;
+        float l = r.Left, t = r.Top, rt = r.Right, b = r.Bottom;
+        c.FillRect(l, t, a, 2, _c); c.FillRect(l, t, 2, a, _c);
+        c.FillRect(rt - a, t, a, 2, _c); c.FillRect(rt - 2, t, 2, a, _c);
+        c.FillRect(l, b - 2, a, 2, _c); c.FillRect(l, b - a, 2, a, _c);
+        c.FillRect(rt - a, b - 2, a, 2, _c); c.FillRect(rt - 2, b - a, 2, a, _c);
     }
 }
 
 /// <summary>Quadriculado de fundo (linhas a cada 28 px).</summary>
-sealed class GridDrawable : IDrawable
+sealed class GridDrawable : IDrawable, IHudDrawable
 {
-    public void Draw(ICanvas canvas, RectF r)
+    float[] _segs = Array.Empty<float>();
+    RectF _for;
+
+    public void Draw(ICanvas canvas, RectF r) => Hud.Draw(canvas, r, this);
+
+    public void DrawHud(ControleVentoinhas.IHudCanvas c, RectF r)
     {
-        canvas.StrokeColor = Ui.HudGrid;
-        canvas.StrokeSize = 1;
-        for (float x = 0; x < r.Width; x += 28) canvas.DrawLine(x, 0, x, r.Height);
-        for (float y = 0; y < r.Height; y += 28) canvas.DrawLine(0, y, r.Width, y);
+        // Todas as linhas numa chamada só
+        if (_for != r)
+        {
+            _for = r;
+            int nx = r.Width > 0 ? (int)MathF.Ceiling(r.Width / 28) : 0, ny = r.Height > 0 ? (int)MathF.Ceiling(r.Height / 28) : 0;
+            _segs = new float[(nx + ny) * 4];
+            int i = 0;
+            for (float x = 0; x < r.Width && i + 3 < _segs.Length; x += 28) { _segs[i++] = x; _segs[i++] = 0; _segs[i++] = x; _segs[i++] = r.Height; }
+            for (float y = 0; y < r.Height && i + 3 < _segs.Length; y += 28) { _segs[i++] = 0; _segs[i++] = y; _segs[i++] = r.Width; _segs[i++] = y; }
+            if (i < _segs.Length) Array.Resize(ref _segs, i);
+        }
+        c.Lines(_segs, Hud.Grid, 1);
     }
 }
 
@@ -292,7 +307,7 @@ public sealed class ArcGauge : Grid
     {
         _view = new GraphicsView { Drawable = _arc, BackgroundColor = Colors.Transparent, InputTransparent = true };
         // O arco desliza até o valor novo no ritmo da tela, em vez de pular a cada leitura
-        _fraction = new SmoothValue(f => { _arc.Fraction = f; _view.Invalidate(); }, 0.15f, 0.0006f);
+        _fraction = new SmoothValue(f => { _arc.Fraction = f; _view.Invalidate(); }, 0.15f, 0.0006f, _view);
         _texts = new VerticalStackLayout { VerticalOptions = LayoutOptions.Center, Spacing = -2, Children = { _value, _unit, _label } };
         Children.Add(_view);
         Children.Add(_texts);
@@ -318,39 +333,58 @@ public sealed class ArcGauge : Grid
         _fraction.Set(frac);
     }
 
-    sealed class ArcDrawable : IDrawable
+    /// <summary>Arco desenhado como faixa cheia (pontas retas), direto no Canvas do Android.</summary>
+    sealed class ArcDrawable : IDrawable, IHudDrawable
     {
         public float Fraction;
         public Color Color = Ui.Accent;
+        float[] _ring = new float[8];
+        readonly float[] _ticks = new float[11 * 4];
 
-        public void Draw(ICanvas canvas, RectF r)
+        public void Draw(ICanvas canvas, RectF r) => Hud.Draw(canvas, r, this);
+
+        public void DrawHud(ControleVentoinhas.IHudCanvas c, RectF r)
         {
             float size = Math.Min(r.Width, r.Height);
             float stroke = Math.Max(6, size * 0.07f);
             float cx = r.Center.X, cy = r.Center.Y;
             float rad = size / 2 - stroke - 6;
-            var box = new RectF(cx - rad, cy - rad, rad * 2, rad * 2);
+            if (rad <= 1) return;
 
-            canvas.StrokeLineCap = LineCap.Butt;
-            canvas.StrokeSize = stroke;
-            canvas.StrokeColor = Ui.Surface2;
-            canvas.DrawArc(box, 225, -45, true, false);
+            // Fundo: 270°, de 225° (embaixo à esquerda) até -45° (embaixo à direita), passando por cima
+            Ring(c, cx, cy, rad, stroke, 225, -45, Hud.Surface2);
 
-            canvas.StrokeSize = 1.5f;
-            canvas.StrokeColor = Ui.HudBorder;
+            // Marcas a cada 27° (a ponta redonda do traço fica dentro do comprimento de antes)
+            float r1 = rad + stroke / 2 + 2 + 0.75f, r2 = rad + stroke / 2 + 2 + 5 - 0.75f;
             for (int i = 0; i <= 10; i++)
             {
                 double a = (225 - 27 * i) * Math.PI / 180;
-                float r1 = rad + stroke / 2 + 2, r2 = r1 + 5;
-                canvas.DrawLine(cx + r1 * (float)Math.Cos(a), cy - r1 * (float)Math.Sin(a),
-                                cx + r2 * (float)Math.Cos(a), cy - r2 * (float)Math.Sin(a));
+                float co = (float)Math.Cos(a), si = (float)Math.Sin(a);
+                _ticks[i * 4] = cx + r1 * co; _ticks[i * 4 + 1] = cy - r1 * si;
+                _ticks[i * 4 + 2] = cx + r2 * co; _ticks[i * 4 + 3] = cy - r2 * si;
             }
-            if (Fraction > 0.001f)
+            c.Lines(_ticks, Hud.HudBorder, 1.5f);
+
+            if (Fraction > 0.001f) Ring(c, cx, cy, rad, stroke, 225, 225 - 270 * Math.Min(1, Fraction), Color.ToRgba());
+        }
+
+        /// <summary>Faixa do arco de a0 até a1 (graus, sentido anti-horário positivo, y para cima).</summary>
+        void Ring(ControleVentoinhas.IHudCanvas c, float cx, float cy, float rad, float stroke, float a0, float a1, ControleVentoinhas.Rgba color)
+        {
+            int n = Math.Max(2, (int)MathF.Ceiling(Math.Abs(a1 - a0) / 4f));
+            int need = (n + 1) * 4;
+            if (_ring.Length < need) _ring = new float[need];
+            float ro = rad + stroke / 2, ri = rad - stroke / 2;
+            for (int i = 0; i <= n; i++)
             {
-                canvas.StrokeSize = stroke;
-                canvas.StrokeColor = Color;
-                canvas.DrawArc(box, 225, 225 - 270 * Fraction, true, false);
+                double a = (a0 + (a1 - a0) * i / n) * Math.PI / 180;
+                float co = (float)Math.Cos(a), si = (float)Math.Sin(a);
+                // Borda de fora na ida, borda de dentro na volta
+                _ring[i * 2] = cx + ro * co; _ring[i * 2 + 1] = cy - ro * si;
+                int j = (2 * n + 1 - i) * 2;
+                _ring[j] = cx + ri * co; _ring[j + 1] = cy - ri * si;
             }
+            c.FillPoly(_ring.AsSpan(0, need), color);
         }
     }
 }
