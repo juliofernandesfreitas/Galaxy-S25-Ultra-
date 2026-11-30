@@ -67,6 +67,8 @@ public sealed class SettingsPage : LivePage
                 Toggle("Cores vivas (tela P3)", "Gráficos, medidores e o gabinete usam toda a faixa de cores da tela do celular (Display P3), " +
                        "com tons mais fortes. Desligado: cores padrão (sRGB), iguais às do PC.",
                     VividColors.On, v => VividColors.On = v),
+                Toggle("Preto puro (AMOLED)", "Fundo preto de verdade: na tela do S25 os pixels pretos ficam apagados, gastando menos bateria, e as cores ficam mais fortes. Vale ao abrir o app de novo.",
+                    Ui.Amoled, v => Preferences.Default.Set("amoled", v)),
             }
         }, 14, Ui.Accent));
         Body.Add(Ui.Section("Atualização do app", Ui.Teal));

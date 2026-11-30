@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget grande: temperatura de CPU e GPU na última hora (gráfico desenhado pelo app). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/wc_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="10dp"
+    android:background="@drawable/widget_bg">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <TextView
+            android:id="@+id/wc_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="ÚLTIMA HORA"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.08"
+            android:textColor="#C8E1F0"
+            android:maxLines="1"
+            android:ellipsize="end" />
+        <TextView
+            android:id="@+id/wc_cpu"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="CPU --°"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:textColor="#38BDF8"
+            android:paddingEnd="10dp" />
+        <TextView
+            android:id="@+id/wc_gpu"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="GPU --°"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:textColor="#FB923C"
+            android:paddingEnd="10dp" />
+        <TextView
+            android:id="@+id/wc_refresh"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="⟳"
+            android:textSize="16sp"
+            android:textColor="#38BDF8"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/wc_chart"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="6dp"
+        android:scaleType="fitXY"
+        android:contentDescription="Gráfico de temperatura" />
+
+    <TextView
+        android:id="@+id/wc_time"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="atualizado --:--"
+        android:textSize="10sp"
+        android:textColor="#94A3B8"
+        android:gravity="end" />
+</LinearLayout>

@@ -32,6 +32,8 @@ public sealed class AlertsPage : LivePage
                 RowOf("Fim da sessão de jogo", "Resumo: temperatura máxima, duração, custo", _ses),
             }
         }, 14, Ui.Danger));
+        Body.Add(Ui.Sub("Cada tipo vibra de um jeito: temperatura = 3 longas, ventoinha parada = 4 curtinhas, PC desconectado = 2 longas e lentas, disco = curta e longa, fim de sessão = 1 toque leve.", 12));
+        Body.Add(new ContentView { HeightRequest = 6 });
         Body.Add(Ui.Sub("Com o app aberto os avisos sempre chegam. Com ele fechado, o Android mostra uma notificação fixa enquanto vigia o PC.", 12));
 
         var clear = new Button { Text = "LIMPAR", FontFamily = Ui.FontHud, FontSize = 12, CharacterSpacing = 1, BackgroundColor = Colors.Transparent, TextColor = Ui.SubText, Padding = new Thickness(8, 0), HeightRequest = 34, MinimumHeightRequest = 34, HorizontalOptions = LayoutOptions.End };

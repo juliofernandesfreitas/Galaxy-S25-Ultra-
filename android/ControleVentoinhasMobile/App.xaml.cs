@@ -9,6 +9,11 @@ public partial class App : Application
     {
         CrashLog.Install();
         InitializeComponent();
+        // Cores de fundo (preto puro ou o azul-escuro de antes) para os estilos
+        Resources["Back"] = Views.Ui.Back;
+        Resources["Bar"] = Views.Ui.Bar;
+        Resources["Surface"] = Views.Ui.Surface;
+        Resources["Surface2"] = Views.Ui.Surface2;
     }
 
     protected override Window CreateWindow(IActivationState? activationState)
