@@ -23,8 +23,37 @@ public sealed class Chassis3DView : GraphicsView, IDrawable
     readonly MauiHudCanvas _canvas = new();
 #if ANDROID
     readonly AndroidHudCanvas _native = new();
+    // Ar pela placa de vídeo (OpenGL ES): resolução quase cheia; se falhar, volta sozinho ao processador
+    readonly GpuAir _gpu = new();
 #endif
+    static readonly float CpuAirRes = Environment.ProcessorCount >= 8 ? 0.55f : 0.4f;
+    const float GpuAirRes = 0.85f;
     readonly ViewLoop _loop;
+
+    /// <summary>Monta o ar na placa de vídeo (Android 10+). Fica guardado.</summary>
+    public bool UseGpu
+    {
+#if ANDROID
+        get => _gpu.Enabled;
+        set
+        {
+            _gpu.Enabled = value && OperatingSystem.IsAndroidVersionAtLeast(29);
+            Preferences.Default.Set("caseGpu", value);
+            _scene.AirResolution = _gpu.Active ? GpuAirRes : CpuAirRes;
+            Invalidate();
+        }
+#else
+        get => false;
+        set { }
+#endif
+    }
+
+    /// <summary>A placa de vídeo deu erro e o ar voltou para o processador (texto do erro).</summary>
+#if ANDROID
+    public string? GpuError => _gpu.Failed ? _gpu.Error ?? "erro" : null;
+#else
+    public string? GpuError => null;
+#endif
     float _k = 1, _ox;
     PointF _down, _last;
     bool _dragged;
@@ -40,6 +69,10 @@ public sealed class Chassis3DView : GraphicsView, IDrawable
         _scene.Style = (AirStyle)Math.Clamp(Preferences.Default.Get("caseAirStyle", 0), 0, ChassisScene3D.StyleInfo.Length - 1);
         _scene.ShowNames = Preferences.Default.Get("caseShowNames", true);
         _scene.ShowFanSpeeds = Preferences.Default.Get("caseShowFanSpeeds", true);
+#if ANDROID
+        _scene.AirGpu = _gpu;
+        UseGpu = Preferences.Default.Get("caseGpu", true);
+#endif
         Resize();
         SizeChanged += (_, _) => Resize();
         // Quadros no ritmo da tela enquanto aparece (começa no Loaded, para no Unloaded, dorme escondido)
@@ -133,6 +166,9 @@ public sealed class Chassis3DView : GraphicsView, IDrawable
     public void Draw(ICanvas canvas, RectF r)
     {
         _loop.OnDraw();
+#if ANDROID
+        if (_gpu.Failed && _scene.AirResolution != CpuAirRes) _scene.AirResolution = CpuAirRes;   // voltou ao processador
+#endif
         float h = SceneH;
         float k = r.Width / ChassisScene3D.W;
         if (h * k > r.Height && r.Height > 0) k = r.Height / h;

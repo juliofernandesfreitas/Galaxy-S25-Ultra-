@@ -72,6 +72,9 @@ public sealed partial class ChassisScene3D
     // desenhando, outra sendo montada), então a tela nunca espera por eles: o ar aparece com um quadro de atraso
     // (8 ms a 120 Hz), o que não se vê. O próximo quadro só espera se este trabalho demorar mais que um quadro.
     readonly AirRaster _raster = new();
+
+    /// <summary>Placa de vídeo para montar o ar (opcional; null = processador).</summary>
+    public IAirGpu? AirGpu { get => _raster.Gpu; set => _raster.Gpu = value; }
     // O ar sai com um quadro de atraso: enquanto um quadro mostra uma imagem, a outra linha monta a seguinte
     readonly AirImage[] _air = { new(), new() };
     int _airLast = -1;           // imagem do ar pronta (−1 = nenhuma)
@@ -105,7 +108,7 @@ public sealed partial class ChassisScene3D
                 while (true)
                 {
                     _jobGo.WaitOne();
-                    if (_stopJob) return;
+                    if (_stopJob) { try { _raster.Gpu?.Release(); } catch { } return; }
                     RunAirJob();
                 }
             }) { IsBackground = true, Name = "Gabinete 3D (imagem do ar)" };

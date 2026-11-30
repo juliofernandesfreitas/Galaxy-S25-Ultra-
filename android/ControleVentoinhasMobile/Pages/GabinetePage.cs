@@ -22,6 +22,7 @@ public sealed class GabinetePage : LivePage
     readonly Label _info = Ui.Sub("", 14);
     string? _selected;
     readonly View _card;
+    bool _gpuWarned;
 
     // Deitado: só o gabinete, ocupando a tela inteira
     protected override bool ImmersiveLandscape => true;
@@ -71,6 +72,10 @@ public sealed class GabinetePage : LivePage
         rpm.Clicked += (_, _) => { _view.ShowFanSpeeds = !_view.ShowFanSpeeds; Paint(rpm, _view.ShowFanSpeeds, Ui.Yellow); };
         _styleChips.Add(names);
         _styleChips.Add(rpm);
+        // Ar montado na placa de vídeo (mais definição); desligue se aparecer algo estranho
+        var gpu = SmallChip("Placa de vídeo", _view.UseGpu, Ui.Accent);
+        gpu.Clicked += (_, _) => { _view.UseGpu = !_view.UseGpu; _gpuWarned = false; Paint(gpu, _view.UseGpu, Ui.Accent); };
+        _styleChips.Add(gpu);
         Body.Add(_styleChips);
         Body.Add(_card = Ui.Card(_view, 4));
         Body.Add(Ui.Section("Resumo do ar", Ui.Teal));
@@ -101,6 +106,11 @@ public sealed class GabinetePage : LivePage
     protected override void Render(StatusDto s)
     {
         _view.Update(s);
+        if (!_gpuWarned && _view.UseGpu && _view.GpuError is { } err)
+        {
+            _gpuWarned = true;
+            _ = Ui.Toast("A placa de vídeo falhou (" + err + "). O ar voltou a ser montado no processador.");
+        }
         var a = _view.Data.Air;
         if (a != null)
             _sum.Text = $"Pressão: {a.Kind} ({a.PressurePa.ToString("0.0", Br)} Pa)\n" +
