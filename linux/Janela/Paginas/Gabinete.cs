@@ -22,6 +22,9 @@ public sealed class PaginaGabinete : Pagina
 
     readonly CenaGabinete _cena = new(true);
     readonly StackPanel _camadas = Hud.Row(6);
+    // Como o ar aparece e o que vai escrito no 3D (iguais ao programa do Windows)
+    readonly Segmentado _estilo = new(ChassisScene3D.StyleInfo.Select(i => i.Short).ToArray()) { Colors = new[] { Hud.Sky, Hud.Teal, Hud.Lime, Hud.Orange } };
+    readonly ToggleSwitch _nomes = Hud.Toggle(true, Hud.Yellow), _mostrarRpm = Hud.Toggle(true, Hud.Teal);
     readonly List<ItemCenario> _cenarios = new();
     readonly ToggleSwitch _filtro = Hud.Toggle(true, Hud.Teal);
     readonly TextBlock _filtroText = Hud.Sub("", 11.5);
@@ -115,7 +118,26 @@ public sealed class PaginaGabinete : Pagina
         simHead.Children.Add(Hud.CardTitle("Simulador do gabinete 3D", "Física dos fluidos · arraste para girar · clique nas peças", Hud.Teal));
         _cena.Ajuste = Ajustar;
         _cena.PartClicked += id => { _sel = id; Info(); };
-        _meio = new Cartao(Hud.Col(8, simHead, _camadas, _cena), Hud.Teal);
+        var opcoes = new WrapPanel { Orientation = Orientation.Horizontal };
+        _estilo.Margin = new Thickness(0, 0, 16, 6);
+        ToolTip.SetTip(_estilo, string.Join("\n", ChassisScene3D.StyleInfo.Select(i => $"{i.Name}: {i.Hint}")));
+        opcoes.Children.Add(_estilo);
+        foreach (var (nome, t) in new[] { ("Nomes", _nomes), ("RPM", _mostrarRpm) })
+        {
+            var r = Hud.Row(6, Hud.T(nome, 12.5, Hud.Text, FontWeight.SemiBold), t);
+            r.Margin = new Thickness(0, 0, 14, 6);
+            r.VerticalAlignment = VerticalAlignment.Center;
+            opcoes.Children.Add(r);
+        }
+        _estilo.Changed += i =>
+        {
+            if (i < 0) return;
+            _cena.Estilo = ChassisScene3D.StyleInfo[i].Style;
+            if (!_sync) SalvarOpcoes();
+        };
+        _nomes.IsCheckedChanged += (_, _) => { _cena.MostrarNomes = _nomes.IsChecked == true; if (!_sync) SalvarOpcoes(); };
+        _mostrarRpm.IsCheckedChanged += (_, _) => { _cena.MostrarRpm = _mostrarRpm.IsChecked == true; if (!_sync) SalvarOpcoes(); };
+        _meio = new Cartao(Hud.Col(8, simHead, opcoes, _camadas, _cena), Hud.Teal);
 
         // ----- Direita: telemetria e inspeção -----
         var telHead = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -171,6 +193,11 @@ public sealed class PaginaGabinete : Pagina
         static void Pos(Control c, int col, int row) { Grid.SetColumn(c, col); Grid.SetRow(c, row); }
     }
 
+    void SalvarOpcoes() => _ = Acao.Rodar(api => api.PostAsync<JsonElement>("/api/local/case", new
+    {
+        airStyle = Math.Max(0, _estilo.SelectedIndex), showNames = _nomes.IsChecked == true, showFanSpeeds = _mostrarRpm.IsChecked == true,
+    }), "Não salvei as opções do gabinete");
+
     void Camadas()
     {
         foreach (var b in _camadas.Children.OfType<Button>())
@@ -193,12 +220,20 @@ public sealed class PaginaGabinete : Pagina
             CaseSetup? setup = null;
             try { setup = root.O("case")?.Deserialize<CaseSetup>(Json.Options); } catch { }
             int layers = (int)(root.N("layers") ?? 1);
+            int estilo = Math.Clamp((int)(root.N("airStyle") ?? 0), 0, ChassisScene3D.StyleInfo.Length - 1);
+            bool nomes = !root.TryGetProperty("showNames", out var sn) || sn.ValueKind != JsonValueKind.False;
+            bool rpm = !root.TryGetProperty("showFanSpeeds", out var sf) || sf.ValueKind != JsonValueKind.False;
             Dispatcher.UIThread.Post(() =>
             {
                 _carregado = true;
                 _base = setup ?? CaseSetup.Default();
                 _cena.Layers = (CaseLayer)(layers & 15);
                 Camadas();
+                _sync = true;
+                _estilo.SelectedIndex = estilo; _cena.Estilo = ChassisScene3D.StyleInfo[estilo].Style;
+                _nomes.IsChecked = nomes; _cena.MostrarNomes = nomes;
+                _mostrarRpm.IsChecked = rpm; _cena.MostrarRpm = rpm;
+                _sync = false;
                 MontarFans();
                 Cenario(_cenario < 3 ? _cenario : 0);
             });

@@ -197,7 +197,9 @@ public sealed partial class RemoteServer
             }
             int? layers = Num(b, "layers", 0, 15) is float l ? (int)l : null;
             int? view = Num(b, "view", 0, 3) is float v ? (int)v : null;
-            return Ok(await OnUi(() => { Host.SetCase(setup, layers, view); return CaseJson(); }));
+            int? style = Num(b, "airStyle", 0, 3) is float st ? (int)st : null;
+            bool? names = Bool(b, "showNames"), speeds = Bool(b, "showFanSpeeds");
+            return Ok(await OnUi(() => { Host.SetCase(setup, layers, view, style, names, speeds); return CaseJson(); }));
         }));
     }
 
@@ -278,5 +280,9 @@ public sealed partial class RemoteServer
         return new { autoRecord = d.AutoRecord, detectGames = d.DetectGames, apps = d.Apps, keep = d.Keep };
     }
 
-    object CaseJson() => new { @case = _cfg.Case ?? DefaultCase, custom = _cfg.Case != null, layers = _cfg.CaseLayers, view = _cfg.ChassisView };
+    object CaseJson() => new
+    {
+        @case = _cfg.Case ?? DefaultCase, custom = _cfg.Case != null, layers = _cfg.CaseLayers, view = _cfg.ChassisView,
+        airStyle = _cfg.CaseAirStyle, showNames = _cfg.CaseShowNames, showFanSpeeds = _cfg.CaseShowFanSpeeds,
+    };
 }

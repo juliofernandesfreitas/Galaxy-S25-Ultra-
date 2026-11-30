@@ -15,6 +15,10 @@ namespace CentralDoPC.Janela;
 sealed class SkiaHudCanvas : IHudCanvas
 {
     public SKCanvas Canvas = null!;
+    /// <summary>Pixels da tela por unidade da cena (o "filme" do ar sai nesta resolução).</summary>
+    public float K = 1;
+    readonly SKPaint _img = new() { IsAntialias = false, FilterQuality = SKFilterQuality.Low };
+    readonly SKPath _path = new();
     readonly SKPaint _fill = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
     readonly SKPaint _stroke = new() { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
     readonly SKPaint _text = new() { IsAntialias = true, SubpixelText = true };
@@ -140,6 +144,88 @@ sealed class SkiaHudCanvas : IHudCanvas
         }
     }
 
+    // ---- Caminhos rápidos do gabinete 3D (centenas de peças por quadro, sem criar arrays) ----
+
+    public float PixelScale => K;
+    // Skia: BGRA8888 com alfa multiplicado = 0xAARRGGBB num int (little-endian), sem trocar R e B
+    public (bool premultiplied, bool swapRB) ImageFormat => (true, false);
+
+    SKPath Poly(ReadOnlySpan<float> xy, bool close)
+    {
+        _path.Reset();
+        _path.MoveTo(xy[0], xy[1]);
+        for (int i = 2; i + 1 < xy.Length; i += 2) _path.LineTo(xy[i], xy[i + 1]);
+        if (close) _path.Close();
+        return _path;
+    }
+
+    public void FillPoly(ReadOnlySpan<float> xy, Rgba c)
+    {
+        if (xy.Length < 6) return;
+        Canvas.DrawPath(Poly(xy, true), Fill(c));
+    }
+
+    public void FillPolyLinear(ReadOnlySpan<float> xy, float x1, float y1, Rgba c1, float x2, float y2, Rgba c2)
+    {
+        if (xy.Length < 6) return;
+        using var sh = SKShader.CreateLinearGradient(new SKPoint(x1, y1), new SKPoint(x2, y2), new[] { Col(c1), Col(c2) }, null, SKShaderTileMode.Clamp);
+        _fill.Shader = sh;
+        _fill.Color = SKColors.White;
+        Canvas.DrawPath(Poly(xy, true), _fill);
+        _fill.Shader = null;
+    }
+
+    public void Polyline(ReadOnlySpan<float> xy, Rgba c, float width, bool closed)
+    {
+        if (xy.Length < 4) return;
+        Canvas.DrawPath(Poly(xy, closed), Stroke(c, width, null));
+    }
+
+    public void Lines(ReadOnlySpan<float> segs, Rgba c, float width)
+    {
+        if (segs.Length < 4) return;
+        _path.Reset();
+        for (int i = 0; i + 3 < segs.Length; i += 4) { _path.MoveTo(segs[i], segs[i + 1]); _path.LineTo(segs[i + 2], segs[i + 3]); }
+        Canvas.DrawPath(_path, Stroke(c, width, null));
+    }
+
+    public void Circles(ReadOnlySpan<float> xyr, Rgba c)
+    {
+        var paint = Fill(c);
+        for (int i = 0; i + 2 < xyr.Length; i += 3) Canvas.DrawCircle(xyr[i], xyr[i + 1], xyr[i + 2], paint);
+    }
+
+    /// <summary>O ar desenhado pelo AirRaster: guarda um SKBitmap por imagem e só copia a parte que mudou.</summary>
+    public void DrawImage(AirImage img, float x, float y, float w, float h)
+    {
+        if (img.W <= 0 || img.H <= 0 || img.Px.Length < img.W * img.H) return;
+        if (img.Native is not SKBitmap bmp || bmp.Width != img.W || bmp.Height != img.H)
+        {
+            (img.Native as IDisposable)?.Dispose();
+            img.Native = bmp = new SKBitmap(new SKImageInfo(img.W, img.H, SKColorType.Bgra8888, SKAlphaType.Premul));
+            img.NativeVersion = -1;
+        }
+        if (img.NativeVersion != img.Version)
+        {
+            bool parte = img.NativeVersion == img.Version - 1;
+            int x0 = parte ? Math.Max(0, img.DX0) : 0, y0 = parte ? Math.Max(0, img.DY0) : 0;
+            int x1 = parte ? Math.Min(img.W, img.DX1) : img.W, y1 = parte ? Math.Min(img.H, img.DY1) : img.H;
+            if (x1 > x0 && y1 > y0)
+            {
+                IntPtr dst = bmp.GetPixels();
+                int stride = bmp.RowBytes;
+                for (int row = y0; row < y1; row++)
+                    System.Runtime.InteropServices.Marshal.Copy(img.Px, row * img.W + x0, dst + row * stride + x0 * 4, x1 - x0);
+                bmp.NotifyPixelsChanged();
+            }
+            img.NativeVersion = img.Version;
+        }
+        int cx0 = img.CX0, cy0 = img.CY0, cx1 = img.CX1, cy1 = img.CY1;
+        if (cx1 <= cx0 || cy1 <= cy0) { cx0 = 0; cy0 = 0; cx1 = img.W; cy1 = img.H; }
+        float ux = w / img.W, uy = h / img.H;   // unidades da cena por pixel da imagem
+        Canvas.DrawBitmap(bmp, new SKRect(cx0, cy0, cx1, cy1), new SKRect(x + cx0 * ux, y + cy0 * uy, x + cx1 * ux, y + cy1 * uy), _img);
+    }
+
     IEnumerable<string> WrapLines(string s, float w)
     {
         foreach (var para in s.Split('\n'))
@@ -221,6 +307,7 @@ public sealed class CenaGabinete : Control
     ScenePalette _pal = CenaPaleta.Get();
     DispatcherTimerLite? _timer;
     float _k = 1, _ox;
+    SkiaHudCanvas? _canvas;   // um só: guarda os pincéis e o caminho reaproveitado
     Point _down, _last;
     bool _dragging, _dragged;
     public event Action<string?>? PartClicked;
@@ -249,6 +336,25 @@ public sealed class CenaGabinete : Control
     }
 
     public string? Selected => _3d?.Selected ?? _2d?.Selected;
+
+    /// <summary>Como o ar aparece no 3D: fumaça, feixes de luz, fios de corrente ou quente e frio.</summary>
+    public AirStyle Estilo
+    {
+        get => _3d?.Style ?? AirStyle.Fumaca;
+        set { if (_3d != null) { lock (_lock) _3d.Style = value; InvalidateVisual(); } }
+    }
+
+    public bool MostrarNomes
+    {
+        get => _3d?.ShowNames ?? true;
+        set { if (_3d != null) { lock (_lock) _3d.ShowNames = value; InvalidateVisual(); } }
+    }
+
+    public bool MostrarRpm
+    {
+        get => _3d?.ShowFanSpeeds ?? true;
+        set { if (_3d != null) { lock (_lock) _3d.ShowFanSpeeds = value; InvalidateVisual(); } }
+    }
 
     /// <summary>Muda os dados depois da leitura (o simulador da aba Gabinete troca o ar e as temperaturas).</summary>
     public Action<ChassisData, StatusDto>? Ajuste { get; set; }
@@ -349,7 +455,9 @@ public sealed class CenaGabinete : Control
 
     void DrawScene(SKCanvas canvas, float k, float ox, float sceneH)
     {
-        var hc = new SkiaHudCanvas { Canvas = canvas };
+        var hc = _canvas ??= new SkiaHudCanvas();
+        hc.Canvas = canvas;
+        hc.K = k;
         canvas.Save();
         canvas.Translate(ox, 0);
         canvas.Scale(k, k);

@@ -544,11 +544,14 @@ sealed class ServiceHost : IRemoteHost
         _saver.Request();
     }
 
-    public void SetCase(CaseSetup? setup, int? layers, int? view)
+    public void SetCase(CaseSetup? setup, int? layers, int? view, int? airStyle = null, bool? showNames = null, bool? showFanSpeeds = null)
     {
         if (setup != null) _cfg.Case = setup;
         if (layers is int l) _cfg.CaseLayers = l;
         if (view is int v) _cfg.ChassisView = v;
+        if (airStyle is int st) _cfg.CaseAirStyle = st;
+        if (showNames is bool n) _cfg.CaseShowNames = n;
+        if (showFanSpeeds is bool f) _cfg.CaseShowFanSpeeds = f;
         _saver.Request();
     }
 

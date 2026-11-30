@@ -37,6 +37,9 @@
     <Compile Include="../../ControleVentoinhas/Airflow.cs" Link="Comum/Airflow.cs" />
     <Compile Include="../../ControleVentoinhas/ChassisScene.cs" Link="Comum/ChassisScene.cs" />
     <Compile Include="../../ControleVentoinhas/ChassisScene3D.cs" Link="Comum/ChassisScene3D.cs" />
+    <Compile Include="../../ControleVentoinhas/ChassisScene3D.Sim.cs" Link="Comum/ChassisScene3D.Sim.cs" />
+    <Compile Include="../../ControleVentoinhas/ChassisScene3D.Air.cs" Link="Comum/ChassisScene3D.Air.cs" />
+    <Compile Include="../../ControleVentoinhas/AirRaster.cs" Link="Comum/AirRaster.cs" />
     <Compile Include="../../ControleVentoinhas/CaseFluid.cs" Link="Comum/CaseFluid.cs" />
   </ItemGroup>
 
