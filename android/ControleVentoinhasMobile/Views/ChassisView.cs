@@ -166,6 +166,47 @@ sealed class MauiHudCanvas : IHudCanvas
         Canvas.FillPath(p);
     }
 
+    public void FillPolygonLinear(float[] xy, float x1, float y1, Rgba c1, float x2, float y2, Rgba c2)
+    {
+        var p = new PathF();
+        p.MoveTo(xy[0], xy[1]);
+        float minX = xy[0], maxX = xy[0], minY = xy[1], maxY = xy[1];
+        for (int i = 2; i + 1 < xy.Length; i += 2)
+        {
+            p.LineTo(xy[i], xy[i + 1]);
+            minX = Math.Min(minX, xy[i]); maxX = Math.Max(maxX, xy[i]); minY = Math.Min(minY, xy[i + 1]); maxY = Math.Max(maxY, xy[i + 1]);
+        }
+        p.Close();
+        float w = Math.Max(1, maxX - minX), h = Math.Max(1, maxY - minY);
+        // Pontos do degradê relativos à caixa do polígono (0 a 1)
+        var paint = new LinearGradientPaint
+        {
+            StartColor = Col(c1), EndColor = Col(c2),
+            StartPoint = new Point((x1 - minX) / w, (y1 - minY) / h),
+            EndPoint = new Point((x2 - minX) / w, (y2 - minY) / h),
+        };
+        Canvas.SetFillPaint(paint, new RectF(minX, minY, w, h));
+        Canvas.FillPath(p);
+    }
+
+    public void StrokePolyline(float[] xy, Rgba c, float width)
+    {
+        if (xy.Length < 4) return;
+        var path = new PathF(xy[0], xy[1]);
+        for (int i = 2; i + 1 < xy.Length; i += 2) path.LineTo(xy[i], xy[i + 1]);
+        Stroke(c, width, null);
+        Canvas.StrokeLineJoin = LineJoin.Round;
+        Canvas.DrawPath(path);
+    }
+
+    public void FillGlow(float cx, float cy, float rx, float ry, Rgba inner, Rgba outer)
+    {
+        var paint = new RadialGradientPaint { StartColor = Col(inner), EndColor = Col(outer), Center = new Point(0.5, 0.5), Radius = 0.5 };
+        var r = new RectF(cx - rx, cy - ry, Math.Max(1, 2 * rx), Math.Max(1, 2 * ry));
+        Canvas.SetFillPaint(paint, r);
+        Canvas.FillEllipse(r);
+    }
+
     public void Text(string s, float x, float y, float w, float h, Rgba c, float size, HudFont font, int align = -1, bool wrap = false)
     {
         Canvas.Font = font switch

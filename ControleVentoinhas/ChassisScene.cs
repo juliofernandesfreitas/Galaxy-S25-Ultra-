@@ -31,6 +31,18 @@ public interface IHudCanvas
     void FillPolygon(float[] xy, Rgba c);
     /// <summary>align: -1 esquerda, 0 centro, 1 direita. Texto centrado na vertical da caixa.</summary>
     void Text(string s, float x, float y, float w, float h, Rgba c, float size, HudFont font, int align = -1, bool wrap = false);
+    /// <summary>Polígono com degradê linear de (x1,y1) cor c1 até (x2,y2) cor c2.</summary>
+    void FillPolygonLinear(float[] xy, float x1, float y1, Rgba c1, float x2, float y2, Rgba c2) => FillPolygon(xy, Rgba.Mix(c1, c2, 0.5f));
+    /// <summary>Linha com vários pontos (x0, y0, x1, y1, ...), juntas arredondadas.</summary>
+    void StrokePolyline(float[] xy, Rgba c, float width)
+    {
+        for (int i = 2; i + 1 < xy.Length; i += 2) Line(xy[i - 2], xy[i - 1], xy[i], xy[i + 1], c, width);
+    }
+    /// <summary>Elipse com degradê radial: cor no centro até a cor da borda (brilho de luz).</summary>
+    void FillGlow(float cx, float cy, float rx, float ry, Rgba inner, Rgba outer)
+    {
+        for (int k = 4; k >= 1; k--) { float f = k / 4f; FillCircle(cx, cy, Math.Max(rx, ry) * f, Rgba.Mix(inner, outer, f).Alpha(inner.A / 255f * 0.35f)); }
+    }
 }
 
 /// <summary>Cores do tema (cada lado preenche com as suas).</summary>

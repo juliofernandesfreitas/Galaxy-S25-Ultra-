@@ -6,9 +6,10 @@ namespace ControleVentoinhas;
 
 /// <summary>
 /// Simulação do ar dentro do gabinete (dinâmica dos fluidos): equações de Navier-Stokes incompressíveis
-/// numa grade 3D (grade deslocada "MAC"), com o método "Stable Fluids" (advecção semi-Lagrangiana +
-/// projeção de pressão, que garante conservação de massa) e a equação da energia para a temperatura
-/// (advecção + fontes de calor + empuxo de Boussinesq: ar quente sobe).
+/// numa grade 3D (grade deslocada "MAC"): advecção MacCormack (2ª ordem, com limitador), projeção de pressão
+/// (conservação de massa), turbulência por LES (modelo de Smagorinsky: os redemoinhos menores que a grade
+/// viram viscosidade turbulenta) e a equação da energia para a temperatura (advecção + fontes de calor +
+/// empuxo de Boussinesq: ar quente sobe). As ventoinhas também giram o ar (redemoinho na saída).
 ///
 /// Condições de contorno:
 /// - Ventoinhas do gabinete e frestas: vazão imposta nas faces da chapa. A vazão de cada uma vem do ponto
@@ -18,8 +19,8 @@ namespace ControleVentoinhas;
 /// - Aletas do cooler e dissipador da placa de vídeo: meio poroso (freiam o ar de lado, deixam passar
 ///   na direção das aletas) e recebem o calor (watts) da CPU e da GPU.
 ///
-/// Aproximações (para rodar ao vivo): grade de ~1,5 cm (redemoinhos menores que isso não aparecem),
-/// aletas como meio poroso, viscosidade só a numérica, e o tempo da animação em câmera lenta.
+/// Aproximações (para rodar ao vivo): grade de 1,5 a 2,5 cm (o que é menor entra pelo modelo de turbulência),
+/// aletas como meio poroso e o tempo da animação em câmera lenta.
 /// Unidades: mm, mm/s, °C, Pa.
 /// </summary>
 public sealed class CaseFluid
@@ -28,10 +29,15 @@ public sealed class CaseFluid
     const float Rho = 1.12f, Cp = 1005f;                 // ar a ~30 °C e ~750 m
     const float MmPerCfm = 471947.4f;                     // 1 CFM = 471 947 mm³/s
     const float G = 9810f;                                // mm/s²
+    const float NuAir = 16f;                              // viscosidade cinemática do ar (mm²/s)
+    const float Cs = 0.17f;                               // constante de Smagorinsky
+    const float SwirlRatio = 0.35f;                       // velocidade de giro / velocidade axial na saída de uma ventoinha
 
     public readonly int NX, NY, NZ;
     public readonly float HX, HY, HZ;
-    readonly float[] _u, _v, _w, _u0, _v0, _w0;
+    readonly float[] _u, _v, _w, _u0, _v0, _w0, _uh, _vh, _wh;
+    readonly float[] _nut;                                // viscosidade turbulenta (Smagorinsky) por célula, mm²/s
+    readonly List<(int comp, int idx, float target)> _swirl = new();   // giro do ar na saída das ventoinhas
     readonly bool[] _fu, _fv, _fw;                         // face com velocidade imposta
     readonly float[] _t, _t0, _q, _heat;                  // temperatura, pressão (escalada), W/célula
     readonly byte[] _solid;                               // 1 = peça sólida
@@ -59,9 +65,10 @@ public sealed class CaseFluid
         NX = (int)MathF.Ceiling(LX / cellMm); NY = (int)MathF.Ceiling(LY / cellMm); NZ = (int)MathF.Ceiling(LZ / cellMm);
         HX = LX / NX; HY = LY / NY; HZ = LZ / NZ;
         int nc = NX * NY * NZ;
-        _u = new float[(NX + 1) * NY * NZ]; _u0 = new float[_u.Length]; _fu = new bool[_u.Length];
-        _v = new float[NX * (NY + 1) * NZ]; _v0 = new float[_v.Length]; _fv = new bool[_v.Length];
-        _w = new float[NX * NY * (NZ + 1)]; _w0 = new float[_w.Length]; _fw = new bool[_w.Length];
+        _u = new float[(NX + 1) * NY * NZ]; _u0 = new float[_u.Length]; _uh = new float[_u.Length]; _fu = new bool[_u.Length];
+        _v = new float[NX * (NY + 1) * NZ]; _v0 = new float[_v.Length]; _vh = new float[_v.Length]; _fv = new bool[_v.Length];
+        _w = new float[NX * NY * (NZ + 1)]; _w0 = new float[_w.Length]; _wh = new float[_w.Length]; _fw = new bool[_w.Length];
+        _nut = new float[NX * NY * NZ];
         _t = new float[nc]; _t0 = new float[nc]; _q = new float[nc]; _heat = new float[nc];
         _solid = new byte[nc]; _drag = new Vector3[nc]; _inflowCell = new bool[nc];
     }
@@ -89,22 +96,28 @@ public sealed class CaseFluid
         MeanPa = air.PressurePa;
         Array.Clear(_fu); Array.Clear(_fv); Array.Clear(_fw);
         Array.Clear(_solid); Array.Clear(_heat); Array.Clear(_inflowCell);
+        _swirl.Clear();
         Array.Fill(_drag, Vector3.Zero);
         _inlets.Clear();
 
         // Peças sólidas (mesmas medidas do desenho 3D)
-        Solid(8, 4, 26, 168, 90, 178);          // fonte PK-550
-        Solid(196, 4, 42, 300, 30, 150);        // HD 3,5"
-        Solid(212, 270, 0, 233, 398, 34);       // memórias
-        Solid(21, 330, 0, 58, 418, 40);         // tampa do I/O
-        Solid(60, 398, 0, 172, 414, 22);        // dissipador do VRM
+        Solid(6, 3, 26, 156, 89, 176);          // fonte PK-550
+        Solid(170, 3, 50, 317, 29, 152);        // HD 3,5"
+        Solid(204, 29, 72, 304, 36, 142);       // SSD 2,5" em cima do HD
+        SolidPrism(new (float, float)[] { (318, 0), (396, 0), (396, 112), (364, 112) }, 28, 199);   // tampa inclinada do HD
+        Solid(200, 272, 0, 230, 404, 40);       // memórias
+        Solid(28, 322, 0, 64, 421, 36);         // tampa do I/O
+        Solid(64, 402, 0, 188, 418, 28);        // dissipador do VRM (em cima)
+        Solid(30, 296, 0, 50, 400, 28);         // dissipador do VRM (do lado)
         if (hasGpu)
         {
-            Solid(21, 222, 6, 252, 236, 112);   // PCB + backplate da placa de vídeo
-            Porous(21, 194, 6, 252, 222, 112, new Vector3(20, 60, 20));   // dissipador (aletas)
+            Solid(4, 232, 8, 244, 237, 118);    // PCB da placa de vídeo
+            // Dissipador: aletas em pé, uma atrás da outra ao longo da placa (o ar sobe e sai de lado)
+            Porous(4, 197, 10, 244, 231, 116, new Vector3(300, 40, 30));
         }
-        // Torre do cooler: aletas horizontais (o ar passa de frente para trás e de lado, não para cima)
-        Porous(92, 264, 14, 176, 396, 124, new Vector3(25, 400, 60));
+        // Torre do cooler: aletas paralelas à placa-mãe (empilhadas na direção do vidro):
+        // o ar passa de frente para trás (e um pouco para cima/baixo), mas não atravessa as aletas
+        Porous(124, 255, 12, 174, 405, 131, new Vector3(25, 40, 400));
 
         // Paredes: toda face da borda e toda face encostada numa peça sólida fica parada (0)
         for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i <= NX; i++)
@@ -143,6 +156,17 @@ public sealed class CaseFluid
             float sign = f.Intake ? (atMax ? -1 : 1) : (atMax ? 1 : -1);
             SetFaces(faces, flux, sign, f.Intake, false, f.Intake ? null : outlets);
             if (f.Intake) inFlux += flux; else outFlux += flux;
+            if (f.Intake)
+            {
+                float vAx = flux / (MathF.PI * (r * r - hub * hub));
+                switch (f.Side)
+                {
+                    case CaseSide.Frente: AddSwirl(0, NX - 1, (1 - f.Pos) * LY, LZ / 2, r, vAx); break;
+                    case CaseSide.Tras: AddSwirl(0, 0, (1 - f.Pos) * LY, LZ / 2, r, vAx); break;
+                    case CaseSide.Fundo: AddSwirl(1, 0, f.Pos * LX, LZ / 2, r, vAx); break;
+                    default: AddSwirl(1, NY - 1, f.Pos * LX, LZ / 2, r, vAx); break;
+                }
+            }
         }
         // Frestas (sem filtro): o que falta para fechar a conta entra (ou sai) por elas
         if (Math.Abs(air.LeakCfm) >= 0.05f)
@@ -152,10 +176,10 @@ public sealed class CaseFluid
             var g = ChassisScene.Gaps;
             var regions = new[]
             {
-                RectX(0, 120, 204, 18, 120),     // slots PCI
-                RectX(0, 92, 116, 20, 180),      // grade traseira
+                RectX(0, 104, 199, 16, 124),     // 7 tampas de slot PCI
+                RectX(0, 89, 104, 20, 180),      // grade traseira (entre a fonte e os slots)
                 RectY(NY, 360, 415, 10, 190),    // topo aberto na frente
-                RectY(0, 300, 345, 40, 160),     // fundo
+                RectY(0, 240, 316, 152, 196),    // furos do chão
             };
             for (int n = 0; n < regions.Length; n++)
             {
@@ -174,22 +198,28 @@ public sealed class CaseFluid
         if (cpuFanRpm is float cr && cr > 50)
         {
             float flux = Math.Clamp(62f * cr / 1500f, 0, 90) * MmPerCfm;          // ventoinha de 120 mm de cooler: ~62 CFM a 1500 RPM
-            int iPlane = (int)MathF.Round(196 / HX);
-            SetFaces(DiskX(iPlane, 330, 69, 15, 56), flux, -1, false, false, null, internalFan: true);
+            int iPlane = (int)MathF.Round(186.5f / HX);
+            SetFaces(DiskX(iPlane, 330, 71, 15, 56), flux, -1, false, false, null, internalFan: true);
+            AddSwirl(0, iPlane - 1, 330, 71, 56, flux / (MathF.PI * (56 * 56 - 15 * 15)));
         }
         if (hasGpu && gpuFanRpm is float gr && gr > 50)
         {
             float flux = Math.Clamp(18f * gr / 2000f, 0, 30) * MmPerCfm;          // cada ventoinha de ~80 mm: ~18 CFM a 2000 RPM
-            int jPlane = (int)MathF.Round(194 / HY);
-            SetFaces(DiskY(jPlane, 90, 59, 10, 38), flux, 1, false, false, null, internalFan: true);
-            SetFaces(DiskY(jPlane, 187, 59, 10, 38), flux, 1, false, false, null, internalFan: true);
+            int jPlane = (int)MathF.Round(197 / HY);
+            foreach (var gx in new[] { 70f, 175f })
+            {
+                SetFaces(DiskY(jPlane, gx, 63, 10, 38), flux, 1, false, false, null, internalFan: true);
+                AddSwirl(1, jPlane, gx, 63, 38, flux / (MathF.PI * (38 * 38 - 10 * 10)));
+            }
         }
 
-        // Calor: CPU no cooler, GPU no dissipador, placa/VRM/SSD perto da bandeja
-        Heat(92, 264, 14, 176, 396, 124, cpuW);
-        if (hasGpu) Heat(21, 194, 6, 252, 222, 112, gpuW);
-        Heat(60, 370, 0, 172, 398, 30, otherW * 0.4f);
-        Heat(21, 114, 0, 277, 418, 20, otherW * 0.6f);
+        // Calor: CPU no cooler, GPU no dissipador; o resto (placa, VRM, memórias, HD) perto de cada peça
+        Heat(124, 255, 12, 174, 405, 131, cpuW);
+        if (hasGpu) Heat(4, 197, 10, 244, 231, 116, gpuW);
+        Heat(28, 296, 0, 188, 421, 34, otherW * 0.3f);
+        Heat(28, 116, 0, 272, 421, 20, otherW * 0.45f);
+        Heat(196, 268, 0, 236, 408, 44, otherW * 0.1f);
+        Heat(170, 29, 50, 317, 50, 152, otherW * 0.15f);
 
         // Começa já perto do regime (a câmera lenta levaria muito tempo para "esquentar")
         if (first) for (int n = 0; n < 140; n++) Step(0.015f);
@@ -212,8 +242,61 @@ public sealed class CaseFluid
         foreach (var c in cells) _heat[c] += watts / cells.Count;
     }
 
+    void SolidPrism((float x, float y)[] prof, float z0, float z1)
+    {
+        float x0 = prof.Min(q => q.x), x1 = prof.Max(q => q.x), y0 = prof.Min(q => q.y), y1 = prof.Max(q => q.y);
+        ForCells(x0, y0, z0, x1, y1, z1, c =>
+        {
+            int i = c % NX, j = c / NX % NY;
+            float x = (i + 0.5f) * HX, y = (j + 0.5f) * HY;
+            bool inside = false;
+            for (int a = 0, b = prof.Length - 1; a < prof.Length; b = a++)
+                if ((prof[a].y > y) != (prof[b].y > y) && x < (prof[b].x - prof[a].x) * (y - prof[a].y) / (prof[b].y - prof[a].y) + prof[a].x) inside = !inside;
+            if (inside) _solid[c] = 1;
+        });
+    }
+
+    /// <summary>
+    /// Giro do ar logo depois de uma ventoinha (as pás empurram o ar para a frente e também de lado).
+    /// axis 0 = ventoinha em pé (eixo X), 1 = deitada (eixo Y); plane = camada de células logo depois dela.
+    /// </summary>
+    void AddSwirl(int axis, int plane, float c1, float c2, float r, float vAxial)
+    {
+        float vt = vAxial * SwirlRatio;
+        if (axis == 0)
+        {
+            int i = Math.Clamp(plane, 0, NX - 1);
+            for (int k = 1; k < NZ; k++) for (int j = 1; j < NY; j++)
+            {
+                // Face v (de baixo da célula) e face w (de trás da célula)
+                float yv = j * HY, zv = (k + 0.5f) * HZ, yw = (j + 0.5f) * HY, zw = k * HZ;
+                float dv = MathF.Sqrt((yv - c1) * (yv - c1) + (zv - c2) * (zv - c2));
+                float dw = MathF.Sqrt((yw - c1) * (yw - c1) + (zw - c2) * (zw - c2));
+                // tangente (eixo X): t = (−dz, dy)/d → v = −dz, w = +dy
+                if (dv > 8 && dv < r && !_fv[IV(i, j, k)]) _swirl.Add((1, IV(i, j, k), -vt * (zv - c2) / r));
+                if (dw > 8 && dw < r && !_fw[IW(i, j, k)]) _swirl.Add((2, IW(i, j, k), vt * (yw - c1) / r));
+            }
+        }
+        else
+        {
+            int j = Math.Clamp(plane, 0, NY - 1);
+            for (int k = 1; k < NZ; k++) for (int i = 1; i < NX; i++)
+            {
+                float xu = i * HX, zu = (k + 0.5f) * HZ, xw = (i + 0.5f) * HX, zw = k * HZ;
+                float du = MathF.Sqrt((xu - c1) * (xu - c1) + (zu - c2) * (zu - c2));
+                float dw = MathF.Sqrt((xw - c1) * (xw - c1) + (zw - c2) * (zw - c2));
+                if (du > 8 && du < r && !_fu[IU(i, j, k)]) _swirl.Add((0, IU(i, j, k), vt * (zu - c2) / r));
+                if (dw > 8 && dw < r && !_fw[IW(i, j, k)]) _swirl.Add((2, IW(i, j, k), -vt * (xw - c1) / r));
+            }
+        }
+    }
+
     void ForCells(float x0, float y0, float z0, float x1, float y1, float z1, Action<int> a)
     {
+        // Peça mais fina que uma célula: pega a célula do meio dela (senão ela "some" da grade)
+        if (x1 - x0 < HX) { float m = (x0 + x1) / 2; x0 = x1 = (MathF.Floor(m / HX) + 0.5f) * HX; }
+        if (y1 - y0 < HY) { float m = (y0 + y1) / 2; y0 = y1 = (MathF.Floor(m / HY) + 0.5f) * HY; }
+        if (z1 - z0 < HZ) { float m = (z0 + z1) / 2; z0 = z1 = (MathF.Floor(m / HZ) + 0.5f) * HZ; }
         for (int k = 0; k < NZ; k++)
         {
             float z = (k + 0.5f) * HZ; if (z < z0 || z > z1) continue;
@@ -349,25 +432,64 @@ public sealed class CaseFluid
             if (kd > 0) _w[f] /= 1 + dt * kd;
         }
 
-        // 2) Advecção da velocidade (semi-Lagrangiana: volta pelo caminho do ar e pega o valor de lá)
+        // 2) Advecção da velocidade (MacCormack: vai e volta pelo caminho do ar e corrige o erro; com limitador)
         Array.Copy(_u, _u0, _u.Length); Array.Copy(_v, _v0, _v.Length); Array.Copy(_w, _w0, _w.Length);
+        Array.Copy(_u, _uh, _u.Length); Array.Copy(_v, _vh, _v.Length); Array.Copy(_w, _wh, _w.Length);
         for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 1; i < NX; i++)
         {
             int f = IU(i, j, k); if (_fu[f]) continue;
             var p = new Vector3(i * HX, (j + 0.5f) * HY, (k + 0.5f) * HZ);
-            _u[f] = SampleU(_u0, p - Vel0(p) * dt);
+            _uh[f] = SampleU(_u0, p - Vel0(p) * dt);
         }
         for (int k = 0; k < NZ; k++) for (int j = 1; j < NY; j++) for (int i = 0; i < NX; i++)
         {
             int f = IV(i, j, k); if (_fv[f]) continue;
             var p = new Vector3((i + 0.5f) * HX, j * HY, (k + 0.5f) * HZ);
-            _v[f] = SampleV(_v0, p - Vel0(p) * dt);
+            _vh[f] = SampleV(_v0, p - Vel0(p) * dt);
         }
         for (int k = 1; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
         {
             int f = IW(i, j, k); if (_fw[f]) continue;
             var p = new Vector3((i + 0.5f) * HX, (j + 0.5f) * HY, k * HZ);
-            _w[f] = SampleW(_w0, p - Vel0(p) * dt);
+            _wh[f] = SampleW(_w0, p - Vel0(p) * dt);
+        }
+        for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 1; i < NX; i++)
+        {
+            int f = IU(i, j, k); if (_fu[f]) continue;
+            var p = new Vector3(i * HX, (j + 0.5f) * HY, (k + 0.5f) * HZ);
+            var vel = Vel0(p);
+            float back = SampleU(_uh, p + vel * dt);
+            var (lo, hi) = MinMax(_u0, (p.X - vel.X * dt) / HX, (p.Y - vel.Y * dt) / HY - 0.5f, (p.Z - vel.Z * dt) / HZ - 0.5f, NX + 1, NY, NZ);
+            _u[f] = Math.Clamp(_uh[f] + 0.5f * (_u0[f] - back), lo, hi);
+        }
+        for (int k = 0; k < NZ; k++) for (int j = 1; j < NY; j++) for (int i = 0; i < NX; i++)
+        {
+            int f = IV(i, j, k); if (_fv[f]) continue;
+            var p = new Vector3((i + 0.5f) * HX, j * HY, (k + 0.5f) * HZ);
+            var vel = Vel0(p);
+            float back = SampleV(_vh, p + vel * dt);
+            var (lo, hi) = MinMax(_v0, (p.X - vel.X * dt) / HX - 0.5f, (p.Y - vel.Y * dt) / HY, (p.Z - vel.Z * dt) / HZ - 0.5f, NX, NY + 1, NZ);
+            _v[f] = Math.Clamp(_vh[f] + 0.5f * (_v0[f] - back), lo, hi);
+        }
+        for (int k = 1; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
+        {
+            int f = IW(i, j, k); if (_fw[f]) continue;
+            var p = new Vector3((i + 0.5f) * HX, (j + 0.5f) * HY, k * HZ);
+            var vel = Vel0(p);
+            float back = SampleW(_wh, p + vel * dt);
+            var (lo, hi) = MinMax(_w0, (p.X - vel.X * dt) / HX - 0.5f, (p.Y - vel.Y * dt) / HY - 0.5f, (p.Z - vel.Z * dt) / HZ, NX, NY, NZ + 1);
+            _w[f] = Math.Clamp(_wh[f] + 0.5f * (_w0[f] - back), lo, hi);
+        }
+
+        // 2b) Viscosidade: a do ar + a turbulenta (LES, Smagorinsky: νt = (Cs·Δ)²·|S|)
+        Viscosity(dt);
+
+        // 2c) Giro do ar na saída das ventoinhas (as pás empurram de lado também)
+        float relax = Math.Min(1, dt * 40);
+        foreach (var (comp, idx, target) in _swirl)
+        {
+            var a = comp == 0 ? _u : comp == 1 ? _v : _w;
+            a[idx] += (target - a[idx]) * relax;
         }
 
         // 3) Projeção: acha a pressão que deixa o fluxo sem divergência (massa conservada)
@@ -429,6 +551,104 @@ public sealed class CaseFluid
             if (v1 > 0) { fl += v1; ft += v1 * _t[C(i, NY - 1, k)]; }
         }
         ExhaustC = fl > 0 ? (float)(ft / fl) : InteriorC;
+    }
+
+    void Viscosity(float dt)
+    {
+        float delta = MathF.Cbrt(HX * HY * HZ), l2 = (Cs * delta) * (Cs * delta);
+        float nuMax = 0;
+        for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
+        {
+            int c = C(i, j, k);
+            if (_solid[c] != 0) { _nut[c] = 0; continue; }
+            // Tensor da taxa de deformação S (derivadas da velocidade no centro da célula)
+            float dudx = (_u[IU(i + 1, j, k)] - _u[IU(i, j, k)]) / HX;
+            float dvdy = (_v[IV(i, j + 1, k)] - _v[IV(i, j, k)]) / HY;
+            float dwdz = (_w[IW(i, j, k + 1)] - _w[IW(i, j, k)]) / HZ;
+            int im = Math.Max(i - 1, 0), ip = Math.Min(i + 1, NX - 1), jm = Math.Max(j - 1, 0), jp = Math.Min(j + 1, NY - 1), km = Math.Max(k - 1, 0), kp = Math.Min(k + 1, NZ - 1);
+            float dx2 = (ip - im) * HX, dy2 = (jp - jm) * HY, dz2 = (kp - km) * HZ;
+            float dudy = dy2 > 0 ? (UC(i, jp, k) - UC(i, jm, k)) / dy2 : 0, dudz = dz2 > 0 ? (UC(i, j, kp) - UC(i, j, km)) / dz2 : 0;
+            float dvdx = dx2 > 0 ? (VC(ip, j, k) - VC(im, j, k)) / dx2 : 0, dvdz = dz2 > 0 ? (VC(i, j, kp) - VC(i, j, km)) / dz2 : 0;
+            float dwdx = dx2 > 0 ? (WC(ip, j, k) - WC(im, j, k)) / dx2 : 0, dwdy = dy2 > 0 ? (WC(i, jp, k) - WC(i, jm, k)) / dy2 : 0;
+            float sxy = 0.5f * (dudy + dvdx), sxz = 0.5f * (dudz + dwdx), syz = 0.5f * (dvdz + dwdy);
+            float s2 = dudx * dudx + dvdy * dvdy + dwdz * dwdz + 2 * (sxy * sxy + sxz * sxz + syz * syz);
+            _nut[c] = l2 * MathF.Sqrt(2 * s2);
+            nuMax = Math.Max(nuMax, _nut[c]);
+        }
+        NuTurbMax = nuMax;
+        // Difusão explícita (estável: ν·dt·(2/hx²+2/hy²+2/hz²) fica bem abaixo de 1)
+        float ix2 = 1 / (HX * HX), iy2 = 1 / (HY * HY), iz2 = 1 / (HZ * HZ);
+        float lim = 0.9f / (dt * 2 * (ix2 + iy2 + iz2));
+        Array.Copy(_u, _u0, _u.Length); Array.Copy(_v, _v0, _v.Length); Array.Copy(_w, _w0, _w.Length);
+        for (int k = 0; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 1; i < NX; i++)
+        {
+            int f = IU(i, j, k); if (_fu[f]) continue;
+            float nu = Math.Min(lim, NuAir + 0.5f * (_nut[C(i - 1, j, k)] + _nut[C(i, j, k)]));
+            float c0 = _u0[f];
+            float lap = (_u0[IU(i - 1, j, k)] + _u0[IU(i + 1, j, k)] - 2 * c0) * ix2
+                      + ((j > 0 ? _u0[IU(i, j - 1, k)] : c0) + (j < NY - 1 ? _u0[IU(i, j + 1, k)] : c0) - 2 * c0) * iy2
+                      + ((k > 0 ? _u0[IU(i, j, k - 1)] : c0) + (k < NZ - 1 ? _u0[IU(i, j, k + 1)] : c0) - 2 * c0) * iz2;
+            _u[f] = c0 + dt * nu * lap;
+        }
+        for (int k = 0; k < NZ; k++) for (int j = 1; j < NY; j++) for (int i = 0; i < NX; i++)
+        {
+            int f = IV(i, j, k); if (_fv[f]) continue;
+            float nu = Math.Min(lim, NuAir + 0.5f * (_nut[C(i, j - 1, k)] + _nut[C(i, j, k)]));
+            float c0 = _v0[f];
+            float lap = ((i > 0 ? _v0[IV(i - 1, j, k)] : c0) + (i < NX - 1 ? _v0[IV(i + 1, j, k)] : c0) - 2 * c0) * ix2
+                      + (_v0[IV(i, j - 1, k)] + _v0[IV(i, j + 1, k)] - 2 * c0) * iy2
+                      + ((k > 0 ? _v0[IV(i, j, k - 1)] : c0) + (k < NZ - 1 ? _v0[IV(i, j, k + 1)] : c0) - 2 * c0) * iz2;
+            _v[f] = c0 + dt * nu * lap;
+        }
+        for (int k = 1; k < NZ; k++) for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++)
+        {
+            int f = IW(i, j, k); if (_fw[f]) continue;
+            float nu = Math.Min(lim, NuAir + 0.5f * (_nut[C(i, j, k - 1)] + _nut[C(i, j, k)]));
+            float c0 = _w0[f];
+            float lap = ((i > 0 ? _w0[IW(i - 1, j, k)] : c0) + (i < NX - 1 ? _w0[IW(i + 1, j, k)] : c0) - 2 * c0) * ix2
+                      + ((j > 0 ? _w0[IW(i, j - 1, k)] : c0) + (j < NY - 1 ? _w0[IW(i, j + 1, k)] : c0) - 2 * c0) * iy2
+                      + (_w0[IW(i, j, k - 1)] + _w0[IW(i, j, k + 1)] - 2 * c0) * iz2;
+            _w[f] = c0 + dt * nu * lap;
+        }
+    }
+
+    // Velocidade no centro da célula (média das duas faces)
+    float UC(int i, int j, int k) => 0.5f * (_u[IU(i, j, k)] + _u[IU(i + 1, j, k)]);
+    float VC(int i, int j, int k) => 0.5f * (_v[IV(i, j, k)] + _v[IV(i, j + 1, k)]);
+    float WC(int i, int j, int k) => 0.5f * (_w[IW(i, j, k)] + _w[IW(i, j, k + 1)]);
+
+    /// <summary>Maior viscosidade turbulenta do último passo (mm²/s).</summary>
+    public float NuTurbMax { get; private set; }
+
+    /// <summary>Vorticidade (rotação do ar, 1/s) num ponto: mostra onde estão os redemoinhos.</summary>
+    public Vector3 Vorticity(Vector3 p)
+    {
+        const float e = 6;
+        var dx = new Vector3(e, 0, 0); var dy = new Vector3(0, e, 0); var dz = new Vector3(0, 0, e);
+        var vxp = Velocity(p + dx); var vxm = Velocity(p - dx);
+        var vyp = Velocity(p + dy); var vym = Velocity(p - dy);
+        var vzp = Velocity(p + dz); var vzm = Velocity(p - dz);
+        float i2 = 1 / (2 * e);
+        return new((vyp.Z - vym.Z - (vzp.Y - vzm.Y)) * i2, (vzp.X - vzm.X - (vxp.Z - vxm.Z)) * i2, (vxp.Y - vxm.Y - (vyp.X - vym.X)) * i2);
+    }
+
+    /// <summary>Pressão (Pa, em relação ao quarto) num ponto qualquer.</summary>
+    public float PressureAtPoint(Vector3 p) => MeanPa + (SampleC(_q, p) - _qMean) * _pScale;
+
+    static (float lo, float hi) MinMax(float[] a, float x, float y, float z, int nx, int ny, int nz)
+    {
+        x = Math.Clamp(x, 0, nx - 1.001f); y = Math.Clamp(y, 0, ny - 1.001f); z = Math.Clamp(z, 0, nz - 1.001f);
+        int i = (int)x, j = (int)y, k = (int)z;
+        int i1 = Math.Min(i + 1, nx - 1), j1 = Math.Min(j + 1, ny - 1), k1 = Math.Min(k + 1, nz - 1);
+        float lo = float.MaxValue, hi = float.MinValue;
+        foreach (var kk in stackalloc[] { k, k1 })
+            foreach (var jj in stackalloc[] { j, j1 })
+                foreach (var ii in stackalloc[] { i, i1 })
+                {
+                    float v = a[(kk * ny + jj) * nx + ii];
+                    if (v < lo) lo = v; if (v > hi) hi = v;
+                }
+        return (lo, hi);
     }
 
     void Project(float dt)

@@ -354,6 +354,64 @@ sealed class GdiHudCanvas : IHudCanvas, IDisposable
         _g.FillPolygon(Brush(c), pts);
     }
 
+    public void FillPolygonLinear(float[] xy, float x1, float y1, Rgba c1, float x2, float y2, Rgba c2)
+    {
+        var pts = new PointF[xy.Length / 2];
+        for (int i = 0; i < pts.Length; i++) pts[i] = new PointF(X(xy[2 * i]), Y(xy[2 * i + 1]));
+        var p1 = new PointF(X(x1), Y(y1)); var p2 = new PointF(X(x2), Y(y2));
+        if (Math.Abs(p1.X - p2.X) + Math.Abs(p1.Y - p2.Y) < 0.5f) { _g.FillPolygon(Brush(Rgba.Mix(c1, c2, 0.5f)), pts); return; }
+        using var b = new LinearGradientBrush(p1, p2, Col(c1), Col(c2)) { WrapMode = WrapMode.TileFlipXY };
+        _g.FillPolygon(b, pts);
+    }
+
+    public void StrokePolyline(float[] xy, Rgba c, float width)
+    {
+        if (xy.Length < 4) return;
+        var pts = new PointF[xy.Length / 2];
+        for (int i = 0; i < pts.Length; i++) pts[i] = new PointF(X(xy[2 * i]), Y(xy[2 * i + 1]));
+        int key = (int)MathF.Round(width * _k * 4);
+        if (!_pens.TryGetValue((c, key), out var pen))
+            _pens[(c, key)] = pen = new Pen(Col(c), Math.Max(0.6f, key / 4f)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        pen.LineJoin = LineJoin.Round;
+        _g.DrawLines(pen, pts);
+    }
+
+    // Brilho que some até transparente (fumaça, luz do RGB): imagem pronta reaproveitada (muito mais rápido que degradê)
+    readonly Dictionary<int, Bitmap> _glows = new();
+    static Bitmap MakeGlow(Rgba c)
+    {
+        const int n = 48;
+        var bmp = new Bitmap(n, n, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float dx = (x + 0.5f) / n * 2 - 1, dy = (y + 0.5f) / n * 2 - 1, d = MathF.Sqrt(dx * dx + dy * dy);
+                int a = (int)(c.A * Math.Clamp(1 - d, 0, 1));
+                bmp.SetPixel(x, y, Color.FromArgb(a, c.R, c.G, c.B));
+            }
+        return bmp;
+    }
+
+    public void FillGlow(float cx, float cy, float rx, float ry, Rgba inner, Rgba outer)
+    {
+        var r = new RectangleF(X(cx - rx), Y(cy - ry), Math.Max(1, 2 * rx * _k), Math.Max(1, 2 * ry * _k));
+        if (outer.A == 0 && outer.R == inner.R && outer.G == inner.G && outer.B == inner.B)
+        {
+            int key = (inner.R >> 3) << 18 | (inner.G >> 3) << 13 | (inner.B >> 3) << 8 | Math.Max(1, inner.A >> 1);
+            if (!_glows.TryGetValue(key, out var bmp))
+            {
+                if (_glows.Count > 900) { foreach (var b0 in _glows.Values) b0.Dispose(); _glows.Clear(); }
+                _glows[key] = bmp = MakeGlow(new Rgba((byte)((inner.R >> 3) << 3 | 4), (byte)((inner.G >> 3) << 3 | 4), (byte)((inner.B >> 3) << 3 | 4), (byte)(Math.Max(1, inner.A >> 1) << 1)));
+            }
+            _g.DrawImage(bmp, r);
+            return;
+        }
+        using var path = new GraphicsPath();
+        path.AddEllipse(r);
+        using var b = new PathGradientBrush(path) { CenterColor = Col(inner), SurroundColors = new[] { Col(outer) } };
+        _g.FillPath(b, path);
+    }
+
     Font FontFor(HudFont f, float size)
     {
         // Unidades da cena ≈ pixels; a fonte do Windows é em pontos (96 DPI: 1 pt = 4/3 px)
@@ -389,7 +447,8 @@ sealed class GdiHudCanvas : IHudCanvas, IDisposable
         foreach (var b in _brushes.Values) b.Dispose();
         foreach (var f in _fonts.Values) f.Dispose();
         foreach (var p in _pens.Values) p.Dispose();
-        _brushes.Clear(); _fonts.Clear(); _pens.Clear();
+        foreach (var g in _glows.Values) g.Dispose();
+        _brushes.Clear(); _fonts.Clear(); _pens.Clear(); _glows.Clear();
     }
 }
 

@@ -57,9 +57,9 @@ public sealed class CaseSetup
     {
         Fans =
         {
-            new CaseFan { Name = "Frente RGB", Side = CaseSide.Frente, Pos = 0.45f, Intake = true, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f },
-            new CaseFan { Name = "Topo RGB 1", Side = CaseSide.Topo, Pos = 0.36f, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f, Filter = true },
-            new CaseFan { Name = "Topo RGB 2", Side = CaseSide.Topo, Pos = 0.67f, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f, Filter = true },
+            new CaseFan { Name = "Frente RGB", Side = CaseSide.Frente, Pos = 0.54f, Intake = true, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f },
+            new CaseFan { Name = "Topo RGB 1", Side = CaseSide.Topo, Pos = 0.37f, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f, Filter = true },
+            new CaseFan { Name = "Topo RGB 2", Side = CaseSide.Topo, Pos = 0.72f, Cfm = 50, MaxRpm = 1650, PressureMm = 1.05f, Filter = true },
             new CaseFan { Name = "Delta", Side = CaseSide.Tras, Pos = 0.2f, Cfm = 120.07f, MaxRpm = 2900, PressureMm = 9.0f, Match = "industrial", SizeMm = 120, NoiseDb = 47 },
         }
     };
