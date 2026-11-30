@@ -33,6 +33,25 @@ public sealed class AirImage
 }
 
 /// <summary>
+/// Placa de vídeo para o ar (opcional, por plataforma: no celular é OpenGL ES). Recebe as primitivas do quadro
+/// (12 números cada: x0, y0, w0, x1, y1, w1, sigma, r, g, b, quantidade, cabeça) e o z-buffer das peças, e
+/// escreve a imagem pronta. Se falhar, marca <see cref="Failed"/> e o AirRaster volta a montar no processador.
+/// </summary>
+public interface IAirGpu
+{
+    /// <summary>Ligada e funcionando.</summary>
+    bool Active { get; }
+    bool Failed { get; }
+    bool Render(AirGpuFrame f, AirImage img);
+    /// <summary>Solta a placa de vídeo (chamado na linha que montou).</summary>
+    void Release();
+}
+
+/// <summary>Um quadro para a placa de vídeo. Coordenadas em pixels da imagem; depth em meia resolução.</summary>
+public readonly record struct AirGpuFrame(int W, int H, float Scale, float[] Prims, int Count,
+    float[] Depth, int DepthW, int DepthH, bool AnyDepth, float Gain, float White);
+
+/// <summary>
 /// "Filme" do ar: em vez de milhares de brilhos e linhas desenhados um a um pelo Windows/Android (lento),
 /// cada lufada, rastro ou fio de ar é somado num buffer de luz aqui mesmo (em C#) e vira uma imagem só.
 /// - Soma de verdade (a fumaça densa satura como fumaça: alfa = 1 − e^(−densidade));
@@ -121,6 +140,22 @@ public sealed class AirRaster
     /// <summary>Linhas (threads) para montar a imagem final. 1 = só esta.</summary>
     public int Threads { get; set; } = 1;
 
+    /// <summary>Placa de vídeo (null = sempre no processador).</summary>
+    public IAirGpu? Gpu { get; set; }
+    bool _gpuFrame;
+    float[] _prims = new float[12 * 1024];
+    int _np;
+
+    void Prim(float x0, float y0, float w0, float x1, float y1, float w1, float sigma, float r, float g, float b, float amount, float head)
+    {
+        int o = _np * 12;
+        if (o + 12 > _prims.Length) Array.Resize(ref _prims, _prims.Length * 2);
+        var p = _prims;
+        p[o] = x0; p[o + 1] = y0; p[o + 2] = w0; p[o + 3] = x1; p[o + 4] = y1; p[o + 5] = w1;
+        p[o + 6] = sigma; p[o + 7] = r; p[o + 8] = g; p[o + 9] = b; p[o + 10] = amount; p[o + 11] = head;
+        _np++;
+    }
+
     // e^(−x) em tabela (x de 0 a 16)
     const int LutN = 2048; const float LutMax = 16f, LutK = LutN / LutMax;
     static readonly float[] ExpLut = BuildLut();
@@ -154,7 +189,9 @@ public sealed class AirRaster
 #if AIRSTATS
         long t0 = Now();
 #endif
-        foreach (var l in _lv) l.Clear();
+        _gpuFrame = Gpu?.Active == true;
+        _np = 0;
+        if (!_gpuFrame) foreach (var l in _lv) l.Clear();
         if (_anyDepth) Array.Clear(_depth);
         _anyDepth = false;
 #if AIRSTATS
@@ -227,6 +264,12 @@ public sealed class AirRaster
     public void Splat(float x, float y, float w, float sigma, float r, float g, float b, float amount)
     {
         if (amount <= 0.0004f || float.IsNaN(x) || float.IsNaN(y) || float.IsNaN(sigma)) return;
+        if (_gpuFrame)
+        {
+            if (sigma < 0.55f) { amount *= sigma * sigma / (0.55f * 0.55f); sigma = 0.55f; }
+            Prim(x, y, w, x, y, w, sigma, r, g, b, amount, 0);
+            return;
+        }
         int l = 0;
         while (sigma > 2.4f && l < Levels - 1) { sigma *= 0.5f; x = (x + 0.5f) * 0.5f - 0.5f; y = (y + 0.5f) * 0.5f - 0.5f; l++; }
         if (sigma < 0.55f) { amount *= sigma * sigma / (0.55f * 0.55f); sigma = 0.55f; }   // pequeno demais: mesma "massa", mais largo
@@ -275,6 +318,12 @@ public sealed class AirRaster
     public void Streak(float x0, float y0, float w0, float x1, float y1, float w1, float sigma, float r, float g, float b, float amount, float head = 0)
     {
         if (amount <= 0.0004f || float.IsNaN(x0 + y0 + x1 + y1 + sigma)) return;
+        if (_gpuFrame)
+        {
+            if (sigma < 0.5f) { amount *= sigma / 0.5f; sigma = 0.5f; }
+            Prim(x0, y0, w0, x1, y1, w1, sigma, r, g, b, amount, head);
+            return;
+        }
         int l = 0;
         while (sigma > 2.4f && l < Levels - 1)
         {
@@ -451,6 +500,16 @@ public sealed class AirRaster
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public bool Resolve(AirImage img, float gain, float white)
     {
+        if (_gpuFrame)
+        {
+            if (_np == 0) return false;
+            try
+            {
+                if (Gpu!.Render(new AirGpuFrame(W, H, Scale, _prims, _np, _depth, _dw, _dh, _anyDepth, gain, white), img)) return true;
+            }
+            catch (Exception) { }
+            return false;   // falhou: o próximo quadro já volta para o processador (Gpu.Active = false)
+        }
 #if AIRSTATS
         TDraw += Ms(_tDraw0);
         long t0 = Now();
