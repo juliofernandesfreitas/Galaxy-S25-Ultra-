@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -37,6 +39,9 @@ public static class Anim
     /// <summary>Animações paradas porque outra janela cobre esta.</summary>
     public static bool Paused => _paused;
 
+    /// <summary>Quadros por segundo que as animações receberam (o último segundo andando).</summary>
+    public static double Passos { get; private set; }
+
     public static void Run(Func<double, bool> step)
     {
         if (Items.Contains(step)) return;
@@ -66,10 +71,14 @@ public static class Anim
         double dt = _lastFrame is TimeSpan lf ? (t - lf).TotalSeconds : Tela.Quadro;
         if (dt <= 0 || dt > 0.25) dt = Tela.Quadro;
         _lastFrame = t;
-        if (Medir)
+        _quadros++;
+        double agora = Now;
+        if (agora - _medidoEm >= 1)
         {
-            _quadros++;
-            if (Now - _medidoEm >= 1) { Console.WriteLine($"[tela] {_quadros} quadros/s ({Items.Count} animações)"); _quadros = 0; _medidoEm = Now; }
+            // Só vale um segundo andando direto (parado no meio não conta)
+            if (_medidoEm > 0 && agora - _medidoEm < 1.5) Passos = _quadros / (agora - _medidoEm);
+            if (Medir) Console.WriteLine($"[tela] {_quadros} quadros/s ({Items.Count} animações)");
+            _quadros = 0; _medidoEm = agora;
         }
         Step(Math.Min(dt, 0.1));
         if (Items.Count > 0) Pedir();
@@ -119,6 +128,39 @@ public static class Anim
         Pedir();
     }
 
+    static readonly CultureInfo Br = CultureInfo.GetCultureInfo("pt-BR");
+
+    /// <summary>
+    /// A conta da folga para Configurações › Sobre: taxa do monitor, quadros do relógio e quanto do quadro o desenho
+    /// de cada gabinete usa (e quantos quadros por segundo ele daria).
+    /// </summary>
+    public static string Resumo()
+    {
+        var sb = new StringBuilder();
+        string passos = Passos > 0 ? string.Create(Br, $" ({Passos:0} quadros por segundo agora)") : "";
+        if (Tela.Lida)
+            sb.Append(string.Create(Br, $"Tela: {Tela.Hz:0} Hz. As animações andam no ritmo do monitor{passos} e param quando um jogo em tela cheia cobre a Central."));
+        else
+            sb.Append(string.Create(Br, $"Tela: o Linux não informou a taxa do monitor; desenhando a {Tela.Hz:0} quadros por segundo{passos}."));
+        bool algum = Linha(sb, CenaGabinete.Ultima3D, "Gabinete 3D");
+        algum |= Linha(sb, CenaGabinete.Ultima2D, "Gabinete da aba Ventoinhas");
+        if (!algum) sb.Append("\nGabinete: abra a aba Gabinete para medir o desenho.");
+        return sb.ToString();
+    }
+
+    static bool Linha(StringBuilder sb, CenaGabinete? c, string nome)
+    {
+        if (c == null || c.DesenhosPorSegundo <= 0) return false;
+        double quadro = 1000 / Tela.Hz, ms = c.DesenhoMs, ar = c.ArMs;
+        // O que segura o quadro: o desenho ou a imagem do ar (montada em outras linhas), o maior
+        double usado = Math.Max(ms, ar);
+        sb.Append(string.Create(Br, $"\n{nome} (última vez na tela): {c.DesenhosPorSegundo:0} quadros por segundo; cada desenho leva {ms:0.0} ms"));
+        if (ar > 0) sb.Append(string.Create(Br, $" e a imagem do ar {ar:0.0} ms (em {c.Nucleos} núcleos)"));
+        sb.Append(string.Create(Br, $" de um quadro de {quadro:0.0} ms: "));
+        sb.Append(usado < quadro ? string.Create(Br, $"sobram {quadro - usado:0.0} ms de folga.") : "não cabe em um quadro.");
+        return true;
+    }
+
     /// <summary>Confere (no máximo 4 vezes por segundo) se outra janela cobre esta.</summary>
     static bool Covered()
     {
@@ -138,6 +180,8 @@ public static class Tela
 {
     /// <summary>Quadros por segundo da janela agora.</summary>
     public static double Hz { get; private set; } = 60;
+    /// <summary>A taxa veio do monitor (XRandR ou CENTRALDOPC_HZ); false = 60 padrão do Avalonia.</summary>
+    public static bool Lida { get; private set; }
     /// <summary>Tempo de um quadro (s).</summary>
     public static double Quadro => 1 / Hz;
 
@@ -158,6 +202,7 @@ public static class Tela
             if (!RelogioDoAvalonia(v)) return;
             _aplicado = v;
             Hz = v;
+            Lida = true;
             Console.WriteLine($"[tela] desenhando a {v:0.##} quadros por segundo (monitor)");
         }
         catch { }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -323,6 +324,36 @@ public sealed class CenaGabinete : Control
     }
 
     public float BaseHeight => _3d != null ? 470 + ChassisScene3D.FooterHeight(_3d.Layers) : 380;
+
+    // Medidas para Configurações › Sobre (o desenho roda na linha de desenho do Avalonia)
+    public static CenaGabinete? Ultima3D { get; private set; }
+    public static CenaGabinete? Ultima2D { get; private set; }
+    double _desenhoMs, _porSeg;
+    long _contaIni, _contaUlt;
+    int _conta;
+    /// <summary>Tempo médio de um desenho (ms).</summary>
+    public double DesenhoMs => _desenhoMs;
+    /// <summary>Desenhos por segundo (o último segundo na tela).</summary>
+    public double DesenhosPorSegundo => _porSeg;
+    /// <summary>Tempo para montar a imagem do ar (ms), nas outras linhas; 0 no 2D.</summary>
+    public double ArMs => _3d?.AirMs ?? 0;
+    public int Nucleos => _3d?.AirThreads ?? 0;
+
+    void Medir(long t0)
+    {
+        long agora = Stopwatch.GetTimestamp();
+        double ms = (agora - t0) * 1000.0 / Stopwatch.Frequency;
+        _desenhoMs = _desenhoMs == 0 ? ms : _desenhoMs + (ms - _desenhoMs) * 0.1;
+        // Desenhos por segundo; parou mais de 1/4 s: recomeça a contar
+        if (_contaIni == 0 || (agora - _contaUlt) * 4 > Stopwatch.Frequency) { _contaIni = agora; _conta = 0; }
+        else if (++_conta > 0 && agora - _contaIni >= Stopwatch.Frequency)
+        {
+            _porSeg = _conta * (double)Stopwatch.Frequency / (agora - _contaIni);
+            _contaIni = agora; _conta = 0;
+        }
+        _contaUlt = agora;
+        if (_3d != null) Ultima3D = this; else Ultima2D = this;
+    }
     public float SceneWidth => _3d != null ? ChassisScene3D.W : ChassisScene.W;
 
     public CaseLayer Layers
@@ -455,12 +486,21 @@ public sealed class CenaGabinete : Control
         if (_anexado && !App.Prints) Andar();   // voltou a aparecer (troca de aba): o relógio volta a andar
         float sceneH = BaseHeight;
         float k = w / SceneWidth;
+        // Como no Windows: no 2D a altura da cena acompanha o cartão (de 340 a 560) e tudo escala junto
+        if (_2d != null) sceneH = Math.Clamp(h / k, 340, 560);
         if (sceneH * k > h) k = h / sceneH;
         _k = k; _ox = (w - SceneWidth * k) / 2;
         context.Custom(new Op(new Rect(Bounds.Size), this, k, _ox, sceneH));
     }
 
     void DrawScene(SKCanvas canvas, float k, float ox, float sceneH)
+    {
+        long t0 = Stopwatch.GetTimestamp();
+        try { DrawSceneNow(canvas, k, ox, sceneH); }
+        finally { Medir(t0); }
+    }
+
+    void DrawSceneNow(SKCanvas canvas, float k, float ox, float sceneH)
     {
         var hc = _canvas ??= new SkiaHudCanvas();
         hc.Canvas = canvas;

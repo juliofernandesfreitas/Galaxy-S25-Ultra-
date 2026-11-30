@@ -198,12 +198,27 @@ public class ChassisView : Control
         float h = _scene3 != null ? Math.Clamp(Height / k, 300, 900) : Math.Clamp(Height / k, 340, 560);
         if (h * k > Height) k = Height / h;
         _k = k; _ox = (Width - ChassisScene.W * k) / 2;
-        _pacer.BeginPaint();
         _canvas.Begin(g, k, _ox, 0);
         if (_scene3 != null) _scene3.Draw(_canvas, h, _data, Palette());
         else _scene.Draw(_canvas, h, _data, Palette());
         _canvas.End();
-        _pacer.EndPaint();
+    }
+
+    /// <summary>Medidas do último gabinete desenhado, para Configurações › Sobre.</summary>
+    public static FramePacer? Ritmo { get; private set; }
+    public static bool Ritmo3D { get; private set; }
+    /// <summary>Tempo médio para montar a imagem do ar (ms), na linha dela.</summary>
+    public static float ArMs { get; private set; }
+
+    // Mede o desenho inteiro (com a cópia do buffer para a tela), não só o OnPaint
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg != 0x000F /* WM_PAINT */) { base.WndProc(ref m); return; }
+        _pacer.BeginPaint();
+        try { base.WndProc(ref m); }
+        finally { _pacer.EndPaint(); }
+        Ritmo = _pacer; Ritmo3D = _scene3 != null;
+        if (_scene3 != null && _scene3.AirMs > 0) ArMs = ArMs == 0 ? (float)_scene3.AirMs : ArMs + ((float)_scene3.AirMs - ArMs) * 0.1f;
     }
 
 

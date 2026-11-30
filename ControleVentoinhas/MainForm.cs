@@ -1132,6 +1132,20 @@ public partial class MainForm : Form, IRemoteHost
                    "Usa LibreHardwareMonitor + driver PawnIO."
         };
         t8.Controls.Add(about); t8.SetColumnSpan(about, 2);
+        // A conta da folga do desenho (Hz da tela, passos do relógio, gabinete), a cada segundo enquanto aparece.
+        // Enquanto este texto está na tela o relógio anda, para medir o monitor.
+        var ritmo = new Label { AutoSize = true, MaximumSize = new Size(760, 0), ForeColor = Theme.SubText, Margin = new Padding(0, 2, 0, 4), Text = Anim.Resumo() };
+        t8.Controls.Add(ritmo); t8.SetColumnSpan(ritmo, 2);
+        Func<float, bool>? medir = null;
+        var ritmoTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        ritmoTimer.Tick += (_, _) =>
+        {
+            if (!Anim.OnScreen(ritmo)) return;
+            Anim.Run(medir ??= _ => Anim.OnScreen(ritmo));
+            string txt = Anim.Resumo();
+            if (ritmo.Text != txt) ritmo.Text = txt;
+        };
+        ritmoTimer.Start();
         var shots = new NiceButton("Salvar imagens de todas as abas", NiceButton.Kind.Secondary, Icon2.Copy) { Margin = new Padding(0, 6, 0, 0) };
         shots.Click += (_, _) => SaveScreenshots();
         t8.Controls.Add(shots); t8.SetColumnSpan(shots, 2);

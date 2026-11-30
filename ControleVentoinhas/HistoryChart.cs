@@ -173,14 +173,16 @@ public class HistoryChart : Control
     bool _legendOneRow;
     Rectangle Plot => new(48, _legendOneRow ? 38 : 50, Math.Max(10, Width - 60), Math.Max(10, Height - (_legendOneRow ? 62 : 74)));
 
-    protected override void OnPaint(PaintEventArgs e)
+    // Mede o desenho inteiro (com a cópia do buffer para a tela), não só o OnPaint
+    protected override void WndProc(ref Message m)
     {
+        if (m.Msg != 0x000F /* WM_PAINT */) { base.WndProc(ref m); return; }
         _pacer.BeginPaint();
-        try { PaintChart(e); }
+        try { base.WndProc(ref m); }
         finally { _pacer.EndPaint(); }
     }
 
-    void PaintChart(PaintEventArgs e)
+    protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.Clear(Theme.Surface);

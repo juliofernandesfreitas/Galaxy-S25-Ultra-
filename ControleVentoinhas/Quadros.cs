@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace ControleVentoinhas;
@@ -33,6 +34,10 @@ public static class Anim
 
     /// <summary>Animações paradas porque outro programa cobre a janela.</summary>
     public static bool Paused => _paused;
+
+    static PorSegundo _passos;
+    /// <summary>Passos do relógio por segundo (o último segundo andando).</summary>
+    public static float Passos => _passos.Valor;
 
     public static void Run(Func<float, bool> step)
     {
@@ -81,6 +86,7 @@ public static class Anim
         if (Covered(stamp)) { Pause(); return; }
         float dt = Math.Clamp((stamp - _last) / (float)Stopwatch.Frequency, 0.001f, 0.1f);
         _last = stamp;
+        _passos.Marca(stamp);
         for (int i = Items.Count - 1; i >= 0; i--)
         {
             bool keep;
@@ -130,6 +136,61 @@ public static class Anim
     /// <summary>Controle visível na tela agora (janela aberta e não minimizada)?</summary>
     public static bool OnScreen(Control c) =>
         !c.IsDisposed && c.Visible && c.FindForm() is { Visible: true } f && f.WindowState != FormWindowState.Minimized;
+
+    static readonly CultureInfo Br = CultureInfo.GetCultureInfo("pt-BR");
+
+    /// <summary>
+    /// Conta da folga para Configurações › Sobre: Hz do monitor, passos do relógio e quanto do quadro o desenho do
+    /// gabinete usa (e quantos quadros por segundo ele daria).
+    /// </summary>
+    public static string Resumo()
+    {
+        var sb = new System.Text.StringBuilder();
+        string passos = Passos > 0 ? string.Create(Br, $" ({Passos:0} passos por segundo)") : "";
+        if (!VBlank.Works)
+            sb.Append($"Tela: o Windows não deu o ritmo do monitor (Área de Trabalho Remota ou driver básico); as animações andam pelo relógio de reserva{passos}.");
+        else if (VBlank.Period is float p && p > 0)
+            sb.Append(string.Create(Br, $"Tela: {1 / p:0} Hz. As animações andam presas ao monitor{passos} e param quando um jogo em tela cheia cobre a Central."));
+        else
+            sb.Append("Tela: medindo o ritmo do monitor…");
+
+        var g = ChassisView.Ritmo;
+        string nome = ChassisView.Ritmo3D ? "Gabinete 3D" : "Gabinete";
+        if (g == null || g.Fps <= 0)
+        {
+            sb.Append($"\n{nome}: abra a aba Gabinete para medir o desenho.");
+            return sb.ToString();
+        }
+        float quadro = FrameTime * 1000, ms = g.PaintMs;
+        // O que segura o quadro: o desenho (linha da tela) ou a imagem do ar (outras linhas), o maior
+        float usado = ChassisView.Ritmo3D ? Math.Max(ms, ChassisView.ArMs) : ms;
+        sb.Append(string.Create(Br, $"\n{nome} (última vez na tela): {g.Fps:0} quadros por segundo; cada desenho leva {ms:0.0} ms"));
+        if (ChassisView.Ritmo3D && ChassisView.ArMs > 0)
+            sb.Append(string.Create(Br, $" e a imagem do ar {ChassisView.ArMs:0.0} ms (em {ChassisView.AirCores} núcleos)"));
+        sb.Append(string.Create(Br, $" de um quadro de {quadro:0.0} ms: "));
+        if (g.Each > 1) sb.Append(string.Create(Br, $"não cabe em um quadro, redesenha a cada {g.Each} quadros do monitor."));
+        else sb.Append(usado < quadro ? string.Create(Br, $"sobram {quadro - usado:0.0} ms de folga.") : "no limite do quadro.");
+        return sb.ToString();
+    }
+}
+
+/// <summary>Conta eventos por segundo. Parou mais de 1/4 s: recomeça a contar (sem misturar o tempo parado).</summary>
+struct PorSegundo
+{
+    long _ini, _ult;
+    int _n;
+    public float Valor;
+
+    public void Marca(long agora)
+    {
+        if (_ini == 0 || (agora - _ult) * 4 > Stopwatch.Frequency) { _ini = agora; _n = 0; }
+        else if (++_n > 0 && agora - _ini >= Stopwatch.Frequency)
+        {
+            Valor = _n * (float)Stopwatch.Frequency / (agora - _ini);
+            _ini = agora; _n = 0;
+        }
+        _ult = agora;
+    }
 }
 
 /// <summary>
@@ -142,9 +203,12 @@ public sealed class FramePacer
     readonly Stopwatch _paint = new();
     float _acc, _paintMs;
     int _each = 1;
+    PorSegundo _fps;
 
     /// <summary>Tempo médio do desenho (ms).</summary>
     public float PaintMs => _paintMs;
+    /// <summary>Desenhos por segundo (o último segundo na tela).</summary>
+    public float Fps => _fps.Valor;
 
     public void BeginPaint() => _paint.Restart();
 
@@ -152,6 +216,7 @@ public sealed class FramePacer
     {
         float ms = (float)_paint.Elapsed.TotalMilliseconds;
         _paintMs = _paintMs == 0 ? ms : _paintMs + (ms - _paintMs) * 0.1f;
+        _fps.Marca(Stopwatch.GetTimestamp());
     }
 
     /// <summary>De quantos em quantos quadros do monitor redesenha (1 = todos).</summary>
