@@ -1,0 +1,169 @@
+// Teste do serviço do Linux: o mesmo ApiClient do app do celular contra o serviço rodando no PC simulado.
+// Uso: dotnet run -- PASTA_RUN   (a pasta onde o serviço grava janela.json)
+using System.Net;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using ControleVentoinhasMobile.Services;
+
+int failures = 0;
+void Check(bool ok, string what) { Console.WriteLine((ok ? "OK    " : "FALHA ") + what); if (!ok) failures++; }
+
+string run = args.Length > 0 ? args[0] : "/run/centraldopc";
+var janela = JsonDocument.Parse(File.ReadAllText(Path.Combine(run, "janela.json"))).RootElement;
+int port = janela.GetProperty("port").GetInt32();
+string localToken = janela.GetProperty("token").GetString()!;
+
+var anon = new ApiClient("127.0.0.1", port);
+var info = await anon.GetInfoAsync();
+Check(info.App == "ControleVentoinhas" && info.PairingRequired, "GET /api/info sem chave");
+try { await anon.GetStatusAsync(); Check(false, "status sem chave deveria dar 401"); }
+catch (ApiException e) { Check(e.Unauthorized, "status sem chave -> 401"); }
+
+// ---------- Janela (chave local) ----------
+var ui = new ApiClient("127.0.0.1", port, localToken);
+var li = await ui.GetAsync<JsonElement>("/api/local/info");
+Check(li.GetProperty("simulated").GetBoolean() && li.GetProperty("drivers").GetArrayLength() >= 3, "janela: /api/local/info");
+var st = await ui.GetStatusAsync();
+Check(st.Fans.Count >= 4 && st.Temps.Any(t => t.Id == "virtual:cpu" && t.Value > 20), "janela: status com ventoinhas e CPU");
+Check(st.Hardware?.Board == "ROG STRIX B550-F GAMING WIFI II" && st.Hardware.Cpu == "AMD Ryzen 7 5700X", "janela: nomes do hardware");
+Check(st.Disks.Count == 1 && st.Disks[0].Name.Contains("S70") && st.Disks[0].LifePercent == 97, "janela: SSD com SMART (97% de vida)");
+
+// Celular ligado: código de pareamento (começa desligado, como no PC novo)
+if (li.GetProperty("remote").GetProperty("enabled").GetBoolean())
+{
+    await ui.PostAsync<JsonElement>("/api/local/remote", new { enabled = false });
+    await LocalInfoAfterRestart();
+}
+var req = await ui.PostAsync<JsonElement>("/api/local/remote", new { enabled = true });
+Check(req.GetProperty("restarting").GetBoolean(), "janela: pedido para ligar o celular (servidor reinicia depois de responder)");
+var on = await LocalInfoAfterRestart();
+string? code = on.GetProperty("remote").GetProperty("code").GetString();
+Check(on.GetProperty("remote").GetProperty("running").GetBoolean() && code?.Length == 6, "janela: liga o celular e mostra o código");
+await Task.Delay(600);
+// Descoberta: o celular manda "CV_DISCOVER" na porta seguinte (aqui direto para o próprio PC, sem broadcast)
+using (var udp = new System.Net.Sockets.UdpClient())
+{
+    await udp.SendAsync(Encoding.ASCII.GetBytes("CV_DISCOVER"), new IPEndPoint(IPAddress.Loopback, port + 1));
+    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+    var rr = await udp.ReceiveAsync(cts.Token);
+    var d = JsonDocument.Parse(rr.Buffer).RootElement;
+    Check(d.GetProperty("app").GetString() == "ControleVentoinhas" && d.GetProperty("port").GetInt32() == port, "celular: descoberta UDP responde");
+}
+
+// ---------- Celular ----------
+try { await anon.PairAsync("000000", "teste"); Check(false, "código errado"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.Unauthorized, "celular: código errado -> 401"); }
+var pr = await anon.PairAsync(code!, "Galaxy S25 Ultra");
+Check(pr.Token.Length > 20, "celular: pareamento");
+var phone = new ApiClient("127.0.0.1", port, pr.Token);
+var s = await phone.GetStatusAsync();
+Check(s.App == "ControleVentoinhas" && s.Profiles.Count >= 3 && s.Perf?.CpuLoad != null, "celular: status");
+try { await phone.GetAsync<JsonElement>("/api/local/info"); Check(false, "chave do celular nas rotas da janela"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.Forbidden, "celular: rotas da janela recusadas (403)"); }
+
+s = await phone.SetProfileAsync("Silencioso");
+Check(s.ActiveProfile == "Silencioso", "celular: trocar perfil");
+s = await phone.NextProfileAsync();
+Check(s.ActiveProfile == "Equilibrado", "celular: próximo perfil");
+string fanId = s.Fans[1].Id;
+s = await phone.SetFanModeAsync(fanId, "Manual", 70);
+Check(s.Fans[1].Mode == "Manual" && s.Fans[1].ManualPercent == 70, "celular: ventoinha em Manual 70% (id com /)");
+await phone.SetPauseAsync(true);
+await Task.Delay(1500);
+Check((await phone.GetStatusAsync()).Paused, "celular: pausar");
+await phone.SetPauseAsync(false);
+await Task.Delay(1500);
+Check(!(await phone.GetStatusAsync()).Paused, "celular: voltar");
+
+var energy = await phone.GetAsync<EnergyDto>("/api/energy");
+Check(energy.Now.WallW > 0 && energy.Tariff.Kwh > 0, $"celular: energia ({energy.Now.WallW:0} W na tomada)");
+var hist = await phone.GetAsync<HistoryDto>("/api/history?minutes=5&points=60");
+Check(hist.Series.Any(x => x.Key == "cpu") && hist.Series.Any(x => x.Group == "rpm"), $"celular: gráficos ({hist.Series.Count} séries)");
+var sens = await phone.GetAsync<SensorsDto>("/api/sensors");
+Check(sens.Sensors.Count >= 10, $"celular: sensores ({sens.Sensors.Count})");
+var fan = await phone.GetAsync<FanDetailDto>("/api/fans/" + Uri.EscapeDataString(fanId));
+Check(fan.Id == fanId && fan.Sources.Count > 3, "celular: detalhes da ventoinha");
+var curve = new[] { new { temp = 30, percent = 25 }, new { temp = 60, percent = 55 }, new { temp = 80, percent = 100 } };
+var fan2 = await phone.PutAsync<FanDetailDto>("/api/fans/" + Uri.EscapeDataString(fanId) + "/settings", new { mode = "Curva", curve });
+Check(fan2.Settings.Mode == "Curva" && fan2.Settings.Curve.Count == 3, "celular: curva nova");
+var presets = await phone.GetAsync<PresetsDto>("/api/presets");
+Check(presets.Presets.Count > 0, "celular: curvas prontas");
+var oc = await phone.GetAsync<GpuOcDto>("/api/gpuoc");
+Check(!oc.Available && oc.Why != null, "celular: overclock indisponível no Linux (com o motivo)");
+var set = await phone.GetAsync<PcSettingsDto>("/api/settings");
+Check(set.IntervalMs > 0 && set.AiProvider != null, "celular: configurações");
+var ai = await phone.GetAsync<AiStateDto>("/api/ai");
+Check(ai.Configured == false && ai.Missing != null, "celular: assistente (sem chave)");
+var ses = await phone.GetAsync<SessionsDto>("/api/sessions");
+Check(ses.Sessions != null, $"celular: sessões ({ses.Sessions.Count})");
+var profs = await phone.GetAsync<ProfilesDto>("/api/profiles");
+Check(profs.Active == "Equilibrado" && profs.Profiles.Count >= 3, "celular: lista de perfis");
+var power = await phone.GetAsync<PowerDto>("/api/power");
+Check(power.Os != null && power.Os.Length > 0 && power.UptimeSec > 0, $"celular: ligar/desligar ({power.Os})");
+var states = await phone.GetAsync<EnergyStatesDto>("/api/energy/states");
+Check(states.States.Any(x => x.Uf == "MG"), "celular: tarifas por estado");
+
+// WebSocket (igual ao LiveService do app)
+using (var ws = new ClientWebSocket())
+{
+    await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/ws?token={Uri.EscapeDataString(pr.Token)}"), CancellationToken.None);
+    var buf = new byte[256 * 1024];
+    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var r = await ws.ReceiveAsync(buf, cts.Token);
+    var text = Encoding.UTF8.GetString(buf, 0, r.Count);
+    Check(text.Contains("\"type\":\"status\""), "celular: WebSocket manda o status");
+    await ws.SendAsync(Encoding.UTF8.GetBytes("{\"type\":\"setProfile\",\"name\":\"Desempenho\"}"), WebSocketMessageType.Text, true, CancellationToken.None);
+    await Task.Delay(800);
+    Check((await phone.GetStatusAsync()).ActiveProfile == "Desempenho", "celular: comando pelo WebSocket");
+    await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+}
+
+// ---------- Rotas só da janela ----------
+var fans = await ui.GetAsync<JsonElement>("/api/local/fans");
+Check(fans.GetProperty("fans").GetArrayLength() == 7, "janela: todas as ventoinhas (com as escondidas)");
+await ui.PostAsync("/api/local/fans/" + Uri.EscapeDataString(fanId) + "/identify");
+Check(true, "janela: identificar ventoinha");
+await ui.PostAsync("/api/local/fans/" + Uri.EscapeDataString(fanId) + "/calibrate");
+await Task.Delay(1500);
+var cal = await ui.GetAsync<JsonElement>("/api/local/fans");
+bool calibrating = cal.GetProperty("calibrating").EnumerateArray().Any(x => x.GetString() == fanId);
+await ui.PostAsync("/api/local/fans/" + Uri.EscapeDataString(fanId) + "/calibrate", new { cancel = true });
+Check(calibrating, "janela: calibrar e cancelar");
+await ui.PostAsync("/api/local/sensors/watch");
+var aiSet = await ui.PostAsync<JsonElement>("/api/local/ai", new { provider = "Gemini", key = "chave-de-teste-123" });
+Check(aiSet.GetProperty("hasGeminiKey").GetBoolean() && !aiSet.ToString().Contains("chave-de-teste"), "janela: chave da IA guardada (e nunca devolvida)");
+Check((await phone.GetAsync<AiStateDto>("/api/ai")).Configured == true, "celular: assistente configurado pela janela");
+aiSet = await ui.PostAsync<JsonElement>("/api/local/ai", new { key = "" });
+Check(!aiSet.GetProperty("hasGeminiKey").GetBoolean(), "janela: apagar chave da IA");
+var dl = await ui.PostAsync<JsonElement>("/api/local/datalog", new { autoRecord = false, apps = new[] { "blender", "obs" }, keep = 60 });
+Check(!dl.GetProperty("autoRecord").GetBoolean() && dl.GetProperty("apps").GetArrayLength() == 2 && dl.GetProperty("keep").GetInt32() == 60, "janela: datalog");
+var cs = await ui.GetAsync<JsonElement>("/api/local/case");
+Check(cs.GetProperty("case").GetProperty("fans").GetArrayLength() == 4, "janela: gabinete (padrão do Júlio)");
+var cs2 = await ui.PostAsync<JsonElement>("/api/local/case", new { layers = 3, view = 1 });
+Check(cs2.GetProperty("layers").GetInt32() == 3 && cs2.GetProperty("view").GetInt32() == 1, "janela: camadas do gabinete");
+var ev = await ui.GetAsync<JsonElement>("/api/local/events?since=0");
+Check(ev.GetProperty("last").GetInt64() >= 0, $"janela: avisos ({ev.GetProperty("events").GetArrayLength()})");
+
+// Desliga o celular de novo: a chave do celular para de valer fora do PC, a janela continua
+await ui.PostAsync<JsonElement>("/api/local/remote", new { enabled = false });
+var off = await LocalInfoAfterRestart();
+Check(!off.GetProperty("remote").GetProperty("running").GetBoolean(), "janela: desliga o celular");
+Check((await ui.GetStatusAsync()).Fans.Count >= 4, "janela: continua funcionando com o celular desligado");
+await ui.PostAsync("/api/local/devices/forget");
+try { await phone.GetStatusAsync(); Check(false, "celular esquecido"); }
+catch (ApiException e) { Check(e.Unauthorized, "janela: esquecer celulares"); }
+await ui.SetProfileAsync("BIOS (automático)");
+
+Console.WriteLine(failures == 0 ? "\nTudo certo." : $"\n{failures} falha(s).");
+return failures == 0 ? 0 : 1;
+
+async Task<JsonElement> LocalInfoAfterRestart()
+{
+    await Task.Delay(700);
+    for (int i = 0; ; i++)
+    {
+        try { return await ui.GetAsync<JsonElement>("/api/local/info"); }
+        catch (ApiException) when (i < 20) { await Task.Delay(250); }
+    }
+}

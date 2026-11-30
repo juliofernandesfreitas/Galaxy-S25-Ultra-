@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Serviço da Central do PC para Linux (roda como root pelo systemd): lê os sensores (hwmon, NVML, NVMe),
+    controla as ventoinhas e atende a janela (127.0.0.1) e o celular (mesma API e mesmas portas do Windows).
+    A lógica é o MESMO código do programa do Windows (pasta ControleVentoinhas), compilado aqui pelos links abaixo;
+    só o acesso ao hardware (Lhm/) e o que depende do sistema (Plataforma/) são do Linux.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>centraldopc-servico</AssemblyName>
+    <RootNamespace>ControleVentoinhas</RootNamespace>
+    <Product>Central do PC</Product>
+    <AssemblyTitle>Central do PC (serviço)</AssemblyTitle>
+    <!-- Mesma versão do programa do Windows: um número só para os dois -->
+    <PcCsproj>$(MSBuildThisFileDirectory)../../ControleVentoinhas/ControleVentoinhas.csproj</PcCsproj>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText($(PcCsproj))), '&lt;Version&gt;([^&lt;]+)&lt;/Version&gt;').Groups[1].Value)</Version>
+    <NoWarn>$(NoWarn);CA1416;CA2200;CS0414</NoWarn>
+    <SatelliteResourceLanguages>pt-BR</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Anthropic" Version="13.14.0" />
+    <PackageReference Include="QuestPDF" Version="2026.9.1" />
+    <!-- Só para compilar o GpuOc.cs (o overclock não roda no Linux) -->
+
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup Label="Código comum com o programa do Windows">
+    <Compile Include="../../ControleVentoinhas/HardwareService.cs" Link="Comum/HardwareService.cs" />
+    <Compile Include="../../ControleVentoinhas/SensorNames.cs" Link="Comum/SensorNames.cs" />
+    <Compile Include="../../ControleVentoinhas/Config.cs" Link="Comum/Config.cs" />
+    <Compile Include="../../ControleVentoinhas/Energy.cs" Link="Comum/Energy.cs" />
+    <Compile Include="../../ControleVentoinhas/Sessions.cs" Link="Comum/Sessions.cs" />
+    <Compile Include="../../ControleVentoinhas/SessionPdf.cs" Link="Comum/SessionPdf.cs" />
+    <Compile Include="../../ControleVentoinhas/AiProviders.cs" Link="Comum/AiProviders.cs" />
+    <Compile Include="../../ControleVentoinhas/AiAssistant.cs" Link="Comum/AiAssistant.cs" />
+    <Compile Include="../../ControleVentoinhas/GpuOc.cs" Link="Comum/GpuOc.cs" />
+    <Compile Include="../../ControleVentoinhas/GpuTuner.cs" Link="Comum/GpuTuner.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteServer.cs" Link="Comum/RemoteServer.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApi.cs" Link="Comum/RemoteApi.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiMenu.cs" Link="Comum/RemoteApiMenu.cs" />
+    <Compile Include="../../ControleVentoinhas/HistoryChart.cs" Link="Comum/HistoryChart.cs" />
+    <Compile Include="../../ControleVentoinhas/Airflow.cs" Link="Comum/Airflow.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- App do celular que o PC entrega pela rede (o mesmo do Windows) -->
+    <None Include="../../ControleVentoinhas/app-celular/CentralDoPC.apk*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

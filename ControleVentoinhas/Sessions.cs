@@ -22,7 +22,11 @@ public sealed class GameWatcher : IDisposable
     static readonly string[] Markers =
     {
         @"\steamapps\common\", @"\epic games\", @"\gog galaxy\games\", @"\gog games\", @"\xboxgames\",
-        @"\ea games\", @"\ubisoft game launcher\games\", @"\riot games\", @"\battle.net\games\"
+        @"\ea games\", @"\ubisoft game launcher\games\", @"\riot games\", @"\battle.net\games\",
+#if !WINDOWS
+        // Linux: Heroic (Epic/GOG) e itch.io; a Steam (nativo e Proton) já entra pelo "steamapps\common"
+        @"\games\heroic\", @"\.config\itch\apps\",
+#endif
     };
     static readonly string[] NotGames =
     {
@@ -94,7 +98,11 @@ public sealed class GameWatcher : IDisposable
                             _pending[id] = info = (path, now, manual);
                         }
                         bool window;
+#if WINDOWS
                         try { window = p.MainWindowHandle != IntPtr.Zero; } catch { window = false; }
+#else
+                        window = now - info.First > TimeSpan.FromSeconds(10);   // Linux: sem janela no Process; aberto há 10 s já conta
+#endif
                         if (window || (info.Manual && now - info.First > TimeSpan.FromSeconds(20)))
                         {
                             _pending.Remove(id);
@@ -127,8 +135,12 @@ public sealed class GameWatcher : IDisposable
     bool IsGame(string path)
     {
         if (!_detect) return false;
-        var low = path.ToLowerInvariant();
+        var low = path.ToLowerInvariant().Replace('/', '\\');
         if (!Markers.Any(low.Contains)) return false;
+#if !WINDOWS
+        // Linux: o Proton e o ambiente da Steam também moram em steamapps\common, mas não são jogos
+        if (LinuxNotGames.Any(low.Contains)) return false;
+#endif
         var exe = Path.GetFileNameWithoutExtension(low);
         return !NotGames.Any(exe.Contains);
     }
@@ -136,12 +148,13 @@ public sealed class GameWatcher : IDisposable
     /// <summary>Nome bonito: a pasta do jogo (ex.: "Cyberpunk 2077"), senão o nome do produto, senão o .exe.</summary>
     static string DisplayName(string path)
     {
-        var low = path.ToLowerInvariant();
+        var norm = path.Replace('/', '\\');   // no Linux os caminhos usam "/"
+        var low = norm.ToLowerInvariant();
         foreach (var m in Markers)
         {
             int i = low.IndexOf(m, StringComparison.Ordinal);
             if (i < 0) continue;
-            var rest = path[(i + m.Length)..];
+            var rest = norm[(i + m.Length)..];
             int s = rest.IndexOf('\\');
             if (s > 0) return rest[..s];
         }
@@ -155,6 +168,7 @@ public sealed class GameWatcher : IDisposable
         return Path.GetFileNameWithoutExtension(path);
     }
 
+#if WINDOWS
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder sb, ref int size);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
@@ -170,6 +184,35 @@ public sealed class GameWatcher : IDisposable
         }
         finally { CloseHandle(h); }
     }
+#else
+    static readonly string[] LinuxNotGames =
+    {
+        @"\steamapps\common\proton", @"\steamapps\common\steamlinuxruntime", @"\steamapps\common\steamworks shared",
+        @"\pressure-vessel\", @"\steam-runtime", @"\compatibilitytools.d\",
+    };
+
+    /// <summary>
+    /// Linux: o executável do processo. Jogos do Windows rodando no Proton/Wine aparecem pelo .exe da linha
+    /// de comando ("Z:\home\...\Jogo.exe"), que vira um caminho do Linux ("/home/.../Jogo.exe").
+    /// </summary>
+    static string? ImagePath(int pid)
+    {
+        try
+        {
+            var args = File.ReadAllText($"/proc/{pid}/cmdline").Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var a in args.Take(4))
+                if (a.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    var p = a.Replace('\\', '/');
+                    if (p.Length > 2 && p[1] == ':') p = p[2..];   // tira a letra do drive do Wine
+                    return p;
+                }
+            var exe = new FileInfo($"/proc/{pid}/exe").LinkTarget;
+            return string.IsNullOrEmpty(exe) ? null : exe;
+        }
+        catch { return null; }
+    }
+#endif
 
     /// <summary>Programas com janela abertos agora (para o usuário escolher qual monitorar).</summary>
     public static List<(string Exe, string Title)> OpenWindows()
@@ -752,6 +795,7 @@ public sealed class SessionController : IDisposable
 
 // ------------------------------------ Página ------------------------------------
 
+#if WINDOWS
 /// <summary>Aba Sessões: opções de gravação automática e a lista de sessões com as recomendações.</summary>
 public class SessionsPage : Panel
 {
@@ -994,3 +1038,4 @@ public class SessionsPage : Panel
         Ui.WidenParagraphs(this, w - 48);
     }
 }
+#endif

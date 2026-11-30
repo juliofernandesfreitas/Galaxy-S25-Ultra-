@@ -418,14 +418,22 @@ public class AppConfig
 public sealed class ConfigSaver : IDisposable
 {
     readonly AppConfig _cfg;
+#if WINDOWS
     readonly System.Windows.Forms.Timer _timer;
+#else
+    readonly UiTimer _timer;   // Linux: mesmo comportamento, dispara na thread do serviço
+#endif
     readonly object _fileLock = new();
     Task _pending = Task.CompletedTask;
 
     public ConfigSaver(AppConfig cfg, int delayMs = 1500)
     {
         _cfg = cfg;
+#if WINDOWS
         _timer = new System.Windows.Forms.Timer { Interval = delayMs };
+#else
+        _timer = new UiTimer { Interval = delayMs };
+#endif
         _timer.Tick += (_, _) => { _timer.Stop(); SaveInBackground(); };
     }
 

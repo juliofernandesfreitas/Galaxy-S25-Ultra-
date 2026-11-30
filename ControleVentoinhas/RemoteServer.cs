@@ -140,14 +140,19 @@ public sealed partial class RemoteServer : IDisposable
     /// <summary>Processo do jogo que está sendo gravado (para o FPS quando ele não está em primeiro plano).</summary>
     public Func<int?>? GamePid { get; set; }
 
-    public static string Version => Application.ProductVersion.Split('+')[0];
+    public static string Version =>
+        (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(RemoteServer).Assembly)
+            ?.InformationalVersion ?? "0").Split('+')[0];
     public static string PcName => Environment.MachineName;
 
     public bool IsRunning => _app != null;
+    /// <summary>Só aceita conexões do próprio PC (Linux: a janela fala com o serviço mesmo com o celular desligado).</summary>
+    public bool LoopbackOnly { get; set; }
     public int Port { get; private set; }
     public string? LastError { get; private set; }
     public string PairingCode => _code;
-    public int ClientCount => _clients.Count;
+    /// <summary>Celulares conectados agora (a janela do próprio PC, no Linux, não conta).</summary>
+    public int ClientCount => _clients.Keys.Count(c => !c.Local);
 
     /// <summary>Disparado na thread da interface quando algo que a tela mostra mudou.</summary>
     public event Action? StateChanged;
@@ -157,7 +162,11 @@ public sealed partial class RemoteServer : IDisposable
     {
         _cfg = cfg; _hw = hw; _host = host; _save = save;
         // Criado na thread da interface: os comandos do celular são executados nela.
+#if WINDOWS
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+#else
+        _ui = SynchronizationContext.Current ?? throw new InvalidOperationException("Crie o servidor na thread do serviço.");
+#endif
         NewPairingCode();
         ReloadTokens();
     }
@@ -178,8 +187,11 @@ public sealed partial class RemoteServer : IDisposable
                 var app = Build(port, stopping.Token);
                 await app.StartAsync();
                 _app = app; _stopping = stopping; Port = port;
-                _discovery = Task.Run(() => DiscoveryLoop(port + 1, stopping.Token));
-                _ = Task.Run(() => OpenFirewall(port));
+                if (!LoopbackOnly)
+                {
+                    _discovery = Task.Run(() => DiscoveryLoop(port + 1, stopping.Token));
+                    _ = Task.Run(() => OpenFirewall(port));
+                }
             }
             catch (Exception ex)
             {
@@ -249,8 +261,16 @@ public sealed partial class RemoteServer : IDisposable
     {
         string? token = ctx.Request.Headers["X-Token"].FirstOrDefault();
         if (string.IsNullOrEmpty(token)) token = ctx.Request.Query["token"].FirstOrDefault();
-        return !string.IsNullOrEmpty(token) && token.Length <= 200 && _tokenHashes.Contains(Hash(token));
+        if (string.IsNullOrEmpty(token) || token.Length > 200) return false;
+        string hash = Hash(token);
+        if (_tokenHashes.Contains(hash)) return true;
+        bool other = false;
+        PlatformAuthorized(ctx, hash, ref other);
+        return other;
     }
+
+    /// <summary>Chaves que não são de celulares (no Linux: a da janela do próprio PC, só pelo 127.0.0.1). No Windows não há nenhuma.</summary>
+    partial void PlatformAuthorized(HttpContext ctx, string tokenHash, ref bool authorized);
 
     async Task<IResult> Pair(HttpContext ctx, PairRequest req)
     {
@@ -388,7 +408,7 @@ public sealed partial class RemoteServer : IDisposable
         b.Logging.ClearProviders();
         b.WebHost.ConfigureKestrel(o =>
         {
-            o.ListenAnyIP(port);
+            if (LoopbackOnly) o.ListenLocalhost(port); else o.ListenAnyIP(port);
             o.Limits.MaxRequestBodySize = 16 * 1024;
             o.Limits.MaxConcurrentConnections = 32;
             o.AddServerHeader = false;
@@ -444,9 +464,13 @@ public sealed partial class RemoteServer : IDisposable
         });
 
         MapApi(app);
+        MapPlatform(app);
         app.Map("/ws", ctx => WebSocketSession(ctx, stopping));
         return app;
     }
+
+    /// <summary>Rotas a mais de cada sistema (no Linux: as da janela do próprio PC). No Windows não há nenhuma.</summary>
+    partial void MapPlatform(WebApplication app);
 
     async Task<IResult> Command(Func<string?> action, int failCode)
     {
@@ -470,7 +494,8 @@ public sealed partial class RemoteServer : IDisposable
         if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(stopping, ctx.RequestAborted);
-        var client = new WsClient(ws, cts);
+        var remoteIp = ctx.Connection.RemoteIpAddress;
+        var client = new WsClient(ws, cts) { Local = remoteIp != null && System.Net.IPAddress.IsLoopback(remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp) };
         _clients[client] = 0;
         _fps.Acquire();
         _ui.Post(_ => RaiseChanged(), null);
@@ -487,7 +512,7 @@ public sealed partial class RemoteServer : IDisposable
             _fps.Release();
             client.Complete();
             try { await sender; } catch { }
-            if (ws.State == WebSocketState.Open)
+            if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
                 try { await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
             _ui.Post(_ => RaiseChanged(), null);
         }
@@ -556,6 +581,8 @@ public sealed partial class RemoteServer : IDisposable
             new BoundedChannelOptions(4) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
 
         public WebSocket Socket => socket;
+        /// <summary>Conexão do próprio PC (127.0.0.1).</summary>
+        public bool Local { get; init; }
         /// <summary>Intervalo mínimo entre status (setRate); 0 = a cada leitura do PC.</summary>
         public volatile int MinMs;
         public long LastSent;
@@ -633,6 +660,7 @@ public sealed partial class RemoteServer : IDisposable
     /// <summary>Libera as portas no Firewall do Windows só para a rede local (o programa já roda como administrador).</summary>
     static void Netsh(string args)
     {
+        if (!OperatingSystem.IsWindows()) return;
         try
         {
             using var p = Process.Start(new ProcessStartInfo("netsh.exe", args)
@@ -673,6 +701,7 @@ public sealed partial class RemoteServer : IDisposable
     }
 }
 
+#if WINDOWS
 /// <summary>Uso da memória RAM pelo Windows (sem passar pelo LibreHardwareMonitor).</summary>
 static class SystemInfo
 {
@@ -705,3 +734,4 @@ static class SystemInfo
         return (float)(100.0 * (m.TotalPhys - m.AvailPhys) / m.TotalPhys);
     }
 }
+#endif

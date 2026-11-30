@@ -18,8 +18,20 @@ public static class AiKeyStore
 
     public static bool Has(AppConfig cfg, AiProvider p) => !string.IsNullOrEmpty(Get(cfg, p));
 
-    public static void Save(AppConfig cfg, AiProvider p, string key) =>
-        Set(cfg, p, Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key), Entropy, DataProtectionScope.CurrentUser)));
+    public static void Save(AppConfig cfg, AiProvider p, string key) => Set(cfg, p, Protect(key));
+
+#if WINDOWS
+    static string Protect(string key) =>
+        Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key), Entropy, DataProtectionScope.CurrentUser));
+    static string? Unprotect(string v) =>
+        Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(v), Entropy, DataProtectionScope.CurrentUser));
+#else
+    // Linux: o config.json do serviço fica numa pasta que só o root lê (/var/lib/centraldopc); sem DPAPI.
+    const string Plain = "linux:";
+    static string Protect(string key) => Plain + Convert.ToBase64String(Encoding.UTF8.GetBytes(key));
+    static string? Unprotect(string v) => v.StartsWith(Plain, StringComparison.Ordinal)
+        ? Encoding.UTF8.GetString(Convert.FromBase64String(v[Plain.Length..])) : null;
+#endif
 
     public static void Clear(AppConfig cfg, AiProvider p) => Set(cfg, p, null);
 
@@ -30,7 +42,7 @@ public static class AiKeyStore
             var v = Get(cfg, p);
             if (string.IsNullOrEmpty(v))
                 return Environment.GetEnvironmentVariable(p == AiProvider.Claude ? "ANTHROPIC_API_KEY" : p == AiProvider.Gemini ? "GEMINI_API_KEY" : "_");
-            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(v), Entropy, DataProtectionScope.CurrentUser));
+            return Unprotect(v);
         }
         catch { return null; }
     }
@@ -213,6 +225,7 @@ public static class AiProfileBuilder
     }
 }
 
+#if WINDOWS
 /// <summary>Janela do assistente: o usuário descreve a atividade e a IA cria um perfil.</summary>
 public class AiAssistantForm : Form
 {
@@ -371,3 +384,4 @@ public class AiAssistantForm : Form
         Close();
     }
 }
+#endif

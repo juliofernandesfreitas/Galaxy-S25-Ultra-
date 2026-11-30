@@ -790,20 +790,26 @@ public static class EnergyAdvisor
         }
         if (s.ForecastRough)
             tips.Add(new(0, "A previsão ainda é inicial",
-                $"Ela usa {EnergyMath.Hours(s.MeasuredSec)} de medição. Fica mais certa depois de alguns dias com a Central do PC aberta (ela já inicia com o Windows)."));
+                $"Ela usa {EnergyMath.Hours(s.MeasuredSec)} de medição. " + (OperatingSystem.IsWindows()
+                    ? "Fica mais certa depois de alguns dias com a Central do PC aberta (ela já inicia com o Windows)."
+                    : "Fica mais certa depois de alguns dias com o PC ligado (o serviço da Central do PC já inicia com o computador).")));
 
         double lightH = s.Last30LightSec / 3600 / Math.Max(1, s.TrackedDays30);
         double lightCost = s.Last30LightWh / 1000 * tariff * scale;
         if (lightH >= 1.5 && lightCost >= 1)
             tips.Add(new(1, $"PC ligado em uso leve ou parado: {EnergyMath.Num(lightH)} h por dia",
-                $"Isso custa cerca de {EnergyMath.Money(lightCost)} por mês. Se parte desse tempo é o PC esperando, coloque o Windows para suspender depois de 15 a 30 minutos sem uso (Configurações › Sistema › Energia). Suspenso ele gasta quase nada e volta em segundos."));
+                $"Isso custa cerca de {EnergyMath.Money(lightCost)} por mês. Se parte desse tempo é o PC esperando, " + (OperatingSystem.IsWindows()
+                    ? "coloque o Windows para suspender depois de 15 a 30 minutos sem uso (Configurações › Sistema › Energia)."
+                    : "coloque o Linux para suspender depois de 15 a 30 minutos sem uso (Configurações › Energia).") + " Suspenso ele gasta quase nada e volta em segundos."));
 
         if (s.Last30LightSec > 1800 && now.CpuSrc == PowerSource.Sensor)
         {
             double cpuLight = s.Last30LightCpuWh / (s.Last30LightSec / 3600);
             if (cpuLight > 40)
                 tips.Add(new(1, $"O processador gasta {cpuLight:0} W mesmo em uso leve",
-                    "Use o plano de energia Equilibrado do Windows (o Alto desempenho deixa o processador acelerado o tempo todo) e veja no Gerenciador de Tarefas se algum programa fica usando a CPU em segundo plano."));
+                    OperatingSystem.IsWindows()
+                        ? "Use o plano de energia Equilibrado do Windows (o Alto desempenho deixa o processador acelerado o tempo todo) e veja no Gerenciador de Tarefas se algum programa fica usando a CPU em segundo plano."
+                        : "Use o modo de energia Equilibrado (Configurações › Energia; o Desempenho deixa o processador acelerado o tempo todo) e veja no Monitor do Sistema se algum programa fica usando a CPU em segundo plano."));
         }
 
         if (hasGpu && s.Last30GpuWh > s.Last30CpuWh * 1.2 && s.Last30GpuWh > 1000)
@@ -857,6 +863,6 @@ public static class EnergyAdvisor
         "Recebe um resumo do consumo do PC dele (os watts do processador e da placa de vídeo vêm dos sensores; o resto do PC e as perdas da fonte são estimativas) " +
         "e responde em português do Brasil, em texto simples sem Markdown, com no máximo 8 frases curtas. " +
         "Dê de 3 a 5 dicas concretas em ordem de economia e diga quanto cada uma economiza por mês em reais quando der para estimar com os números do resumo. " +
-        "Vale considerar: suspender o PC quando fica parado, plano de energia do Windows, limitar o FPS nos jogos, limite de energia da placa de vídeo e desligar o monitor. " +
+        "Vale considerar: suspender o PC quando fica parado, o plano (ou modo) de energia do sistema, limitar o FPS nos jogos, limite de energia da placa de vídeo e desligar o monitor. " +
         "Seja honesto: ventoinhas gastam pouco (1 a 3 W cada) e mudar o perfil delas quase não muda a conta. Não invente dados que não estão no resumo.";
 }
