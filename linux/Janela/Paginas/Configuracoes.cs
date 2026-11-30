@@ -55,6 +55,10 @@ public sealed class PaginaConfiguracoes : Pagina
     readonly TextBlock _ligado = Hud.T("", 12, Hud.SubText);
     // Sobre
     readonly TextBlock _sobre = Hud.T("", 12.5, Hud.Text, wrap: true);
+    // A conta da folga do desenho (taxa do monitor, quadros por segundo, gabinetes), a cada segundo enquanto aparece
+    readonly TextBlock _ritmo = Hud.T("", 12, Hud.SubText, wrap: true);
+    readonly DispatcherTimer _ritmoTimer;
+    Func<double, bool>? _medir;
     readonly StackPanel _drivers = new() { Spacing = 4 };
     readonly StackPanel _notas = new() { Spacing = 6 };
     // Atualização
@@ -207,7 +211,7 @@ public sealed class PaginaConfiguracoes : Pagina
         github.Click += (_, _) => Hud.Open("https://github.com/juliofernandesfreitas/Galaxy-S25-Ultra-/releases");
         var sobre = new Cartao(Hud.Col(10,
             Hud.CardTitle("Sobre", "Central do PC para Linux", Hud.Lime),
-            _sobre, new TituloHud("Atualizações", Hud.Sky), _atuTexto, _atuBarra, Hud.Row(8, _atuBtn, _procurarBtn, github),
+            _sobre, _ritmo, new TituloHud("Atualizações", Hud.Sky), _atuTexto, _atuBarra, Hud.Row(8, _atuBtn, _procurarBtn, github),
             new TituloHud("Drivers que o Linux carregou", Hud.Lime), _drivers, new TituloHud("Para ler tudo", Hud.Warn), _notas), Hud.Lime);
         _atuBtn.IsVisible = false;
         _atuBtn.Click += async (_, _) =>
@@ -243,6 +247,13 @@ public sealed class PaginaConfiguracoes : Pagina
         };
         Content = Rolagem(grid);
         _timer = new DispatcherTimer(TimeSpan.FromSeconds(4), DispatcherPriority.Background, (_, _) => _ = Info());
+        // Enquanto este texto está na tela o relógio dos quadros anda, para medir o monitor
+        _ritmoTimer = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) =>
+        {
+            if (!_ritmo.IsEffectivelyVisible) return;
+            Anim.Run(_medir ??= _ => _ritmo.IsEffectivelyVisible && _ritmoTimer!.IsEnabled);
+            _ritmo.Text = Anim.Resumo();
+        });
     }
 
     string ProvedorAtual() => _provedor.SelectedItem is ComboBoxItem { Tag: string t } ? t : "Gemini";
@@ -251,9 +262,11 @@ public sealed class PaginaConfiguracoes : Pagina
     {
         _ = Ler();
         _timer.Start();
+        _ritmo.Text = Anim.Resumo();
+        _ritmoTimer.Start();
     }
 
-    public override void Escondida() => _timer.Stop();
+    public override void Escondida() { _timer.Stop(); _ritmoTimer.Stop(); }
 
     async Task Ler()
     {

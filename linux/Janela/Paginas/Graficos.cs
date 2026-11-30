@@ -88,13 +88,13 @@ public sealed class PaginaGraficos : Pagina
         }
     }
 
-    static Color Cor(string group, string key, int i) => key switch
+    internal static Color Cor(string group, string key, int i) => key switch
     {
         "cpu" => Hud.Cpu, "gpu" => Hud.Gpu, "pw:wall" => Hud.Teal, "pw:cpu" => Hud.Cpu, "pw:gpu" => Hud.Gpu,
         _ => group == "rpm" ? Hud.FanColor(i) : Hud.Series[(i + 2) % Hud.Series.Length],
     };
 
-    static string Curto(string label)
+    internal static string Curto(string label)
     {
         var s = label;
         int p = s.IndexOf(" (");

@@ -20,6 +20,16 @@
     <Version>$([System.Text.RegularExpressions.Regex]::Match($(_WinCsproj), '&lt;Version&gt;([^&lt;]+)&lt;/Version&gt;').Groups[1].Value)</Version>
   </PropertyGroup>
 
+  <!--
+    Publicado já compilado (ReadyToRun) para processadores com AVX2 (Ryzen e Intel de 2013 para cá): abre mais rápido
+    e as abas não engasgam na primeira vez que aparecem. O arquivo fica maior. Num processador sem AVX2, o .NET ignora
+    essa parte e compila na hora, como antes. Só vale no "dotnet publish -r ...".
+  -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishReadyToRunCrossgen2ExtraArgs>--instruction-set:x86-64-v3</PublishReadyToRunCrossgen2ExtraArgs>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.3.23" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />

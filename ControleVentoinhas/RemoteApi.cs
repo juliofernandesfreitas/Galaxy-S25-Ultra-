@@ -563,7 +563,7 @@ public sealed partial class RemoteServer
         return new
         {
             id = fan.Id, name = fan.Info.Name, visible = fan.Info.Visible, isGpu = fan.IsGpu, profile = _cfg.ActiveProfile,
-            rpm = Clean(r?.Rpm, 0), applied = Clean(r?.Applied), status = r?.Status, calibrated = cal != null, maxRpm = cal?.MaxRpm,
+            rpm = Clean(r?.Rpm, 0), applied = Clean(r?.Applied), controlPercent = Clean(r?.ControlPercent, 0), status = r?.Status, calibrated = cal != null, maxRpm = cal?.MaxRpm,
             stopPercent = cal?.StopPercent, hwMinPercent = MathF.Ceiling(fan.HwMin),
             settings = s,
             sources = _hw.Temps.Where(t => (!t.IsLimit && !_cfg.SensorHidden(t.Id)) || s.AllCurves().Any(c => c.TempSource == t.Id))

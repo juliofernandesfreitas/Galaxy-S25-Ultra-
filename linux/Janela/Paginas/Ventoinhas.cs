@@ -29,12 +29,21 @@ public sealed class PaginaVentoinhas : Pagina
     readonly StackPanel _fans = new() { Spacing = 12 };
     readonly TextBlock _semFans = Hud.Sub("Procurando as ventoinhas…", 13);
     readonly Dictionary<string, CartaoVentoinha> _cards = new();
-    readonly Grid _grid = new();
-    readonly Control _left, _right;
+    readonly Grid _grid = new() { MaxWidth = MaxConteudo };
+    readonly StackPanel _left, _right;
+    readonly Cartao _tele, _flow;
+    // Embaixo: gráfico dos últimos 60 s + carga vs dissipação (como no Windows)
+    readonly Grid _baixo = new();
+    readonly GraficoLinhas _mini = new() { Unit = "°C", MinHeight = 120 };
+    readonly WrapPanel _miniLegenda = new() { Margin = new Thickness(0, 6, 0, 2) };
+    readonly BarrasCarga _carga = new();
+    readonly TextBlock _dica = Hud.Sub("Dica: use Identificar para descobrir qual ventoinha é qual, e renomeie pelo lápis ao lado do nome.", 12);
+    readonly Dictionary<string, Color> _cores = new();
+    Dictionary<string, float> _bios = new();   // % que a BIOS está dando para cada ventoinha no automático
     readonly DispatcherTimer _poll;
     List<string> _perfisAtuais = new();
     string _perfilAtivo = "";
-    bool _syncOcultas, _carregando;
+    bool _syncOcultas, _carregando, _lendoHist;
 
     public PaginaVentoinhas()
     {
@@ -54,7 +63,7 @@ public sealed class PaginaVentoinhas : Pagina
         DockPanel.SetDock(badge, Dock.Right);
         teleHead.Children.Add(badge);
         teleHead.Children.Add(Hud.Col(2, Hud.CardTitle("Telemetria orbital"), _teleSub));
-        var tele = new Cartao(Hud.Col(0, teleHead, gauges), Hud.Accent);
+        _tele = new Cartao(Hud.Col(0, teleHead, gauges), Hud.Accent);
 
         // ----- Fluxo de ar -----
         var flowHead = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -67,9 +76,9 @@ public sealed class PaginaVentoinhas : Pagina
             _cena.View = i;
             _ = Acao.Rodar(api => api.PostAsync<JsonElement>("/api/local/case", new { view = i }), "Não salvei a vista");
         };
-        _cena.MinHeight = 260;
-        var flow = new Cartao(Hud.Col(0, flowHead, _cena), Hud.Teal);
-        _left = Hud.Col(14, tele, flow);
+        _cena.MinHeight = 160;
+        _flow = new Cartao(Hud.Col(0, flowHead, _cena), Hud.Teal);
+        _left = Hud.Col(Vao, _tele, _flow);
 
         // ----- Perfis + ventoinhas -----
         var perfisBar = new DockPanel();
@@ -88,45 +97,125 @@ public sealed class PaginaVentoinhas : Pagina
             });
         };
         _right = Hud.Col(12, perfisCard, _semFans, _fans);
+        _left.VerticalAlignment = _right.VerticalAlignment = VerticalAlignment.Top;
+
+        // ----- Embaixo: gráfico de 60 s + carga vs dissipação -----
+        var miniBox = new DockPanel();
+        var miniHead = Hud.CardTitle("Telemetria térmica multi-canal (60 s)", "Os sensores marcados em Sensores › No gráfico", Hud.Orange);
+        DockPanel.SetDock(miniHead, Dock.Top);
+        DockPanel.SetDock(_miniLegenda, Dock.Top);
+        miniBox.Children.Add(miniHead);
+        miniBox.Children.Add(_miniLegenda);
+        miniBox.Children.Add(_mini);
+        var miniCard = new Cartao(miniBox) { Padding = new Thickness(14, 12), Margin = new Thickness(0, 0, Vao / 2, 0) };
+        var cargaHead = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var aoVivo = Hud.Chip("TEMPO REAL", Hud.Good, size: 9.5);
+        aoVivo.VerticalAlignment = VerticalAlignment.Top;
+        DockPanel.SetDock(aoVivo, Dock.Right);
+        cargaHead.Children.Add(aoVivo);
+        cargaHead.Children.Add(Hud.CardTitle("Carga vs dissipação", "Rotação das ventoinhas e calor de CPU e GPU agora", Hud.Orange));
+        var cargaCard = new Cartao(Hud.Col(0, cargaHead, _carga)) { Padding = new Thickness(16, 12), Margin = new Thickness(Vao / 2, 0, 0, 0) };
+        Grid.SetColumn(cargaCard, 1);
+        _baixo.Children.Add(miniCard);
+        _baixo.Children.Add(cargaCard);
+        _dica.Margin = new Thickness(2, 10, 0, 0);
 
         _grid.Children.Add(_left);
         _grid.Children.Add(_right);
+        _grid.Children.Add(_dica);
         Arrumar(1400);
         _grid.SizeChanged += (_, e) => Arrumar(e.NewSize.Width);
+        // O gabinete acompanha a altura da janela e a coluna das ventoinhas
+        SizeChanged += (_, _) => AjustarCena();
+        _right.SizeChanged += (_, _) => AjustarCena();
+        _tele.SizeChanged += (_, _) => AjustarCena();
         Content = Rolagem(_grid);
 
-        _poll = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) => _ = Carregar());
+        _poll = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) => { _ = Carregar(); _ = Historico(); });
     }
 
-    bool? _duas;
+    enum Modo { Uma, Duas, Larga }
+    Modo? _modo;
+    double _leftW = 600, _chrome = 90;
+    /// <summary>Largura máxima do conteúdo (em monitor ultralargo ficam margens dos lados), igual ao Windows.</summary>
+    const double MaxConteudo = 1800;
+    /// <summary>A partir desta largura o gráfico e as cargas sobem para baixo das ventoinhas (tudo cabe sem rolar).</summary>
+    const double LargaDesde = 1500, DuasDesde = 1180, Vao = 14;
+
+    /// <summary>
+    /// Igual ao Windows. Tela larga: telemetria e gabinete à esquerda (limitados em tamanho e na altura da janela),
+    /// perfis, ventoinhas e a faixa gráfico + cargas à direita. Tela média: gabinete à esquerda, ventoinhas à direita e a
+    /// faixa embaixo. Estreita: uma coluna só.
+    /// </summary>
     void Arrumar(double w)
     {
-        bool duas = w >= 1180;
-        if (_duas == duas) return;
-        _duas = duas;
-        if (duas)
+        var modo = w >= LargaDesde ? Modo.Larga : w >= DuasDesde ? Modo.Duas : Modo.Uma;
+        double leftW = modo == Modo.Larga ? Math.Clamp(w * 0.40, 560, 700) : Math.Clamp(w * 0.44, 380, 940);
+        if (_modo != modo)
         {
-            _grid.ColumnDefinitions = new ColumnDefinitions("5*,8*");
-            _grid.RowDefinitions = new RowDefinitions("Auto");
-            Grid.SetColumn(_left, 0); Grid.SetRow(_left, 0);
-            Grid.SetColumn(_right, 1); Grid.SetRow(_right, 0);
-            _left.Margin = new Thickness(0, 0, 8, 0);
-            _right.Margin = new Thickness(8, 0, 0, 0);
+            _modo = modo;
+            if (_baixo.Parent is Panel antes) antes.Children.Remove(_baixo);
+            if (modo == Modo.Larga) _right.Children.Add(_baixo); else _grid.Children.Add(_baixo);
+            _baixo.ColumnDefinitions = new ColumnDefinitions(modo == Modo.Larga ? "52*,48*" : "58*,42*");
+            _baixo.Margin = new Thickness(0, modo == Modo.Larga ? 2 : Vao, 0, 0);
+            // Medidores menores na tela larga (como no Windows): sobra altura para o gabinete
+            foreach (var m in new[] { _cpu, _gpu, _placa }) m.Height = modo == Modo.Larga ? 150 : 196;
+            if (modo == Modo.Uma)
+            {
+                _grid.ColumnDefinitions = new ColumnDefinitions("*");
+                _grid.RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto");
+                Pos(_right, 0, 0); Pos(_left, 0, 1); Pos(_baixo, 0, 2); Pos(_dica, 0, 3);
+                _left.Margin = new Thickness(0, Vao, 0, 0);
+                _right.Margin = new Thickness(0);
+            }
+            else
+            {
+                // Montadas uma a uma: "625,6,*" (vírgula decimal do português) viraria três colunas
+                _grid.ColumnDefinitions = new ColumnDefinitions { new ColumnDefinition(leftW, GridUnitType.Pixel), new ColumnDefinition(1, GridUnitType.Star) };
+                _grid.RowDefinitions = new RowDefinitions(modo == Modo.Larga ? "Auto,Auto" : "Auto,Auto,Auto");
+                Pos(_left, 0, 0); Pos(_right, 1, 0);
+                if (modo == Modo.Duas) { Pos(_baixo, 0, 1, 2); Pos(_dica, 0, 2, 2); }
+                else Pos(_dica, 0, 1, 2);
+                _left.Margin = new Thickness(0, 0, Vao / 2, 0);
+                _right.Margin = new Thickness(Vao / 2, 0, 0, 0);
+            }
+        }
+        if (modo != Modo.Uma && _grid.ColumnDefinitions.Count == 2 && Math.Abs(_grid.ColumnDefinitions[0].Width.Value - leftW) > 0.5)
+            _grid.ColumnDefinitions[0].Width = new GridLength(leftW);
+        _leftW = leftW;
+        Dispatcher.UIThread.Post(AjustarCena, DispatcherPriority.Background);   // depois do layout novo
+    }
+
+    static void Pos(Control c, int col, int row, int span = 1) { Grid.SetColumn(c, col); Grid.SetRow(c, row); Grid.SetColumnSpan(c, span); }
+
+    /// <summary>Altura do desenho do gabinete, com as mesmas contas do Windows.</summary>
+    void AjustarCena()
+    {
+        if (_modo is not Modo m || Bounds.Height <= 0) return;
+        if (_flow.Bounds.Height > 0 && _cena.Bounds.Height > 0) _chrome = _flow.Bounds.Height - _cena.Bounds.Height;
+        double vista = Bounds.Height - 32;                     // a parte visível da aba (sem as margens da rolagem)
+        double tele = _tele.Bounds.Height > 0 ? _tele.Bounds.Height : 250;
+        double direita = _right.Bounds.Height;
+        double flowH;
+        if (m == Modo.Larga)
+            // Acompanha a coluna da direita, sem passar da altura da janela (nem ficar menor que 300)
+            flowH = Math.Clamp(direita - tele - Vao, 300, Math.Max(300, vista - tele - Vao));
+        else if (m == Modo.Duas)
+        {
+            double min = Math.Clamp(_leftW * 0.78, 500, 720), max = Math.Max(min, _leftW * 1.2);
+            flowH = Math.Clamp(direita - tele - Vao, min, max);
         }
         else
-        {
-            _grid.ColumnDefinitions = new ColumnDefinitions("*");
-            _grid.RowDefinitions = new RowDefinitions("Auto,Auto");
-            Grid.SetColumn(_left, 0); Grid.SetRow(_left, 1);
-            Grid.SetColumn(_right, 0); Grid.SetRow(_right, 0);
-            _left.Margin = new Thickness(0, 14, 0, 0);
-            _right.Margin = new Thickness(0);
-        }
+            // Uma coluna: a largura toda, mas cabendo na janela
+            flowH = Math.Min(_left.Bounds.Width * 0.94 + _chrome, Math.Max(360, vista));
+        double h = Math.Max(160, Math.Round(flowH - _chrome));
+        if (double.IsNaN(_cena.Height) || Math.Abs(_cena.Height - h) > 1) _cena.Height = h;
     }
 
     public override void Mostrada()
     {
         _ = Carregar();
+        _ = Historico();
         _ = Task.Run(async () =>
         {
             var c = await Acao.Json(api => api.GetAsync<JsonElement>("/api/local/case"), silencioso: true);
@@ -147,6 +236,10 @@ public sealed class PaginaVentoinhas : Pagina
             var j = await Acao.Json(api => api.GetAsync<JsonElement>("/api/local/fans"), silencioso: true);
             if (j is not JsonElement root) return;
             bool show = root.B("showHidden");
+            var bios = new Dictionary<string, float>();
+            foreach (var f in root.A("fans"))
+                if (f.S("id") is string fid && f.N("controlPercent") is double cp) bios[fid] = (float)cp;
+            _bios = bios;
             var calib = root.Strs("calibrating").ToHashSet();
             var list = root.A("fans").Select(f => f.Deserialize<FanDetailDto>(Json.Options)!).Where(f => f != null).ToList();
             _syncOcultas = true; _ocultas.IsChecked = show; _syncOcultas = false;
@@ -157,10 +250,11 @@ public sealed class PaginaVentoinhas : Pagina
             int placa = 0;
             foreach (var f in vis)
             {
+                int idx = list.IndexOf(f);
+                _cores[f.Id] = f.IsGpu ? Hud.Gpu : Hud.FanColor(idx);
                 if (!_cards.TryGetValue(f.Id, out var card))
                 {
-                    int idx = list.IndexOf(f);
-                    card = new CartaoVentoinha(f, f.IsGpu ? Hud.Gpu : Hud.FanColor(idx), f.IsGpu ? GpuCurta() : $"Fan #{placa + 1}");
+                    card = new CartaoVentoinha(f, _cores[f.Id], f.IsGpu ? GpuCurta() : $"Fan #{placa + 1}");
                     card.Mudou += () => _ = Carregar();
                     _cards[f.Id] = card;
                 }
@@ -205,6 +299,54 @@ public sealed class PaginaVentoinhas : Pagina
         _cena.Update(s);
         Perfis(s);
         foreach (var c in _cards.Values) c.Leitura(s);
+        Cargas(s);
+    }
+
+    /// <summary>Carga vs dissipação: rotação e % de cada ventoinha e a temperatura da CPU e da GPU (só leituras reais).</summary>
+    void Cargas(StatusDto s)
+    {
+        var rows = new List<(string label, string value, double frac, Color color)>();
+        foreach (var f in s.Fans)
+        {
+            float? pct = f.Applied ?? (_bios.TryGetValue(f.Id, out var b) ? b : null);
+            string modo = f.Applied != null ? "controlada" : "BIOS";
+            string val = (f.Rpm is float rpm ? $"{rpm:0} RPM" : "— RPM") + (pct is float p ? $" · {p:0}%" : "");
+            var cor = _cores.TryGetValue(f.Id, out var c) ? c : f.IsGpu ? Hud.Gpu : Hud.FanColor(rows.Count);
+            rows.Add(($"{f.Name} ({modo})", val, pct is float pp ? pp / 100.0 : 0, cor));
+        }
+        var tc = s.Temp("virtual:cpu")?.Value;
+        var tg = s.Temp("virtual:gpu")?.Value;
+        rows.Add(($"Carga térmica CPU ({Curto(s.Hardware?.Cpu) ?? "CPU"})", tc is float c1 ? $"{c1:0}°C" : "—", tc is float c2 ? Math.Clamp((c2 - 20) / 80.0, 0, 1) : 0, Hud.Cpu));
+        rows.Add(($"Carga térmica GPU ({Curto(s.Hardware?.Gpu) ?? "GPU"})", tg is float g1 ? $"{g1:0}°C" : "—", tg is float g2 ? Math.Clamp((g2 - 20) / 80.0, 0, 1) : 0, Hud.Orange));
+        _carga.Set(rows);
+    }
+
+    /// <summary>Gráfico dos últimos 60 s (as mesmas linhas da aba Gráficos › Temperaturas).</summary>
+    async Task Historico()
+    {
+        if (_lendoHist || Api == null) return;
+        _lendoHist = true;
+        try
+        {
+            var h = await Acao.Pegar(api => api.GetAsync<HistoryDto>("/api/history?minutes=1&points=120"), silencioso: true);
+            if (h == null) return;
+            _mini.StepSec = Math.Max(0.25, h.StepMs / 1000.0);
+            _mini.Series.Clear();
+            int i = 0;
+            foreach (var x in h.Series.Where(x => x.Group == "temp"))
+                _mini.Series.Add(new Serie { Key = x.Key, Label = x.Label, Unit = x.Unit, Color = PaginaGraficos.Cor("temp", x.Key, i++), Values = x.Values.ToArray() });
+            _mini.Refresh();
+            var keys = string.Join("|", _mini.Series.Select(x => x.Key + x.Label));
+            if (_miniLegenda.Tag as string == keys) return;
+            _miniLegenda.Tag = keys;
+            _miniLegenda.Children.Clear();
+            foreach (var x in _mini.Series)
+            {
+                var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = Hud.B(x.Color), VerticalAlignment = VerticalAlignment.Center };
+                _miniLegenda.Children.Add(new Border { Child = Hud.Row(5, dot, Hud.T(PaginaGraficos.Curto(x.Label), 11, Hud.SubText)), Margin = new Thickness(0, 0, 12, 2) });
+            }
+        }
+        finally { _lendoHist = false; }
     }
 
     static TempDto? Placa(StatusDto s) =>
@@ -826,6 +968,61 @@ public sealed class CelulasPwm : Control
                 g.DrawRectangle(Hud.B(c), null, fr, 2, 2);
                 if (fill >= 1) g.DrawRectangle(null, new Pen(Hud.B(Hud.Alpha(Hud.Mix(c, Colors.White, .3), .5)), 1), r.Deflate(0.5), 3, 3);
             }
+        }
+    }
+}
+
+/// <summary>
+/// Barras "carga vs dissipação" (como no Windows): rotação/% de cada ventoinha e temperatura da CPU e da GPU.
+/// As barras deslizam até o valor novo.
+/// </summary>
+public sealed class BarrasCarga : Control
+{
+    const double Linha = 36;
+    readonly List<(string label, string value, double frac, Color color)> _rows = new();
+    readonly List<Smooth> _shown = new();
+    Func<double, bool>? _anim;
+
+    public void Set(List<(string label, string value, double frac, Color color)> rows)
+    {
+        bool outraAltura = rows.Count != _rows.Count;
+        _rows.Clear();
+        _rows.AddRange(rows);
+        while (_shown.Count < _rows.Count) _shown.Add(new Smooth { Tau = .3, Eps = .002 });
+        if (_shown.Count > _rows.Count) _shown.RemoveRange(_rows.Count, _shown.Count - _rows.Count);
+        bool anim = false;
+        for (int i = 0; i < _rows.Count; i++) anim |= _shown[i].Set(_rows[i].frac);
+        if (anim) Anim.Run(_anim ??= dt =>
+        {
+            bool more = false;
+            foreach (var sm in _shown) more |= sm.Step(dt);
+            InvalidateVisual();
+            return more && IsEffectivelyVisible;
+        });
+        if (outraAltura) InvalidateMeasure();
+        InvalidateVisual();
+    }
+
+    protected override Size MeasureOverride(Size available) => new(0, Math.Max(1, _rows.Count) * Linha + 4);
+
+    public override void Render(DrawingContext g)
+    {
+        double w = Bounds.Width;
+        if (w < 60) return;
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            var (label, value, frac, color) = _rows[i];
+            if (i < _shown.Count && _shown[i].Target != null) frac = _shown[i].Current;
+            double y = i * Linha;
+            var vt = Draw.Text(value, 11.5, color, Hud.Mono, FontWeight.SemiBold);
+            g.DrawText(vt, new Point(w - vt.Width, y + 1));
+            var lt = Draw.Text(label, 12.5, Hud.Text, null, FontWeight.SemiBold);
+            lt.MaxTextWidth = Math.Max(10, w - vt.Width - 10);
+            lt.MaxLineCount = 1;
+            lt.Trimming = TextTrimming.CharacterEllipsis;
+            g.DrawText(lt, new Point(0, y));
+            g.DrawRectangle(Hud.B(Hud.Grid), null, new Rect(0, y + 22, w - 1, 5), 2.5, 2.5);
+            if (frac > 0.005) g.DrawRectangle(Hud.B(color), null, new Rect(0, y + 22, Math.Max(5, (w - 1) * Math.Clamp(frac, 0, 1)), 5), 2.5, 2.5);
         }
     }
 }
