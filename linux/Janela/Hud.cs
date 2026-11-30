@@ -244,42 +244,6 @@ public static class Hud
     public static string F(float? v, string fmt = "0", string none = "—") => v is float f && float.IsFinite(f) ? f.ToString(fmt) : none;
 }
 
-/// <summary>Relógio único das animações (60 quadros/s) que para sozinho quando nada se mexe.</summary>
-public static class Anim
-{
-    static readonly Stopwatch Clock = Stopwatch.StartNew();
-    static readonly List<Func<double, bool>> Items = new();
-    static DispatcherTimer? _timer;
-    static double _last;
-
-    public static double Now => Clock.Elapsed.TotalSeconds;
-
-    public static void Run(Func<double, bool> step)
-    {
-        if (Items.Contains(step)) return;
-        Items.Add(step);
-        if (_timer == null)
-        {
-            _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) => Tick());
-            _last = Now;
-        }
-        if (!_timer.IsEnabled) { _last = Now; _timer.Start(); }
-    }
-
-    static void Tick()
-    {
-        double now = Now, dt = Math.Clamp(now - _last, 0.001, 0.1);
-        _last = now;
-        for (int i = Items.Count - 1; i >= 0; i--)
-        {
-            bool keep;
-            try { keep = Items[i](dt); } catch { keep = false; }
-            if (!keep) Items.RemoveAt(i);
-        }
-        if (Items.Count == 0) _timer?.Stop();
-    }
-}
-
 /// <summary>Valor que desliza até o alvo (leitura nova) em vez de pular.</summary>
 public sealed class Smooth
 {

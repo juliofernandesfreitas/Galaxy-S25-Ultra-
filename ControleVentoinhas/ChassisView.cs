@@ -34,24 +34,26 @@ public class ChassisView : Control
     public ChassisScene3D? Scene3D => _scene3;
 
     /// <summary>
-    /// No PC o ar sai na resolução da tela (1:1 é o caminho rápido do GDI+) e a imagem é montada com até
-    /// 4 núcleos; os mapas da bandeja também saem 1:1 (ampliar imagem no GDI+ é lento).
+    /// No PC o ar sai na resolução da tela (1:1 é o caminho rápido do GDI+) e a imagem é montada com um
+    /// pedaço por núcleo de verdade (8 no Ryzen 7 5700X: metade das linhas, que são 2 por núcleo);
+    /// os mapas da bandeja também saem 1:1 (ampliar imagem no GDI+ é lento).
     /// </summary>
     static ChassisScene3D NewScene() => new()
     {
         AirResolution = 1,
         MaxAirScale = 4,
         TrayResolution = 1,
-        AirThreads = Math.Clamp(Environment.ProcessorCount / 4, 1, 4),
+        AirThreads = AirCores,
     };
+
+    /// <summary>Núcleos de verdade para a imagem do ar (o AirRaster usa no máximo 8).</summary>
+    public static int AirCores => Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
     Point _down; bool _dragging, _dragged;
     ChassisData _data = new();
     readonly GdiHudCanvas _canvas = new();
     Func<float, bool>? _anim;
-    float _frameAcc;
-    // Tempo médio de desenho (ms): se o PC não der conta de ~60 quadros/s, cai para 30 (estável, sem tropeços)
-    float _paintMs;
-    readonly System.Diagnostics.Stopwatch _paintClock = new();
+    // Redesenha em todo quadro do monitor (60, 75, 144 Hz...) se o desenho couber; senão um sim, um não
+    readonly FramePacer _pacer = new();
 
     public ChassisView()
     {
@@ -172,18 +174,17 @@ public class ChassisView : Control
     public void Show(ChassisData d)
     {
         _data = d;
-        // Ar, poeira e ventoinhas andam continuamente: redesenha a cada passo do relógio (~60 por segundo)
-        // enquanto está na tela; se o desenho estiver pesado demais para isso, um passo sim, um não (30)
+        // Ar, poeira e ventoinhas andam continuamente: redesenha no ritmo do monitor enquanto está na tela;
+        // se o desenho estiver pesado demais para isso, um quadro sim, um não (sempre em passos iguais)
         Anim.Run(_anim ??= dt =>
         {
             if (IsDisposed || !Anim.OnScreen(this)) return false;
             if (_scene3 != null) _scene3.Step(dt); else _scene.Step(dt);
-            _frameAcc += dt;
-            float every = _paintMs > 12 ? 1 / 31f : 1 / 120f;
-            if (_frameAcc >= every) { _frameAcc = 0; Invalidate(); }
+            if (_pacer.Due(dt)) Invalidate();
             return true;
         });
-        Invalidate();
+        // Coberta por um jogo em tela cheia: nem a leitura nova redesenha (a física fica parada)
+        if (!Anim.Paused) Invalidate();
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -197,13 +198,12 @@ public class ChassisView : Control
         float h = _scene3 != null ? Math.Clamp(Height / k, 300, 900) : Math.Clamp(Height / k, 340, 560);
         if (h * k > Height) k = Height / h;
         _k = k; _ox = (Width - ChassisScene.W * k) / 2;
-        _paintClock.Restart();
+        _pacer.BeginPaint();
         _canvas.Begin(g, k, _ox, 0);
         if (_scene3 != null) _scene3.Draw(_canvas, h, _data, Palette());
         else _scene.Draw(_canvas, h, _data, Palette());
         _canvas.End();
-        float ms = (float)_paintClock.Elapsed.TotalMilliseconds;
-        _paintMs = _paintMs == 0 ? ms : _paintMs + (ms - _paintMs) * 0.1f;
+        _pacer.EndPaint();
     }
 
 

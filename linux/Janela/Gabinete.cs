@@ -305,7 +305,8 @@ public sealed class CenaGabinete : Control
     readonly ChassisData _data = new();
     readonly object _lock = new();
     ScenePalette _pal = CenaPaleta.Get();
-    DispatcherTimerLite? _timer;
+    Func<double, bool>? _passo;   // anda um quadro (no relógio da janela: 75 por segundo num monitor de 75 Hz)
+    bool _anexado;
     float _k = 1, _ox;
     SkiaHudCanvas? _canvas;   // um só: guarda os pincéis e o caminho reaproveitado
     Point _down, _last;
@@ -314,7 +315,8 @@ public sealed class CenaGabinete : Control
 
     public CenaGabinete(bool tresD)
     {
-        if (tresD) _3d = new ChassisScene3D { CellMm = 20 };
+        // A imagem do ar é montada com um pedaço por núcleo de verdade (8 no Ryzen 7 5700X)
+        if (tresD) _3d = new ChassisScene3D { CellMm = 20, AirThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8) };
         else _2d = new ChassisScene();
         ClipToBounds = true;
         if (tresD) Cursor = new Cursor(StandardCursorType.SizeWestEast);
@@ -363,7 +365,8 @@ public sealed class CenaGabinete : Control
     public void Update(StatusDto s)
     {
         lock (_lock) { CenaPaleta.Fill(_data, s); Ajuste?.Invoke(_data, s); }
-        if (_timer == null) InvalidateVisual();
+        // Coberta por um jogo em tela cheia: nem a leitura nova redesenha (a física fica parada)
+        if (!Anim.Paused) InvalidateVisual();
     }
 
     protected override Size MeasureOverride(Size available)
@@ -377,21 +380,24 @@ public sealed class CenaGabinete : Control
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _timer ??= new DispatcherTimerLite(_3d != null ? 16 : 33, dt =>
-        {
-            if (!IsEffectivelyVisible) return;
-            lock (_lock) { if (_3d != null) _3d.Step(dt); else _2d!.Step(dt); }
-            InvalidateVisual();
-        });
-        _timer.Start();
+        _anexado = true;
+        Andar();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
-        _timer?.Stop();
-        _timer = null;
+        _anexado = false;
     }
+
+    /// <summary>Ar, poeira e hélices andam a cada quadro enquanto a cena está à vista; escondida, para (e volta no próximo desenho).</summary>
+    void Andar() => Anim.Run(_passo ??= dt =>
+    {
+        if (!_anexado || !IsEffectivelyVisible) return false;
+        lock (_lock) { if (_3d != null) _3d.Step((float)dt); else _2d!.Step((float)dt); }
+        InvalidateVisual();
+        return true;
+    });
 
     /// <summary>Avança a física sem esperar o relógio (para as fotos de prévia).</summary>
     public void Advance(float seconds)
@@ -446,6 +452,7 @@ public sealed class CenaGabinete : Control
     {
         float w = (float)Bounds.Width, h = (float)Bounds.Height;
         if (w < 10 || h < 10) return;
+        if (_anexado && !App.Prints) Andar();   // voltou a aparecer (troca de aba): o relógio volta a andar
         float sceneH = BaseHeight;
         float k = w / SceneWidth;
         if (sceneH * k > h) k = h / sceneH;
@@ -488,25 +495,4 @@ public sealed class CenaGabinete : Control
             owner.DrawScene(lease.SkCanvas, k, ox, sceneH);
         }
     }
-}
-
-/// <summary>Relógio simples na thread da janela, com o tempo do quadro em segundos.</summary>
-sealed class DispatcherTimerLite
-{
-    readonly Avalonia.Threading.DispatcherTimer _t;
-    double _last;
-
-    public DispatcherTimerLite(int ms, Action<float> tick)
-    {
-        _t = new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(ms), Avalonia.Threading.DispatcherPriority.Render, (_, _) =>
-        {
-            double now = Anim.Now;
-            float dt = (float)Math.Clamp(now - _last, 0.001, 0.1);
-            _last = now;
-            tick(dt);
-        });
-    }
-
-    public void Start() { _last = Anim.Now; _t.Start(); }
-    public void Stop() => _t.Stop();
 }

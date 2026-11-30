@@ -150,7 +150,8 @@ public class HistoryChart : Control
 
     int _mouseX = -1;
     Func<float, bool>? _anim;
-    float _frameAcc;
+    // Rola no ritmo do monitor se o desenho couber; senão um quadro sim, um não
+    readonly FramePacer _pacer = new();
 
     // Reaproveitados entre pinturas (o gráfico redesenha a cada leitura).
     static readonly Font TitleFont = new(Theme.FontHud, 10.5f, FontStyle.Bold);
@@ -173,6 +174,13 @@ public class HistoryChart : Control
     Rectangle Plot => new(48, _legendOneRow ? 38 : 50, Math.Max(10, Width - 60), Math.Max(10, Height - (_legendOneRow ? 62 : 74)));
 
     protected override void OnPaint(PaintEventArgs e)
+    {
+        _pacer.BeginPaint();
+        try { PaintChart(e); }
+        finally { _pacer.EndPaint(); }
+    }
+
+    void PaintChart(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.Clear(Theme.Surface);
@@ -278,11 +286,11 @@ public class HistoryChart : Control
         {
             float frac = (float)Math.Clamp((Anim.Now - Source.LastPush) * 1000 / IntervalMs, 0, 1);
             shift = frac * stepPx;
+            // No ritmo do monitor (60, 75, 144 Hz...) se o desenho couber; senão um quadro sim, um não
             Anim.Run(_anim ??= dt =>
             {
                 if (!Anim.OnScreen(this)) return false;
-                _frameAcc += dt;
-                if (_frameAcc >= 1 / 45f) { _frameAcc = 0; Invalidate(); }
+                if (_pacer.Due(dt)) Invalidate();
                 return true;
             });
         }
