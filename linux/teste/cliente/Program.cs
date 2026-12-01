@@ -104,6 +104,62 @@ Check(power.Os != null && power.Os.Length > 0 && power.UptimeSec > 0, $"celular:
 var states = await phone.GetAsync<EnergyStatesDto>("/api/energy/states");
 Check(states.States.Any(x => x.Uf == "MG"), "celular: tarifas por estado");
 
+// ---------- Aparelhos pareados, perfil por jogo e registro de comandos (3.25) ----------
+var devs = await phone.GetAsync<JsonElement>("/api/devices");
+var meDev = devs.GetProperty("devices").EnumerateArray().FirstOrDefault(d => d.GetProperty("you").GetBoolean());
+Check(meDev.ValueKind == JsonValueKind.Object && meDev.GetProperty("name").GetString() == "Galaxy S25 Ultra" && meDev.GetProperty("lastSeen").GetString() != null,
+    "aparelhos: lista com o próprio celular marcado e último acesso");
+var li2 = await ui.PostAsync<JsonElement>("/api/local/pair/new");
+string code2 = li2.GetProperty("remote").GetProperty("code").GetString()!;
+var pr2 = await anon.PairAsync(code2, "Tablet da casa");
+var tablet = new ApiClient("127.0.0.1", port, pr2.Token);
+await tablet.GetStatusAsync();
+bool avisou = false;
+for (int i = 0; i < 20 && !avisou; i++)
+{
+    await Task.Delay(250);
+    avisou = (await phone.GetStatusAsync()).Notices?.Any(n => n.Title == "Novo celular pareado" && n.Text.Contains("Tablet da casa")) == true;
+}
+Check(avisou, "aparelhos: aviso de pareamento novo no status");
+var devs2 = await ui.GetAsync<JsonElement>("/api/devices");
+var tabId = devs2.GetProperty("devices").EnumerateArray().First(d => d.GetProperty("name").GetString() == "Tablet da casa").GetProperty("id").GetString()!;
+Check(devs2.GetProperty("devices").GetArrayLength() == 2, "aparelhos: dois pareados");
+var devs3 = await phone.DeleteAsync<JsonElement>("/api/devices/" + tabId);
+Check(devs3.GetProperty("devices").GetArrayLength() == 1, "aparelhos: desconectar só um");
+try { await tablet.GetStatusAsync(); Check(false, "aparelho desconectado deveria dar 401"); }
+catch (ApiException e) { Check(e.Unauthorized, "aparelhos: o desconectado perde o acesso (401)"); }
+Check((await phone.GetStatusAsync()).Name.Length > 0, "aparelhos: o outro continua conectado");
+try { await phone.DeleteAsync<JsonElement>("/api/devices/naoexiste"); Check(false, "id que não existe"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.NotFound, "aparelhos: id que não existe -> 404"); }
+var li3 = await ui.GetAsync<JsonElement>("/api/local/info");
+Check(li3.GetProperty("remote").GetProperty("devices").EnumerateArray().All(d => d.TryGetProperty("id", out _) && d.TryGetProperty("seen", out _)), "aparelhos: janela recebe id e último acesso");
+
+// Perfil por jogo
+var pg = await phone.PostAsync<JsonElement>("/api/profiles/auto", new { enabled = true, games = new[] { new { exe = "eldenring.exe", name = "Elden Ring", profile = "desempenho" } } });
+var games = pg.GetProperty("auto").GetProperty("games");
+Check(games.GetArrayLength() == 1 && games[0].GetProperty("exe").GetString() == "eldenring" && games[0].GetProperty("profile").GetString() == "Desempenho",
+    "perfil por jogo: grava (tira .exe, acerta maiúsculas)");
+try { await phone.PostAsync<JsonElement>("/api/profiles/auto", new { games = new[] { new { exe = "x", profile = "Nao Existe" } } }); Check(false, "perfil inexistente"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.BadRequest, "perfil por jogo: perfil que não existe -> 400"); }
+Check(pg.GetProperty("auto").TryGetProperty("seen", out var seen) && seen.ValueKind == JsonValueKind.Array, "perfil por jogo: lista dos jogos vistos");
+var pg2 = await phone.PostAsync<JsonElement>("/api/profiles/auto", new { enabled = false, games = Array.Empty<object>() });
+Check(pg2.GetProperty("auto").GetProperty("games").GetArrayLength() == 0, "perfil por jogo: limpar a lista");
+
+// Registro: cancelar o desligamento vira evento com o nome do aparelho
+await phone.PostAsync<JsonElement>("/api/power", new { action = "cancel" });
+JsonElement rev = default;
+for (int i = 0; i < 20 && rev.ValueKind != JsonValueKind.Object; i++)
+{
+    await Task.Delay(200);
+    var l = await ui.GetAsync<JsonElement>("/api/timeline?days=1");
+    rev = l.GetProperty("events").EnumerateArray().FirstOrDefault(e => e.GetProperty("kind").GetString() == "remote" && e.GetProperty("title").GetString() == "Desligamento cancelado");
+}
+Check(rev.ValueKind == JsonValueKind.Object && (rev.GetProperty("detail").GetString() ?? "").Contains("Galaxy S25 Ultra"), "registro: comando do celular na linha do tempo com o nome do aparelho");
+var tlAll = await ui.GetAsync<JsonElement>("/api/timeline?days=1");
+Check(tlAll.GetProperty("events").EnumerateArray().Any(e => e.GetProperty("title").GetString() == "Novo aparelho pareado: Tablet da casa")
+      && tlAll.GetProperty("events").EnumerateArray().Any(e => e.GetProperty("title").GetString() == "Aparelho desconectado: Tablet da casa"),
+    "registro: pareamento e desconexão na linha do tempo");
+
 // ---------- Luzes RGB (OpenRGB) ----------
 var rgb = await phone.GetAsync<RgbStateDto>("/api/rgb");
 Check(rgb.Effects.Count == 6 && rgb.Presets.Count >= 8 && rgb.TempSources.Count == 3 && !rgb.Effects.Any(e => e.Name.Contains("Arco")), "celular: RGB (efeitos, cores prontas)");
@@ -252,7 +308,9 @@ Check(stCap.Fans.First(f => f.Id == curveFan.Id).Status.Contains("silêncio"), "
 var live = await ui.PostAsync<JsonElement>("/api/saude/ruido/ao-vivo", new { db = 40 });
 Check(live.GetProperty("trim").GetSingle() < 0 && live.GetProperty("liveDb").GetSingle() == 40, "saúde: barulho ao vivo acima do limite baixa o teto");
 await ui.PostAsync<JsonElement>("/api/saude/ruido", new { enabled = false });
-Check((await ui.GetStatusAsync()).Fans.All(f => !f.Status.Contains("silêncio")), "saúde: desligar o limite solta as curvas");
+bool solto = false;
+for (int i = 0; i < 12 && !solto; i++) { solto = (await ui.GetStatusAsync()).Fans.All(f => !f.Status.Contains("silêncio")); if (!solto) await Task.Delay(250); }
+Check(solto, "saúde: desligar o limite solta as curvas");
 // Teste de resfriamento: começa, não deixa começar outro, cancela
 var t1 = await ui.PostAsync<JsonElement>("/api/saude/teste", new { kind = "antes", room = 24 });
 Check(t1.GetProperty("running").GetProperty("phase").GetString() == "repouso", "saúde: começa o teste de resfriamento");

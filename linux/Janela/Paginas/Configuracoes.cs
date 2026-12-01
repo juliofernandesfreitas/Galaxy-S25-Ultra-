@@ -61,6 +61,11 @@ public sealed class PaginaConfiguracoes : Pagina
     readonly ToggleSwitch _climaOn = Hud.Toggle(true, Hud.Sky), _climaCurvas = Hud.Toggle(true, Hud.Orange);
     readonly NumericUpDown _climaLimite = Num(18, 40), _climaMax = Num(0, 30);
     readonly TextBlock _climaAgora = Hud.T("", 12.5, Hud.Text, wrap: true);
+    // Perfil por jogo (3.25)
+    readonly ToggleSwitch _autoOn = Hud.Toggle(false, Hud.Teal);
+    readonly ComboBox _jogoGeral = new() { Width = 220, VerticalAlignment = VerticalAlignment.Center };
+    readonly StackPanel _jogos = new() { Spacing = 6 };
+    JsonElement? _perfis;
     // Sobre
     readonly TextBlock _sobre = Hud.T("", 12.5, Hud.Text, wrap: true);
     // A conta da folga do desenho (taxa do monitor, quadros por segundo, gabinetes), a cada segundo enquanto aparece
@@ -238,6 +243,21 @@ public sealed class PaginaConfiguracoes : Pagina
         _climaLimite.ValueChanged += (_, _) => { if (!_loading) Clima(new JsonObject { ["threshold"] = (double)(_climaLimite.Value ?? 28) }); };
         _climaMax.ValueChanged += (_, _) => { if (!_loading) Clima(new JsonObject { ["maxBoost"] = (double)(_climaMax.Value ?? 15) }); };
 
+        // ----- Perfil por jogo (3.25) -----
+        var jogos = new Cartao(Hud.Col(10,
+            Hud.CardTitle("Perfil por jogo", "Cada jogo com o próprio perfil de ventoinhas; volta ao anterior quando ele fecha", Hud.Teal),
+            Hud.Field("Trocar o perfil sozinho", _autoOn, "Quando um jogo abre e no horário da noite (a noite se escolhe no celular)"),
+            Hud.Field("Perfil geral de jogo", _jogoGeral, "Para os jogos sem perfil próprio"),
+            new TituloHud("Perfil de cada jogo", Hud.Teal), _jogos,
+            Hud.Sub("Os jogos aparecem aqui depois de abrir uma vez com a Central ligada. Se você trocar o perfil na mão no meio do jogo, a Central respeita.", 12)), Hud.Teal);
+        _autoOn.IsCheckedChanged += (_, _) => { if (!_loading) Auto(new JsonObject { ["enabled"] = _autoOn.IsChecked == true }); };
+        _jogoGeral.SelectionChanged += (_, _) =>
+        {
+            if (_loading) return;
+            string? sel = _jogoGeral.SelectedIndex <= 0 ? null : _jogoGeral.SelectedItem as string;
+            Auto(new JsonObject { ["game"] = sel });
+        };
+
         // ----- Sobre -----
         var github = Hud.Btn("Página do projeto", Icone.Tipo.Download);
         github.Click += (_, _) => Hud.Open("https://github.com/juliofernandesfreitas/Galaxy-S25-Ultra-/releases");
@@ -262,7 +282,7 @@ public sealed class PaginaConfiguracoes : Pagina
             MostrarAtualizacao(u);
         };
 
-        var esq = Hud.Col(14, leitura, clima, aparencia, energia);
+        var esq = Hud.Col(14, leitura, jogos, clima, aparencia, energia);
         var dir = Hud.Col(14, celular, ia, sobre);
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
         grid.Children.Add(esq);
@@ -311,8 +331,67 @@ public sealed class PaginaConfiguracoes : Pagina
         if (p != null) Power(p);
         var c = await Acao.Pegar(api => api.GetAsync<ClimaDto>("/api/clima"), silencioso: true);
         if (c != null) ClimaMostrar(c);
+        if (await Acao.Json(api => api.GetAsync<JsonElement>("/api/profiles"), silencioso: true) is JsonElement pf) Jogos(pf);
         await Info();
         if (!_atuOcupado) MostrarAtualizacao(await Acao.Json(api => api.GetAsync<JsonElement>("/api/local/update"), silencioso: true));
+    }
+
+    void Auto(JsonObject body) =>
+        _ = Acao.Rodar(async api => Jogos(await api.PostAsync<JsonElement>("/api/profiles/auto", body)), "Não mudei a troca de perfil");
+
+    /// <summary>Cartão "Perfil por jogo" a partir de GET /api/profiles (auto.games e auto.seen).</summary>
+    void Jogos(JsonElement pf)
+    {
+        _perfis = pf;
+        var nomes = pf.A("profiles").Select(p => p.S("name") ?? "").Where(n => n.Length > 0).ToList();
+        var auto = pf.O("auto") ?? default;
+        var proprios = auto.A("games").ToList();
+        _loading = true;
+        try
+        {
+            _autoOn.IsChecked = auto.B("enabled");
+            _jogoGeral.ItemsSource = new[] { "(não trocar)" }.Concat(nomes).ToList();
+            string? geral = auto.S("game");
+            _jogoGeral.SelectedIndex = geral != null && nomes.Contains(geral) ? nomes.IndexOf(geral) + 1 : 0;
+
+            _jogos.Children.Clear();
+            var lista = proprios.Select(g => (exe: g.S("exe") ?? "", name: g.S("name") ?? ""))
+                .Concat(auto.A("seen").Select(g => (exe: g.S("exe") ?? "", name: g.S("name") ?? "")))
+                .Where(g => g.exe.Length > 0).DistinctBy(g => g.exe.ToLowerInvariant()).ToList();
+            if (lista.Count == 0) _jogos.Children.Add(Hud.Sub("Nenhum jogo ainda. Abra um jogo e ele aparece aqui.", 12));
+            foreach (var (exe, name) in lista)
+            {
+                string? atual = proprios.FirstOrDefault(g => string.Equals(g.S("exe"), exe, StringComparison.OrdinalIgnoreCase)).S("profile");
+                var combo = new ComboBox
+                {
+                    Width = 220, VerticalAlignment = VerticalAlignment.Center,
+                    ItemsSource = new[] { "(perfil geral de jogo)" }.Concat(nomes).ToList(),
+                    SelectedIndex = atual != null && nomes.Contains(atual) ? nomes.IndexOf(atual) + 1 : 0,
+                };
+                string gExe = exe, gName = name.Length > 0 ? name : exe;
+                combo.SelectionChanged += (_, _) =>
+                {
+                    if (_loading || _perfis is not JsonElement cur) return;
+                    var arr = new JsonArray();
+                    foreach (var g in (cur.O("auto") ?? default).A("games"))
+                        if (!string.Equals(g.S("exe"), gExe, StringComparison.OrdinalIgnoreCase))
+                            arr.Add(new JsonObject { ["exe"] = g.S("exe"), ["name"] = g.S("name"), ["profile"] = g.S("profile") });
+                    var body = new JsonObject();
+                    if (combo.SelectedIndex > 0)
+                    {
+                        arr.Add(new JsonObject { ["exe"] = gExe, ["name"] = gName, ["profile"] = combo.SelectedItem as string });
+                        body["enabled"] = true;
+                    }
+                    body["games"] = arr;
+                    Auto(body);
+                };
+                var nome = Hud.T(gName, 12.5, Hud.Text);
+                nome.Width = 220; nome.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis; nome.VerticalAlignment = VerticalAlignment.Center;
+                _jogos.Children.Add(Hud.Row(10, new Icone(Icone.Tipo.Play, Hud.Teal) { Width = 14, Height = 14 }, nome, combo,
+                    Hud.T(gExe, 11, Hud.SubText, font: Hud.Mono)));
+            }
+        }
+        finally { _loading = false; }
     }
 
     async Task Info()
@@ -447,8 +526,20 @@ public sealed class PaginaConfiguracoes : Pagina
         if (devs.Count == 0) _aparelhos.Children.Add(Hud.Sub("Nenhum ainda.", 12));
         foreach (var d in devs)
         {
-            string when = DateTime.TryParse(d.S("pairedAt"), out var dt) ? dt.ToString("dd/MM/yyyy HH:mm") : "";
-            _aparelhos.Children.Add(Hud.Row(8, new Icone(Icone.Tipo.Celular, Hud.Accent) { Width = 14, Height = 14 }, Hud.T(d.S("name") ?? "Celular", 12.5), Hud.T(when, 11, Hud.SubText, font: Hud.Mono)));
+            string when = DateTime.TryParse(d.S("pairedAt"), out var dt) ? "pareado " + dt.ToString("dd/MM/yyyy") : "";
+            bool online = d.B("online");
+            string seen = online ? "conectado agora" : d.S("seen") is { Length: > 0 } sv ? "último acesso: " + sv : "";
+            if (d.B("lastAway")) seen += " (fora de casa)";
+            string did = d.S("id") ?? "", nome = d.S("name") ?? "Celular";
+            var tirar = Hud.IconBtn(Icone.Tipo.Lixo, "Desconectar só este aparelho", Hud.Danger);
+            tirar.IsVisible = did.Length > 0;
+            tirar.Click += async (_, _) =>
+            {
+                if (!await Dialogo.Confirmar(JanelaPrincipal.Atual, "Desconectar aparelho", $"Desconectar \"{nome}\"? Ele vai precisar ler o QR code de novo. Os outros continuam pareados.", "Desconectar", perigo: true)) return;
+                await Acao.Rodar(async api => { await api.DeleteAsync<JsonElement>("/api/devices/" + Uri.EscapeDataString(did)); await Info(); }, "Não desconectei o aparelho");
+            };
+            _aparelhos.Children.Add(Hud.Row(8, new Icone(Icone.Tipo.Celular, online ? Hud.Good : Hud.Accent) { Width = 14, Height = 14 },
+                Hud.T(nome, 12.5), Hud.T(when + (seen.Length > 0 ? "  ·  " + seen : ""), 11, Hud.SubText, font: Hud.Mono), tirar));
         }
         string name = info.S("name") ?? Environment.MachineName;
         // id: identidade deste sistema (o celular guarda um pareamento para o Linux e outro para o Windows do mesmo PC)

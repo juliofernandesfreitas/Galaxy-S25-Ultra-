@@ -42,6 +42,7 @@ public sealed partial class RemoteServer
                 imported.RemotePort = _cfg.RemotePort;
                 imported.RemoteAway = _cfg.RemoteAway;
                 imported.EnsureDefaults();
+                Audit(req.HttpContext, "Backup das configurações restaurado", from.Length > 0 ? $"Arquivo de {from}." : null);
                 _host.RestoreConfig(imported);
                 return new
                 {
