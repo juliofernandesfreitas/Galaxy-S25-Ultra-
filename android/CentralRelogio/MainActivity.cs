@@ -1,7 +1,6 @@
 using Android.App;
 using Android.Content;
 using Android.Graphics;
-using Android.Net;
 using Android.OS;
 using Android.Text;
 using Android.Views;
@@ -28,17 +27,15 @@ public class MainActivity : Activity
     LinearLayout _root = null!;
     ScrollView _scroll = null!;
     readonly Handler _ui = new(Looper.MainLooper!);
-    ConnectivityManager? _cm;
-    NetCallback? _net;
     bool _resumed, _busy;
     int _gen;
     long _confirmUntil;
     string? _confirmAction;
 
     // Tela principal
-    TextView? _status, _temps;
-    LinearLayout? _profiles;
-    Button? _cancel;
+    TextView? _status, _temps, _shutdown;
+    LinearLayout? _profiles, _timerRow;
+    Button? _cancel, _plus, _monitor;
     string _profilesKey = "";
 
     string? Host => _prefs.GetString("host", null);
@@ -48,7 +45,7 @@ public class MainActivity : Activity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
-        _prefs = GetSharedPreferences("relogio", FileCreationMode.Private)!;
+        _prefs = PcStore.P(this);
         Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
         _scroll = new ScrollView(this) { FillViewport = true, VerticalScrollBarEnabled = true };
         _scroll.SetBackgroundColor(Back);
@@ -59,7 +56,9 @@ public class MainActivity : Activity
         _root.SetPadding(padX, padY, padX, padY);
         _scroll.AddView(_root);
         SetContentView(_scroll);
-        UseWifi();
+        PcStore.UseWifi(this, _onWifi = () => _ui.Post(() => { if (_resumed && Token != null) Poll(++_gen); }));
+        MonitorService.Channels(this);
+        AskNotifications();
         if (Token == null) ShowPair(); else ShowMain();
     }
 
@@ -67,50 +66,31 @@ public class MainActivity : Activity
     {
         base.OnResume();
         _resumed = true;
-        if (Token != null) Poll(++_gen);
+        if (Token != null) { Poll(++_gen); Tick(++_tick); MonitorService.Sync(this); }
     }
 
     protected override void OnPause()
     {
         _resumed = false;
         _gen++;
+        _tick++;
         base.OnPause();
     }
 
+    Action? _onWifi;
+
     protected override void OnDestroy()
     {
-        try
-        {
-            if (_cm != null && _net != null) { _cm.UnregisterNetworkCallback(_net); _cm.BindProcessToNetwork(null); }
-        }
-        catch { }
+        PcStore.ReleaseWifi(_onWifi);
         base.OnDestroy();
     }
 
-    /// <summary>
-    /// O relógio normalmente sai para a internet pelo celular (Bluetooth), que não alcança o PC na rede de casa
-    /// nem manda o pacote de ligar. Pede o Wi‑Fi do próprio relógio e prende o app nele.
-    /// </summary>
-    void UseWifi()
+    /// <summary>Wear OS 4+ pede licença para mostrar notificações (os avisos do PC no pulso).</summary>
+    void AskNotifications()
     {
-        try
-        {
-            _cm = (ConnectivityManager?)GetSystemService(ConnectivityService);
-            if (_cm == null) return;
-            _net = new NetCallback(this);
-            var req = new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.Build();
-            _cm.RequestNetwork(req!, _net);
-        }
-        catch { }
-    }
-
-    sealed class NetCallback(MainActivity a) : ConnectivityManager.NetworkCallback
-    {
-        public override void OnAvailable(Network network)
-        {
-            try { a._cm?.BindProcessToNetwork(network); } catch { }
-            a._ui.Post(() => { if (a._resumed && a.Token != null) a.Poll(++a._gen); });
-        }
+        if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu &&
+            CheckSelfPermission(Android.Manifest.Permission.PostNotifications) != Android.Content.PM.Permission.Granted)
+            RequestPermissions(new[] { Android.Manifest.Permission.PostNotifications }, 7);
     }
 
     // ---------- Peças da tela ----------
@@ -151,9 +131,9 @@ public class MainActivity : Activity
     void Clear()
     {
         _root.RemoveAllViews();
-        _status = _temps = null;
-        _profiles = null;
-        _cancel = null;
+        _status = _temps = _shutdown = null;
+        _profiles = _timerRow = null;
+        _cancel = _plus = _monitor = null;
         _profilesKey = "";
         _scroll.ScrollTo(0, 0);
     }
@@ -212,9 +192,11 @@ public class MainActivity : Activity
                 var api = new ApiClient(pc.Host, pc.Port);
                 var r = await Task.Run(() => api.PairAsync(code.Text ?? "", "Galaxy Watch"));
                 _prefs.Edit()!.PutString("host", pc.Host)!.PutInt("port", pc.Port)!.PutString("token", r.Token)!
-                    .PutString("name", string.IsNullOrEmpty(r.Name) ? pc.Name : r.Name)!.Apply();
+                    .PutString("name", string.IsNullOrEmpty(r.Name) ? pc.Name : r.Name)!.PutLong("notice_last", 0)!.Apply();
                 ShowMain();
                 Poll(++_gen);
+                Tick(++_tick);
+                MonitorService.Sync(this);
             }
             catch (Exception ex)
             {
@@ -240,18 +222,57 @@ public class MainActivity : Activity
         _root.AddView(_profiles);
         Space(8);
         Label("COMPUTADOR", 11, Sub, true);
-        AddButton("Ligar o PC", Good, WakeUp);
-        _cancel = AddButton("Cancelar desligamento", Warn, () => Power("cancel"), filled: true);
+        _shutdown = Label("", 13, Warn, true);
+        _shutdown.Visibility = ViewStates.Gone;
+        _cancel = AddButton("Cancelar desligamento", Warn, () => Shutdown("cancel"), filled: true);
         _cancel.Visibility = ViewStates.Gone;
+        _plus = AddButton("+15 min", Warn, () => Shutdown("plus15"));
+        _plus.Visibility = ViewStates.Gone;
+        AddButton("Ligar o PC", Good, WakeUp);
+        // Desligar com contagem: um toque marca, o PC avisa 30 s antes e dá para cancelar aqui ou lá.
+        Label("DESLIGAR EM", 11, Sub, true);
+        _timerRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        _root.AddView(_timerRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+        foreach (var (txt, what) in new[] { ("15", "t15"), ("30", "t30"), ("60", "t60") })
+        {
+            var b = MakeButton(txt + "'", Warn, () => Shutdown(what));
+            var lp = new LinearLayout.LayoutParams(0, (int)(44 * Resources!.DisplayMetrics!.Density), 1f) { TopMargin = (int)(6 * Resources.DisplayMetrics.Density) };
+            lp.LeftMargin = lp.RightMargin = (int)(2 * Resources.DisplayMetrics.Density);
+            _timerRow.AddView(b, lp);
+        }
         AddButton("Suspender", Accent, () => Confirm("sleep", "Toque de novo para suspender"));
         AddButton("Reiniciar", Warn, () => Confirm("restart", "Toque de novo para reiniciar"));
         AddButton("Desligar", Danger, () => Confirm("shutdown", "Toque de novo para desligar"));
         Space(10);
+        Label("NO PULSO", 11, Sub, true);
+        _monitor = AddButton("", Accent, () =>
+        {
+            _prefs.Edit()!.PutBoolean(MonitorService.PrefOn, !MonitorService.Enabled(this))!.Apply();
+            MonitorService.Sync(this);
+            MonitorButton();
+            Buzz();
+        });
+        MonitorButton();
+        Label("Vibra com alerta, mostra os avisos do PC e o desligamento, mesmo com o app fechado. Gasta um pouco mais de bateria.", 11, Sub);
+        Space(10);
         AddButton("Trocar de PC", Sub, () =>
         {
             _prefs.Edit()!.Remove("token")!.Apply();
+            MonitorService.Sync(this);
+            PcStore.NotifyViews(this, force: true);
             ShowPair();
         });
+    }
+
+    void MonitorButton()
+    {
+        if (_monitor == null) return;
+        bool on = MonitorService.Enabled(this);
+        _monitor.Text = on ? "● Avisos ligados" : "Avisos desligados";
+        _monitor.SetTextColor(on ? AColor.Black : Sub);
+        var bg = (Android.Graphics.Drawables.GradientDrawable)_monitor.Background!;
+        bg.SetColor(on ? Accent : Card);
+        bg.SetStroke((int)(1.5f * Resources!.DisplayMetrics!.Density), on ? Accent : Sub);
     }
 
     ApiClient? Api => Host is { } h && Token is { } t ? new ApiClient(h, Port, t) : null;
@@ -282,6 +303,8 @@ public class MainActivity : Activity
                     ShowPair();
                     return;
                 }
+                PcStore.Save(this, s);
+                PcStore.NotifyViews(this);
                 Render(s, p);
                 _ui.PostDelayed(() => Poll(gen), 3000);
             });
@@ -298,6 +321,7 @@ public class MainActivity : Activity
             _status.Text = "PC desligado ou fora da rede";
             _status.SetTextColor(Danger);
             _temps.Text = "CPU --°  GPU --°";
+            ShowShutdown();
             return;
         }
         if (!string.IsNullOrEmpty(s.Name) && s.Name != _prefs.GetString("name", null)) _prefs.Edit()!.PutString("name", s.Name)!.Apply();
@@ -311,7 +335,7 @@ public class MainActivity : Activity
         Append(sb, gpu is { } g ? $"GPU {g:0}°" : "GPU --°", Orange);
         _temps.TextFormatted = sb;
 
-        if (_cancel != null) _cancel.Visibility = p?.Pending != null ? ViewStates.Visible : ViewStates.Gone;
+        ShowShutdown();
 
         string key = string.Join("|", s.Profiles) + "#" + s.ActiveProfile + "#" + s.Paused;
         if (key == _profilesKey) return;
@@ -329,6 +353,48 @@ public class MainActivity : Activity
             t.SetTextColor(Sub);
             _profiles.AddView(t);
         }
+    }
+
+    /// <summary>Contagem do desligamento, contada aqui a cada segundo a partir da última leitura.</summary>
+    void ShowShutdown()
+    {
+        if (_shutdown == null || _cancel == null || _plus == null) return;
+        var s = PcStore.Load(this);
+        var line = s.Online ? PcStore.ShutdownLine(s) : null;
+        _shutdown.Text = line ?? "";
+        _shutdown.SetTextColor(s.ShutdownKind == "pending" ? Danger : Warn);
+        _shutdown.Visibility = line != null ? ViewStates.Visible : ViewStates.Gone;
+        bool canCancel = line != null && s.ShutdownKind is "pending" or "timer" or "download";
+        _cancel.Visibility = canCancel ? ViewStates.Visible : ViewStates.Gone;
+        _plus.Visibility = line != null && s.ShutdownKind == "timer" ? ViewStates.Visible : ViewStates.Gone;
+    }
+
+    int _tick;
+
+    void Tick(int gen)
+    {
+        if (gen != _tick || !_resumed) return;
+        ShowShutdown();
+        _ui.PostDelayed(() => Tick(gen), 1000);
+    }
+
+    void Shutdown(string what)
+    {
+        Task.Run(async () =>
+        {
+            try
+            {
+                await PcStore.ShutdownAsync(this, what);
+                string msg = what switch
+                {
+                    "cancel" => "Cancelado.",
+                    "plus15" => "Mais 15 minutos.",
+                    _ => $"O PC desliga em {what[1..]} min (dá para cancelar).",
+                };
+                _ui.Post(() => { Toast.MakeText(this, msg, ToastLength.Short)?.Show(); Buzz(); Poll(++_gen); });
+            }
+            catch (Exception ex) { _ui.Post(() => Toast.MakeText(this, "Não deu: " + ex.Message, ToastLength.Short)?.Show()); }
+        });
     }
 
     static void Append(SpannableStringBuilder sb, string text, AColor color)
