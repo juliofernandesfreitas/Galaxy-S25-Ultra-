@@ -53,6 +53,10 @@ public sealed class PaginaConfiguracoes : Pagina
     readonly CheckBox _pularJogo = new() { Content = "Não desligar se um jogo estiver aberto" };
     readonly CheckBox _redeParada = new() { Content = "Só depois que a internet ficar parada (download terminado)" };
     readonly TextBlock _ligado = Hud.T("", 12, Hud.SubText);
+    // Clima lá fora
+    readonly ToggleSwitch _climaOn = Hud.Toggle(true, Hud.Sky), _climaCurvas = Hud.Toggle(true, Hud.Orange);
+    readonly NumericUpDown _climaLimite = Num(18, 40), _climaMax = Num(0, 30);
+    readonly TextBlock _climaAgora = Hud.T("", 12.5, Hud.Text, wrap: true);
     // Sobre
     readonly TextBlock _sobre = Hud.T("", 12.5, Hud.Text, wrap: true);
     // A conta da folga do desenho (taxa do monitor, quadros por segundo, gabinetes), a cada segundo enquanto aparece
@@ -206,6 +210,21 @@ public sealed class PaginaConfiguracoes : Pagina
             Hud.Field("Desligar todo dia às", Hud.Row(8, _desligarOn, _desligarHora)),
             _pularJogo, _redeParada, Hud.Row(8, salvarAg), Hud.Separator(), acoes, _ligado), Hud.Danger);
 
+        // ----- Clima lá fora -----
+        var climaBtn = Hud.Btn("Atualizar agora", Icone.Tipo.Atualizar);
+        climaBtn.Click += (_, _) => _ = Acao.Rodar(async api => ClimaMostrar(await api.PostAsync<ClimaDto>("/api/clima/refresh")), "Não busquei o clima");
+        var clima = new Cartao(Hud.Col(10,
+            Hud.CardTitle("Clima lá fora", "Temperatura de Santa Luzia/MG pelo Open-Meteo (grátis)", Hud.Orange),
+            Hud.Field("Mostrar a temperatura de fora", _climaOn, "Aparece na Telemetria da aba Ventoinhas e no celular"),
+            Hud.Field("Subir as curvas nos dias quentes", _climaCurvas, "O ar do quarto já entra quente: as ventoinhas no modo Curva giram um pouco mais"),
+            Hud.Field("Começar a subir acima de (°C lá fora)", _climaLimite),
+            Hud.Field("Subir no máximo (%)", _climaMax, $"Chega ao máximo {ClimaMaxGraus} °C acima do limite. O máximo de cada ventoinha e a segurança continuam valendo"),
+            _climaAgora, Hud.Row(8, climaBtn)), Hud.Orange);
+        _climaOn.IsCheckedChanged += (_, _) => { if (!_loading) Clima(new JsonObject { ["enabled"] = _climaOn.IsChecked == true }); };
+        _climaCurvas.IsCheckedChanged += (_, _) => { if (!_loading) Clima(new JsonObject { ["adjustCurves"] = _climaCurvas.IsChecked == true }); };
+        _climaLimite.ValueChanged += (_, _) => { if (!_loading) Clima(new JsonObject { ["threshold"] = (double)(_climaLimite.Value ?? 28) }); };
+        _climaMax.ValueChanged += (_, _) => { if (!_loading) Clima(new JsonObject { ["maxBoost"] = (double)(_climaMax.Value ?? 15) }); };
+
         // ----- Sobre -----
         var github = Hud.Btn("Página do projeto", Icone.Tipo.Download);
         github.Click += (_, _) => Hud.Open("https://github.com/juliofernandesfreitas/Galaxy-S25-Ultra-/releases");
@@ -230,7 +249,7 @@ public sealed class PaginaConfiguracoes : Pagina
             MostrarAtualizacao(u);
         };
 
-        var esq = Hud.Col(14, leitura, aparencia, energia);
+        var esq = Hud.Col(14, leitura, clima, aparencia, energia);
         var dir = Hud.Col(14, celular, ia, sobre);
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
         grid.Children.Add(esq);
@@ -277,6 +296,8 @@ public sealed class PaginaConfiguracoes : Pagina
         if (ai is JsonElement a) IaMostrar(a);
         var p = await Acao.Pegar(api => api.GetAsync<PowerDto>("/api/power"), silencioso: true);
         if (p != null) Power(p);
+        var c = await Acao.Pegar(api => api.GetAsync<ClimaDto>("/api/clima"), silencioso: true);
+        if (c != null) ClimaMostrar(c);
         await Info();
         if (!_atuOcupado) MostrarAtualizacao(await Acao.Json(api => api.GetAsync<JsonElement>("/api/local/update"), silencioso: true));
     }
@@ -310,6 +331,42 @@ public sealed class PaginaConfiguracoes : Pagina
         var s = await api.PostAsync<PcSettingsDto>("/api/settings", body);
         Ajustes(s);
     }, "Não salvei a configuração");
+
+    // ----- Clima lá fora -----
+
+    const int ClimaMaxGraus = 8;
+
+    void Clima(JsonObject body) => _ = Acao.Rodar(async api => ClimaMostrar(await api.PostAsync<ClimaDto>("/api/clima", body)), "Não salvei o clima");
+
+    void ClimaMostrar(ClimaDto c)
+    {
+        _loading = true;
+        try
+        {
+            _climaOn.IsChecked = c.Enabled;
+            _climaCurvas.IsChecked = c.AdjustCurves;
+            _climaLimite.Value = (decimal)c.Threshold;
+            _climaMax.Value = (decimal)c.MaxBoost;
+            _climaCurvas.IsEnabled = c.Enabled;
+            _climaLimite.IsEnabled = _climaMax.IsEnabled = c.Enabled && c.AdjustCurves;
+        }
+        finally { _loading = false; }
+        _climaAgora.Text = ClimaTexto(c);
+    }
+
+    public static string ClimaTexto(ClimaDto c)
+    {
+        if (!c.Enabled) return "Desligado.";
+        if (c.Temp is not float t) return c.Error ?? "Buscando o clima…";
+        string s = $"Agora: {t:0.#} °C, {c.Description?.ToLowerInvariant()}";
+        if (c.Apparent is float a) s += $", sensação {a:0} °C";
+        if (c.Humidity is float h) s += $", umidade {h:0}%";
+        if (c.TodayMax is float mx) s += $". Máxima de hoje {mx:0} °C";
+        s += ".\n" + (c.Boost > 0 ? $"Curvas {c.Boost:0}% mais altas agora." : c.AdjustCurves ? $"Curvas normais (sobem acima de {c.Threshold:0} °C)." : "Curvas normais (reforço desligado).");
+        if (c.When is DateTime w) s += $" Atualizado às {w.ToLocalTime():HH:mm}.";
+        if (c.Error != null) s += "\n" + c.Error;
+        return s;
+    }
 
     // ----- Celular -----
 

@@ -59,6 +59,7 @@ public partial class MainForm : Form, IRemoteHost
     SessionsPage? _sessionsPage;
     GpuOcPage? _ocPage;
     readonly EnergyTracker _energy;
+    readonly ClimaService _clima;
     EnergyPage? _energyPage;
     GabinetePage? _gabPage;
     /// <summary>Aba que abre ao clicar no balão de aviso (null = só mostra a janela).</summary>
@@ -90,6 +91,7 @@ public partial class MainForm : Form, IRemoteHost
         _remote.GamePid = () => _sessions?.Current?.Pid;
         _sessions = new SessionController(_cfg, _hw);
         _energy = new EnergyTracker(_cfg, _hw);
+        _clima = new ClimaService(_cfg, _hw);
         Text = "Central do PC";
         Font = Ui.F(9f);
         ClientSize = new Size(1360, 860);
@@ -216,6 +218,9 @@ public partial class MainForm : Form, IRemoteHost
         if (_ocPage != null) _ocPage.Notify += (title, text) => _tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
         SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); _sessions.Dispose(); _energy.Save(); SaveHistory(); _saver.Flush(); _hw.Shutdown(); };
         RefreshUi(_hw.Latest, pushHistory: false);
+        _clima.Changed += () => { if (IsHandleCreated && !IsDisposed) BeginInvoke(ShowClima); };
+        _clima.Start();
+        ShowClima();
         // Com nova tentativa sozinha: logo depois de atualizar/reiniciar, a porta ainda pode estar presa pelo processo anterior
         if (_cfg.RemoteEnabled) _ = _remote.StartWithRetryAsync();
     }
@@ -1063,6 +1068,8 @@ public partial class MainForm : Form, IRemoteHost
         var remote = new RemotePanel(_cfg, _remote, () => _saver.Request());
         t6.Controls.Add(remote); t6.SetColumnSpan(remote, 2);
 
+        BuildClimaSection(Section("Clima lá fora", "A temperatura de Santa Luzia/MG (Open-Meteo, grátis). Nos dias quentes o ar do quarto já entra quente: as curvas sobem um pouco.", labelW: 190), RowOf, Num, Check);
+
         var t7 = Section($"Sobre · Central do PC · versão {AppInfo.Version}", "Backup dos perfis e ajustes, informações do PC e imagens para enviar.", full: true);
         var btns = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0), BackColor = Theme.Surface };
         var exp = Theme.FlatButton("Exportar…"); var imp = Theme.FlatButton("Importar…");
@@ -1471,6 +1478,17 @@ public partial class MainForm : Form, IRemoteHost
         _energyPage?.ReloadPrefs();
     }
 
+    ClimaService IRemoteHost.Clima => _clima;
+
+    void IRemoteHost.ClimaChanged()
+    {
+        _clima.PrefsChanged();
+        _saver.Request();
+        _remoteSync = true;
+        try { _climaReload?.Invoke(); } finally { _remoteSync = false; }
+        ShowClima();
+    }
+
     void IRemoteHost.ActivateProfile(Profile profile) => ActivateProfile(profile);
 
     string? IRemoteHost.ApplySettings(SettingsChange c)
@@ -1650,6 +1668,7 @@ public partial class MainForm : Form, IRemoteHost
     void ExitApp()
     {
         _exiting = true;
+        _clima.Dispose();
         _sessions.Dispose();
         _remote.Dispose();
         _hw.Shutdown();
@@ -1686,6 +1705,7 @@ public partial class MainForm : Form, IRemoteHost
         _ocPage?.Shutdown();
         StopPhoneMenu();
         if (_noSave) _saver.Cancel(); else _saver.Flush();
+        _clima.Dispose();
         _sessions.Dispose();
         _energy.Save();
         SaveHistory();

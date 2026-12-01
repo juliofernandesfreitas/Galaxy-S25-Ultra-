@@ -60,6 +60,7 @@ sealed class ServiceHost : IRemoteHost
     readonly SessionController _sessions;
     readonly EnergyTracker _energy;
     readonly PowerControl _power;
+    readonly ClimaService _clima;
     readonly ThemeMode _themeAtStart;
     readonly UiTimer _clock = new() { Interval = 20_000 };
     readonly UiTimer _keep = new() { Interval = 10 * 60_000 };
@@ -90,6 +91,7 @@ sealed class ServiceHost : IRemoteHost
         _remote.GamePid = () => _sessions.Current?.Pid;
         _energy = new EnergyTracker(_cfg, _hw);
         _power = new PowerControl(_cfg, () => _sessions.GameRunning);
+        _clima = new ClimaService(_cfg, _hw);
         _power.Notify += (t, x) => Desktop.Notify(t, x, urgent: true, page: "power");
 
         _hw.SafetyTriggered += () => OnLoop(() =>
@@ -150,6 +152,7 @@ sealed class ServiceHost : IRemoteHost
         _hw.Start(ControlPlan.From(_cfg, _hw));
         _clock.Start();
         _keep.Start();
+        _clima.Start();
         _ = StartServerAsync();
     }
 
@@ -183,6 +186,7 @@ sealed class ServiceHost : IRemoteHost
         _stopping = true;
         _clock.Stop(); _keep.Stop();
         _power.Dispose();
+        _clima.Dispose();
         _sessions.Dispose();
         _energy.Save();
         _history.Save(_cfg.IntervalMs);
@@ -311,6 +315,14 @@ sealed class ServiceHost : IRemoteHost
     }
 
     public void EnergyChanged() => _saver.Request();
+
+    public ClimaService Clima => _clima;
+
+    public void ClimaChanged()
+    {
+        _clima.PrefsChanged();
+        _saver.Request();
+    }
 
     public string? ApplySettings(SettingsChange c)
     {

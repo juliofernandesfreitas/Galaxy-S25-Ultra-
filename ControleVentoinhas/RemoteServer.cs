@@ -45,7 +45,7 @@ public record StatusDto(string App, string Version, string Name, bool SafetyActi
     string ActiveProfile, List<string> Profiles, List<TempDto> Temps, List<FanDto> Fans,
     int? IntervalMs = null, PerfDto? Perf = null, List<DiskDto>? Disks = null,
     RecordingDto? Recording = null, HardwareDto? Hardware = null, long? UptimeSec = null,
-    CaseSetup? Case = null);
+    CaseSetup? Case = null, ClimaDto? Clima = null);
 
 record PairRequest(string? Code, string? Device);
 record NameRequest(string? Name);
@@ -93,6 +93,11 @@ public interface IRemoteHost
     /// <summary>Troca automática agora: o perfil que ela colocou e por quê ("game" ou "night"), ou nulls.</summary>
     (string? Profile, string? Reason) AutoProfileNow { get; }
     PowerControl Power { get; }
+
+    // ---- Clima lá fora (versão 3.12.0) ----
+    ClimaService Clima { get; }
+    /// <summary>As preferências do clima mudaram (já validadas): salva, recalcula o reforço e atualiza a janela.</summary>
+    void ClimaChanged();
 }
 
 /// <summary>Configurações gerais pedidas pelo celular; null = não muda.</summary>
@@ -397,7 +402,8 @@ public sealed partial class RemoteServer : IDisposable
             rec == null ? null : new RecordingDto(rec.Name, (int)rec.Seconds),
             _hardware ??= HardwareInfo(),
             Environment.TickCount64 / 1000,
-            _cfg.Case ?? DefaultCase);
+            _cfg.Case ?? DefaultCase,
+            _host.Clima.ToDto());
     }
 
     HardwareDto? _hardware;

@@ -50,6 +50,7 @@
     <Compile Include="../../ControleVentoinhas/SensorNames.cs" Link="Comum/SensorNames.cs" />
     <Compile Include="../../ControleVentoinhas/Config.cs" Link="Comum/Config.cs" />
     <Compile Include="../../ControleVentoinhas/Energy.cs" Link="Comum/Energy.cs" />
+    <Compile Include="../../ControleVentoinhas/Clima.cs" Link="Comum/Clima.cs" />
     <Compile Include="../../ControleVentoinhas/Sessions.cs" Link="Comum/Sessions.cs" />
     <Compile Include="../../ControleVentoinhas/SessionPdf.cs" Link="Comum/SessionPdf.cs" />
     <Compile Include="../../ControleVentoinhas/AiProviders.cs" Link="Comum/AiProviders.cs" />

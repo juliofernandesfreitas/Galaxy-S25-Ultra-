@@ -95,8 +95,37 @@ public class StatusDto
     public long? UptimeSec { get; set; }
     /// <summary>Ventoinhas do gabinete para o desenho do fluxo de ar (servidor 3.6.0+). null = padrão.</summary>
     public ControleVentoinhas.CaseSetup? Case { get; set; }
+    /// <summary>Clima lá fora e reforço das curvas (servidor 3.12.0+). null = PC antigo.</summary>
+    public ClimaDto? Clima { get; set; }
 
     public TempDto? Temp(string id) => Temps.FirstOrDefault(t => t.Id == id);
+}
+
+/// <summary>Clima lá fora (Open-Meteo, buscado pelo PC) e quanto as curvas subiram por causa dele.</summary>
+public class ClimaDto
+{
+    public bool Enabled { get; set; }
+    public bool AdjustCurves { get; set; }
+    public float Threshold { get; set; } = 28;
+    public float MaxBoost { get; set; } = 15;
+    public string City { get; set; } = "";
+    public float? Temp { get; set; }
+    public float? Apparent { get; set; }
+    public float? Humidity { get; set; }
+    public int? Code { get; set; }
+    public string? Description { get; set; }
+    public bool? IsDay { get; set; }
+    public float? TodayMax { get; set; }
+    public float? TodayMin { get; set; }
+    public DateTime? When { get; set; }
+    /// <summary>Pontos de % somados às curvas agora (0 = normal).</summary>
+    public float Boost { get; set; }
+    /// <summary>Dia quente: a máxima de hoje passa do limite.</summary>
+    public bool Hot { get; set; }
+    public string? Error { get; set; }
+
+    /// <summary>Nome curto da cidade ("Santa Luzia").</summary>
+    public string CityShort => City.Split('/')[0];
 }
 
 public class DiscoveredPc
