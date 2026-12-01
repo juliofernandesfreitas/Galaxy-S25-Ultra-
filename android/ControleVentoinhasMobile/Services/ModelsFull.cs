@@ -500,6 +500,9 @@ public class PowerScheduleDto
     public string? ShutdownAt { get; set; }
     public bool SkipIfGame { get; set; }
     public bool AfterIdleNetwork { get; set; }
+    /// <summary>Timer "desligar daqui a N min" (servidor 3.21+).</summary>
+    public int? TimerMinutes { get; set; }
+    public int? TimerSecondsLeft { get; set; }
 }
 
 public class PowerNetworkDto
@@ -521,6 +524,8 @@ public class PowerDto
     public PowerPendingDto? Pending { get; set; }
     public PowerScheduleDto? Schedule { get; set; }
     public PowerNetworkDto? Network { get; set; }
+    /// <summary>O próximo desligamento, igual ao do status (servidor 3.21+).</summary>
+    public ShutdownDto? Next { get; set; }
 }
 
 // ---------- Processos (PC 3.15.0) ----------
@@ -667,4 +672,40 @@ public class TailscaleDto
     public bool Running { get; set; }
     public string? Ip { get; set; }
     public string? Ipv6 { get; set; }
+}
+
+
+/// <summary>Avisos do PC: quais estão ligados e os últimos (servidor 3.21+).</summary>
+public class NoticesDto
+{
+    public bool Download { get; set; }
+    public bool Render { get; set; }
+    public bool GameUpdate { get; set; }
+    public List<string> ExtraRenderApps { get; set; } = new();
+    public List<string> DownloadDirs { get; set; } = new();
+    public int SteamLibraries { get; set; }
+    public List<NoticeDto> Recent { get; set; } = new();
+}
+
+public class ScreenInfoDto
+{
+    public int Index { get; set; }
+    public string Name { get; set; } = "";
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool Primary { get; set; }
+}
+
+public class ScreensDto
+{
+    public bool Supported { get; set; }
+    public string? Problem { get; set; }
+    public List<ScreenInfoDto> Screens { get; set; } = new();
+}
+
+public class RestoreResultDto
+{
+    public bool Restarting { get; set; }
+    public int Profiles { get; set; }
+    public string? Message { get; set; }
 }

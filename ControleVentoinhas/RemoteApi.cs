@@ -279,6 +279,8 @@ public sealed partial class RemoteServer
         MapRgbApi(app);
         MapTimelineApi(app);
         MapSaudeApi(app);
+        // ---------- Backup, tela do PC e avisos (3.21) ----------
+        MapBackupApi(app);
     }
 
     // ================= JSON: leitura do corpo =================

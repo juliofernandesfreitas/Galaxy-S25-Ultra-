@@ -598,3 +598,23 @@ ligadas por mês. Modelo em `ControleVentoinhas/SaudeModel.cs` (comum ao PC, ao 
   (expira sozinho). Devolve `noise`.
 - `POST /api/saude/ruido/ao-vivo` `{db}` barulho de agora (a cada 2 s com a tela aberta e "Ajustar ao vivo"): acima do
   limite +1 dB o teto baixa 2%, abaixo do limite −2 dB sobe 1% (no máximo +15). Sem leituras por 5 min, volta 1% por minuto.
+## Backup, tela do PC, timer e avisos do PC (PC 3.23.0)
+
+### Backup das configurações
+- `GET /api/backup` → `{app, kind:"backup", version, os, name, id, createdAt, profiles, config:{...}}`. `config` é o config.json inteiro, **sem** `RemoteDevices` e `RemoteId` (são de cada instalação).
+- `POST /api/backup/restore` `{"config":{...}, "from":"JULIO-PC (01/12 14:40)"}` (até 4 MB) → **202** `{restarting:true, profiles, message}`. O PC mantém o pareamento, a identidade, a porta e o "fora de casa" daqui, grava o backup e reabre em ~1,5 s (Windows: o programa fecha e abre; Linux: o serviço sai com código 75 e o systemd abre de novo). O celular reconecta sozinho.
+- O celular guarda os backups em `AppDataDirectory/backups/<id do PC>/*.json` (1 por dia, só se mudou; os 10 últimos) e exporta um arquivo `.centraldopc` cifrado: `{app:"CentralDoPC", kind:"backup-cifrado", v:1, kdf:"pbkdf2-sha256", iterations, salt, nonce, tag, data}` (AES-256-GCM, base64). Também abre o `config.json` exportado no PC.
+
+### Tela do PC
+- `GET /api/screen/info` → `{supported, problem, screens:[{index, name, width, height, primary}]}`.
+- `GET /api/screen?w=1280&q=70&screen=-1` → a imagem (`image/jpeg`; no Linux pode vir `image/png` sem ffmpeg/ImageMagick). `w` 160–3840 (reduz, nunca aumenta), `q` 20–95, `screen` -1 = principal. Cabeçalhos `X-Screen-Width`/`X-Screen-Height` (tamanho real). Uma foto por vez (503 se outra está saindo). **501** `{error}` quando não dá (tela bloqueada; Linux sem sessão gráfica ou sem ferramenta: grim, spectacle, gnome-screenshot, import, scrot, maim ou ffmpeg).
+
+### Timer e contagem do desligamento
+- `POST /api/power/schedule` aceita `"timerMinutes": 1..1440` (liga; desliga sozinho com o aviso de 30 s) ou `null` (desliga o timer). Não fica salvo (vale até desligar).
+- `GET /api/power` → `schedule` ganhou `timerMinutes`, `timerAt`, `timerSecondsLeft`, e a resposta ganhou `next` (igual ao `shutdown` do status).
+- Status (e WebSocket): `"shutdown": {kind, secondsLeft, at, text, action}` ou `null`. `kind`: `pending` (aviso de 30 s contando; `action` restart ou shutdown), `timer`, `schedule` (horário de todo dia, sempre o próximo) ou `download` (sem hora: `secondsLeft` null). Conte a partir de `secondsLeft` na chegada, não pelo relógio do PC.
+
+### Avisos do PC
+- Status: `"notices": [{id, kind, title, text, ageSec}]` (últimos 30 min, até 8) ou `null`. `id` sempre cresce (ms desde 1970): o celular notifica só os de `id` maior que o último visto e com `ageSec` ≤ 15 min. `kind`: `download`, `render`, `game_update`, `test`.
+- `GET /api/notices` → `{download, render, gameUpdate, extraRenderApps, downloadDirs, steamLibraries, recent}`; `POST /api/notices` muda qualquer um desses (bools; `extraRenderApps` = nomes de executável, até 20). `POST /api/notices/test` cria um aviso de teste.
+- Só procura com o celular ligado no PC. Download: arquivo novo (≥ 256 KB) na pasta Downloads que parou de crescer por 8 s (ignora .crdownload, .part etc.). Render: Blender, Premiere, Media Encoder, After Effects, DaVinci, HandBrake, FFmpeg, Vegas, Kdenlive/Shotcut (melt) e outros usando ≥ 1 núcleo (ou a GPU ≥ 70% sem jogo) por 1 min, avisa quando para por 25 s ou fecha. Jogo: `appmanifest_*.acf` da Steam (todas as bibliotecas) que volta a `StateFlags 4` com `LastUpdated` novo. No Linux o serviço olha as pastas de todos os usuários em /home.

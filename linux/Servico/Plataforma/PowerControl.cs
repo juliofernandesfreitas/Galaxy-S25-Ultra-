@@ -29,6 +29,17 @@ public sealed class PowerControl : IDisposable
     public string? PendingReason { get; private set; }
     public bool AfterIdleNetwork { get; private set; }
     public double? DownKBps { get; private set; }
+    /// <summary>Timer "desligar daqui a N minutos" (null = desligado). Vale só até desligar (não fica salvo).</summary>
+    public DateTime? TimerAt { get; private set; }
+    public int? TimerMinutes { get; private set; }
+
+    /// <summary>Liga (minutos) ou desliga (null) o timer de desligar.</summary>
+    public void SetTimer(int? minutes)
+    {
+        TimerMinutes = minutes;
+        TimerAt = minutes is int m ? DateTime.Now.AddMinutes(m) : null;
+    }
+
     public int? NetworkIdleSec => AfterIdleNetwork ? (int)Math.Max(0, (DateTime.Now - _idleSince).TotalSeconds) : null;
 
     /// <summary>Avisos para a área de trabalho (título, texto).</summary>
@@ -84,6 +95,12 @@ public sealed class PowerControl : IDisposable
                 if (!(_cfg.Power.SkipIfGame && _gameRunning()))
                     StartCountdown("shutdown", $"Desligamento agendado para as {_cfg.Power.ShutdownAt}.");
             }
+        }
+        if (TimerAt is DateTime ta && now >= ta)
+        {
+            int min = TimerMinutes ?? 0;
+            SetTimer(null);
+            StartCountdown("shutdown", $"O timer de {min} min terminou.");
         }
         if (AfterIdleNetwork) SampleNetwork(now);
     }

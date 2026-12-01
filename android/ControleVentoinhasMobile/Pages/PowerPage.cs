@@ -22,6 +22,12 @@ public sealed class PowerPage : LivePage
     readonly TimePicker _at = new() { Format = "HH:mm", FontFamily = Ui.FontMonoBold, FontSize = 15, TextColor = Ui.Warn, Time = TimeSpan.FromHours(1), VerticalOptions = LayoutOptions.Center };
     readonly Label _idleHint = Ui.Sub("Espera a internet ficar parada por 10 min (vale uma vez)", 14);
     readonly View _scheduleCard;
+    readonly Label _timerBig = new() { FontFamily = Ui.FontMonoBold, FontSize = 34, TextColor = Ui.Warn, HorizontalTextAlignment = TextAlignment.Center, Text = "--:--" };
+    readonly Label _timerText = Ui.Sub("Nada agendado", 14);
+    readonly Grid _timerButtons = new() { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 8, Margin = new Thickness(0, 10, 0, 0) };
+    readonly Button _timerCancel = Solid("Cancelar o timer", Ui.Text);
+    DateTime? _nextAt;
+    IDispatcherTimer? _nextTick;
     PowerDto? _power;
     bool _sync, _oldServer;
     int _secondsLeft;
@@ -72,6 +78,31 @@ public sealed class PowerPage : LivePage
             }
         }, 14, Ui.Warn);
         Body.Add(_scheduleCard);
+
+        Body.Add(Ui.Section("Timer e contagem", Ui.Warn));
+        int col = 0;
+        foreach (var (label, min) in new[] { ("15 MIN", 15), ("30 MIN", 30), ("1 H", 60), ("2 H", 120) })
+        {
+            var b = new Button
+            {
+                Text = label, FontFamily = Ui.FontHudBold, FontSize = 14, CharacterSpacing = 1, CornerRadius = 4, HeightRequest = 46,
+                BackgroundColor = Ui.Surface2, TextColor = Ui.Warn, BorderColor = Ui.Warn, BorderWidth = 1.2,
+            };
+            b.Clicked += async (_, _) => await ScheduleAsync(new JsonObject { ["timerMinutes"] = min });
+            _timerButtons.Add(b, col++, 0);
+        }
+        _timerCancel.Margin = new Thickness(0, 10, 0, 0);
+        _timerCancel.IsVisible = false;
+        _timerCancel.Clicked += async (_, _) => await ScheduleAsync(new JsonObject { ["timerMinutes"] = null });
+        Body.Add(Ui.Card(new VerticalStackLayout
+        {
+            Children =
+            {
+                Ui.Caption("Próximo desligamento"), _timerBig, _timerText,
+                Ui.Sub("Desligar daqui a:", 14), _timerButtons, _timerCancel,
+                Ui.Sub("Widget com a contagem: segure a tela inicial do celular → Widgets → Central do PC → Desligamento do PC. A contagem também aparece na notificação fixa (Alertas → Avisar com o app fechado).", 12),
+            }
+        }, 14, Ui.Warn));
 
         _atOn.Toggled += async (_, e) => { if (!_sync) await ScheduleAsync(new JsonObject { ["shutdownAt"] = e.Value ? $"{_at.Time:hh\\:mm}" : null }); };
         _at.PropertyChanged += async (_, e) =>
@@ -133,6 +164,34 @@ public sealed class PowerPage : LivePage
     {
         base.OnDisappearing();
         _countdown?.Stop();
+        _nextTick?.Stop();
+    }
+
+    /// <summary>Mostra a contagem do próximo desligamento (anda de segundo em segundo no celular).</summary>
+    void ShowNext(PowerDto p)
+    {
+        var n = p.Next;
+        _timerCancel.IsVisible = p.Schedule?.TimerMinutes != null;
+        _timerText.Text = n?.Text ?? "Nada agendado. Escolha um timer ou um horário acima.";
+        _nextAt = n?.SecondsLeft is int left ? DateTime.Now.AddSeconds(left) : null;
+        _timerBig.TextColor = n?.Kind == "pending" ? Ui.Danger : n?.Kind == "download" ? Ui.Accent : n == null ? Ui.SubText : Ui.Warn;
+        TickNext();
+        if (_nextTick == null)
+        {
+            _nextTick = Dispatcher.CreateTimer();
+            _nextTick.Interval = TimeSpan.FromSeconds(1);
+            _nextTick.Tick += (_, _) => TickNext();
+        }
+        if (_nextAt != null) _nextTick.Start(); else _nextTick.Stop();
+        if (n?.Kind == "download") _timerBig.Text = "⇣";
+    }
+
+    void TickNext()
+    {
+        if (_nextAt is not DateTime at) { _timerBig.Text = "--:--"; return; }
+        var left = at - DateTime.Now;
+        if (left < TimeSpan.Zero) left = TimeSpan.Zero;
+        _timerBig.Text = left.TotalHours >= 1 ? $"{(int)left.TotalHours}:{left.Minutes:00}:{left.Seconds:00}" : $"{left.Minutes:00}:{left.Seconds:00}";
     }
 
     static string Info(long? uptime, PowerDto? p)
@@ -177,6 +236,7 @@ public sealed class PowerPage : LivePage
         _skipGame.IsToggled = sc.SkipIfGame;
         _idle.IsToggled = sc.AfterIdleNetwork;
         _sync = false;
+        ShowNext(p);
         _idleHint.Text = sc.AfterIdleNetwork && p.Network is { } net
             ? $"Agora: {(net.DownKBps is { } k ? $"{k:0} KB/s" : "medindo…")} · parada há {TimeSpan.FromSeconds(net.IdleSec ?? 0):m\\:ss} de 10:00"
             : "Espera a internet ficar parada por 10 min (vale uma vez)";

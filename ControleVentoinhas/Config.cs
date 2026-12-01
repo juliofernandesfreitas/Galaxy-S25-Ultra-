@@ -255,6 +255,8 @@ public class AppConfig
     public SaudePrefs Saude { get; set; } = new();
     /// <summary>Luzes RGB da placa-mãe pelo OpenRGB.</summary>
     public RgbPrefs Rgb { get; set; } = new();
+    /// <summary>Avisos do PC no celular (download terminou, render pronto, jogo atualizado).</summary>
+    public NoticePrefs Notices { get; set; } = new();
 
     // Controle pelo celular (servidor na rede local)
     public bool RemoteEnabled { get; set; }
@@ -358,6 +360,8 @@ public class AppConfig
         IntervalMs = Math.Clamp(IntervalMs, 250, 5000);
         RemotePort = Math.Clamp(RemotePort, 1024, 65534);
         RemoteDevices ??= new();
+        Notices ??= new();
+        Notices.ExtraRenderApps ??= new();
         RemoteId ??= "";
         // Só letras e números (vai em cabeçalho HTTP, no QR code e no nome das chaves do celular)
         if (RemoteId.Length is < 8 or > 40 || !RemoteId.All(char.IsAsciiLetterOrDigit)) RemoteId = "";
@@ -425,6 +429,13 @@ public class AppConfig
     }
 
     internal string ToJson() => JsonSerializer.Serialize(this, JsonOpts);
+
+    /// <summary>Lê uma configuração em texto (backup vindo do celular). null = não é uma configuração.</summary>
+    internal static AppConfig? FromJson(string json)
+    {
+        try { return JsonSerializer.Deserialize<AppConfig>(json, JsonOpts); }
+        catch { return null; }
+    }
 
     internal static void WriteFile(string path, string json)
     {

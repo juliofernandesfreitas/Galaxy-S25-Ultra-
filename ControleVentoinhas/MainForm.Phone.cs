@@ -9,7 +9,7 @@ public partial class MainForm
 {
     PowerControl? _power;
     /// <summary>Confere a troca automática e o desligamento agendado.</summary>
-    readonly System.Windows.Forms.Timer _clockTimer = new() { Interval = 20_000 };
+    readonly System.Windows.Forms.Timer _clockTimer = new() { Interval = 10_000 };
 
     PowerControl IRemoteHost.Power => _power ??= new PowerControl(_cfg, () => _sessions.GameRunning);
 
@@ -24,6 +24,17 @@ public partial class MainForm
             _power?.Tick();
         };
         _clockTimer.Start();
+    }
+
+    /// <summary>Backup vindo do celular: grava por cima e reabre (espera a resposta chegar ao celular).</summary>
+    void IRemoteHost.RestoreConfig(AppConfig imported)
+    {
+        _saver.Cancel();
+        imported.SaveTo(AppConfig.FilePath);
+        _noSave = true;   // nada grava a config antiga por cima até reabrir
+        var t = new System.Windows.Forms.Timer { Interval = 1500 };
+        t.Tick += (_, _) => { t.Stop(); t.Dispose(); if (!_exiting) Restart(skipSave: true); };
+        t.Start();
     }
 
     void StopPhoneMenu()

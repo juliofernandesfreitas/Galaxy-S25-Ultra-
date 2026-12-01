@@ -198,6 +198,15 @@ public sealed partial class RemoteServer
             if (!PowerPrefs.TryTime(Str(at), out var t)) throw Bad("\"shutdownAt\" precisa ser um horário HH:mm (ou null para não desligar).");
             time = Hm(t);
         }
+        int? timer = null;
+        bool hasTimer = Has(b, "timerMinutes", out var tm);
+        if (hasTimer && tm.ValueKind != JsonValueKind.Null)
+        {
+            if (tm.ValueKind != JsonValueKind.Number || !tm.TryGetInt32(out int m) || m < 1 || m > 24 * 60)
+                throw Bad("\"timerMinutes\" precisa ser de 1 a 1440 minutos (ou null para desligar o timer).");
+            timer = m;
+        }
+        if (hasTimer) _host.Power.SetTimer(timer);
         if (hasAt) _cfg.Power.ShutdownAt = time;
         if (skip is bool s) _cfg.Power.SkipIfGame = s;
         if (idle is bool i) _host.Power.SetAfterIdleNetwork(i);
@@ -233,7 +242,11 @@ public sealed partial class RemoteServer
                     shutdownAt = _cfg.Power.ShutdownAt,
                     skipIfGame = _cfg.Power.SkipIfGame,
                     afterIdleNetwork = pw.AfterIdleNetwork,
+                    timerMinutes = pw.TimerMinutes,
+                    timerAt = Iso(pw.TimerAt),
+                    timerSecondsLeft = pw.TimerAt is DateTime ta ? Math.Max(0, (int)Math.Ceiling((ta - DateTime.Now).TotalSeconds)) : (int?)null,
                 },
+                next = ShutdownPlan.Next(pw, _cfg, _host.Sessions.GameRunning),
                 network = pw.AfterIdleNetwork ? new { downKBps = pw.DownKBps, idleSec = pw.NetworkIdleSec } : null,
             };
         });

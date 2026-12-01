@@ -56,7 +56,8 @@ public record StatusDto(string App, string Version, string Name, bool SafetyActi
     string ActiveProfile, List<string> Profiles, List<TempDto> Temps, List<FanDto> Fans,
     int? IntervalMs = null, PerfDto? Perf = null, List<DiskDto>? Disks = null,
     RecordingDto? Recording = null, HardwareDto? Hardware = null, long? UptimeSec = null,
-    CaseSetup? Case = null, RgbLookDto? Rgb = null, ClimaDto? Clima = null);
+    CaseSetup? Case = null, RgbLookDto? Rgb = null, ClimaDto? Clima = null,
+    ShutdownDto? Shutdown = null, List<NoticeDto>? Notices = null);
 
 record PairRequest(string? Code, string? Device);
 record NameRequest(string? Name);
@@ -115,6 +116,10 @@ public interface IRemoteHost
     ClimaService Clima { get; }
     /// <summary>As preferências do clima mudaram (já validadas): salva, recalcula o reforço e atualiza a janela.</summary>
     void ClimaChanged();
+
+    // ---- Backup pelo celular (3.21) ----
+    /// <summary>Troca toda a configuração (já validada, com o pareamento e a rede daqui) e reabre o programa/serviço.</summary>
+    void RestoreConfig(AppConfig imported);
 }
 
 /// <summary>Configurações gerais pedidas pelo celular; null = não muda.</summary>
@@ -205,6 +210,10 @@ public sealed partial class RemoteServer : IDisposable
             _saveNow();
         }
         ServerId = _cfg.RemoteId;
+        Notices = new PcNotices(cfg, () => _host.Sessions.GameRunning, () => _hw.Latest.GpuLoad)
+        {
+            Active = () => _app != null && !LoopbackOnly,
+        };
         _away = _cfg.RemoteAway;
         NewPairingCode();
         ReloadTokens();
@@ -303,6 +312,7 @@ public sealed partial class RemoteServer : IDisposable
         var app = _app; _app = null;
         if (app != null) _ = app.StopAsync(new CancellationTokenSource(TimeSpan.FromSeconds(1)).Token);
         _fps.Dispose();
+        Notices.Dispose();
     }
 
     // ================= Pareamento =================
@@ -423,7 +433,9 @@ public sealed partial class RemoteServer : IDisposable
             Environment.TickCount64 / 1000,
             _cfg.Case ?? DefaultCase,
             RgbLookDto.From(_host.Rgb?.CaseLook),
-            _host.Clima.ToDto());
+            _host.Clima.ToDto(),
+            ShutdownPlan.Next(_host.Power, _cfg, _host.Sessions.GameRunning),
+            Notices.Recent() is { Count: > 0 } n ? n : null);
     }
 
     HardwareDto? _hardware;
