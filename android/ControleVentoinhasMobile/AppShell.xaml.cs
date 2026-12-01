@@ -22,6 +22,7 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("pcs", typeof(PcsPage));
         Routing.RegisterRoute("gabinete", typeof(GabinetePage));
         Routing.RegisterRoute("rgb", typeof(RgbPage));
+        Routing.RegisterRoute("fora", typeof(AwayPage));
     }
 
     /// <summary>

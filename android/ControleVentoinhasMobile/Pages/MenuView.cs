@@ -32,6 +32,7 @@ public sealed class MenuView : ContentView
         ("Sistema", "✦", "Assistente de IA", Ui.Teal, "//mais/ia", false),
         ("Sistema", "⏼", "Ligar e desligar o PC", Ui.Danger, "//mais/ligar", true),
         ("Sistema", "🖥", "PCs pareados", Ui.Slate, "//mais/pcs", true),
+        ("Sistema", "🌐", "Fora de casa", Ui.Teal, "//mais/fora", true),
         ("Sistema", "⚙", "Configurações", Ui.Slate, "//mais/config", false),
     };
 

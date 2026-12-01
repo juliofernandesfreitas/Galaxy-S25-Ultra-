@@ -99,7 +99,7 @@ public sealed class SettingsPage : LivePage
             Children =
             {
                 Ui.Sub($"Central do PC para Android, versão {AppInfo.Current.VersionString}.\n" +
-                       "O controle do PC é pela rede local (HTTP): as leituras não saem da sua casa. " +
+                       "O controle do PC é pela rede de casa. Fora de casa, só pelo Tailscale (criptografado, sem abrir porta no roteador). " +
                        "A internet só é usada para procurar e baixar versões novas do app."),
             }
         }));

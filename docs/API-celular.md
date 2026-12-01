@@ -448,6 +448,23 @@ O celular calcula as mesmas cores com `ControleVentoinhas/RgbLook.cs` (`CaseLigh
 `brightness`/`speed` vão de 0 a 1; `alert` = piscando no aviso; `dark` = apagado à noite. `clock` é o relógio do PC
 em segundos: o celular acerta o seu por ele, e o Respirar e a Onda do desenho ficam no mesmo passo dos LEDs.
 
+## Fora de casa pelo Tailscale (versão 3.13.0)
+
+O celular usa o app pelos dados móveis (ou o Wi‑Fi de outro lugar) pelo Tailscale, sem porta aberta no roteador.
+
+- O servidor só aceita um pedido que não é da rede de casa se ele chegou **pela placa do Tailscale**: endereço de
+  origem e de destino em 100.64.0.0/10 ou fd7a:115c:a1e0::/48, e o destino é um endereço de uma placa com
+  "tailscale" no nome/descrição. Um 100.x do CGNAT da operadora direto no PC não vale. Fora disso: 403.
+- Só com `RemoteAway` ligado (padrão: ligado; Configurações › Celular › "Também fora de casa"). O token continua exigido.
+- Windows: regra extra de firewall "Central do PC (celular fora de casa)" (perfil qualquer, TCP da porta, só de
+  100.64.0.0/10 e fd7a:115c:a1e0::/48). Desligar a chave apaga a regra e derruba quem está conectado pelo Tailscale.
+- `GET /api/remote` → `{"away":true,"via":"lan|tailscale|local","port":5577,"tailscale":{"installed":true,"running":true,"ip":"100.101.102.103","ipv6":"fd7a:..."}}`
+- `POST /api/remote {"away":true|false}` → mesmo formato.
+- O celular aprende `ip`/`ipv6` no Wi‑Fi de casa (a cada 10 min) e só tenta endereços 100.x com o Tailscale ligado
+  no celular (VPN com endereço do Tailscale). Volta sozinho para o endereço de casa quando o Wi‑Fi aparece.
+- Compressão (3.13): respostas HTTP JSON/CSV em gzip (`Accept-Encoding: gzip`) e WebSocket com permessage-deflate
+  (status de ~3,3 KB vira ~100 B). Com o app aberto, ~0,6 MB por hora.
+
 ## WebSocket `GET /ws?token=...`
 
 - O servidor envia `{"type":"status","data":{...Status...}}` logo ao conectar e a cada leitura (padrão 1 s).
@@ -492,5 +509,5 @@ o celular não conecta: mude para Privada em Configurações do Windows → Rede
 Se a porta não abrir (o programa anterior ainda fechando depois de atualizar, outro programa usando), o servidor
 tenta de novo sozinho: 2, 4, 8, 16, 32 s e depois a cada minuto (Windows e Linux).
 
-A conexão é HTTP sem criptografia (rede de casa). O token impede que outros aparelhos da rede
+A conexão é HTTP sem criptografia na rede de casa (pelo Tailscale ela vai criptografada pelo WireGuard). O token impede que outros aparelhos da rede
 controlem as ventoinhas, mas não esconde as leituras de quem estiver escutando a rede.
