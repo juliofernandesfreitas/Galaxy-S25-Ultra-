@@ -1065,7 +1065,7 @@ public partial class MainForm : Form, IRemoteHost
             finally { test.Enabled = true; }
         };
 
-        var t6 = Section("Celular", "Controle o PC pelo app Android na mesma rede Wi-Fi.", labelW: 150);
+        var t6 = Section("Celular", "Controle o PC pelo app Android no Wi-Fi de casa e, com o Tailscale, também fora de casa.", labelW: 150);
         var remote = new RemotePanel(_cfg, _remote, () => _saver.Request());
         t6.Controls.Add(remote); t6.SetColumnSpan(remote, 2);
 

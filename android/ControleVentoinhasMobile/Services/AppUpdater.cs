@@ -101,7 +101,7 @@ public static class AppUpdater
         {
             var u = await CheckAsync();
             if (u == null || !Auto || Progress != null || IsReady(u)) return;
-            if (!u.FromCloud || OnWifi()) await DownloadAsync(u);
+            if (OnWifi() || (!u.FromCloud && !LiveService.Instance.Away)) await DownloadAsync(u);   // nunca baixa o APK pelos dados móveis
         }
         catch { }
     }

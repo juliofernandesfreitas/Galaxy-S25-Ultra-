@@ -22,8 +22,13 @@ public class RemotePanel : FlowLayoutPanel
                "Ele leva o endereço do PC e o código de pareamento, então não precisa digitar nada."
     };
     readonly FlowLayoutPanel _qrRow = Row();
+    // Fora de casa (Tailscale)
+    readonly CheckBox _away = new() { Text = "Também fora de casa, pelo Tailscale (dados móveis ou o Wi‑Fi de outro lugar)", AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
+    readonly Label _awayStatus = new() { AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(20, 2, 0, 2) };
+    readonly Button _awayGet = Theme.FlatButton("Baixar o Tailscale");
+    readonly System.Windows.Forms.Timer _awayTimer = new() { Interval = 4000 };
     string? _qrPayload;
-    bool _busy;
+    bool _busy, _awaySync;
 
     static FlowLayoutPanel Row() => new() { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
 
@@ -67,7 +72,24 @@ public class RemotePanel : FlowLayoutPanel
                    "Se não conectar, confira se a rede do Windows está marcada como Privada."
         };
 
-        Controls.AddRange(new Control[] { _enabled, portRow, _status, _qrRow, _pairRow, _devRow, hint });
+        _away.Checked = cfg.RemoteAway;
+        _awayGet.Margin = new Padding(20, 4, 0, 4);
+        _awayGet.Click += (_, _) =>
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Tailnet.DownloadWindows) { UseShellExecute = true }); } catch { }
+        };
+        _away.CheckedChanged += (_, _) =>
+        {
+            if (_awaySync) return;
+            _server.SetAway(_away.Checked);
+            RefreshAway();
+        };
+        // O Tailscale liga e desliga por fora do programa: confere de tempos em tempos com a tela aberta
+        _awayTimer.Tick += (_, _) => { if (Visible) RefreshAway(); };
+        _awayTimer.Start();
+        Disposed += (_, _) => _awayTimer.Dispose();
+
+        Controls.AddRange(new Control[] { _enabled, portRow, _status, _qrRow, _pairRow, _devRow, _away, _awayStatus, _awayGet, hint });
 
         _enabled.CheckedChanged += async (_, _) =>
         {
@@ -127,6 +149,7 @@ public class RemotePanel : FlowLayoutPanel
         _pairRow.Visible = on;
         _qrRow.Visible = on;
         if (on) UpdateQr();
+        RefreshAway();
         int n = _cfg.RemoteDevices.Count;
         _devices.Text = n switch
         {
@@ -134,6 +157,20 @@ public class RemotePanel : FlowLayoutPanel
             1 => $"1 celular pareado ({_cfg.RemoteDevices[0].Name}).",
             _ => $"{n} celulares pareados."
         };
+    }
+
+    /// <summary>Linha "fora de casa": o que falta para o celular conectar pelos dados móveis.</summary>
+    void RefreshAway()
+    {
+        if (IsDisposed) return;
+        _awaySync = true;
+        _away.Checked = _cfg.RemoteAway;
+        _awaySync = false;
+        var ts = Tailnet.State();
+        var (text, level) = Tailnet.Describe(_cfg.RemoteAway, _server.IsRunning, ts);
+        _awayStatus.Text = (level > 0 ? "● " : "") + text;
+        _awayStatus.ForeColor = level switch { 1 => Theme.Good, 2 => Theme.Warn, _ => Theme.SubText };
+        _awayGet.Visible = _cfg.RemoteAway && !ts.Installed;
     }
 
     /// <summary>

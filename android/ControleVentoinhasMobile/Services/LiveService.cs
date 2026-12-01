@@ -13,6 +13,8 @@ public enum LinkState { Connecting, Online, Offline, Unauthorized }
 /// Se o PC não responder, procura sozinho na rede: o mesmo PC num IP novo, ou o outro sistema dele (Windows e
 /// Linux no mesmo PC têm pareamentos separados) e troca sem pedir o código. Entre as tentativas espera
 /// 1, 2, 3, 5, 8 e depois 10 s (em segundo plano até 30 s), e tenta na hora quando o Wi‑Fi volta.
+/// Fora de casa (dados móveis ou outro Wi‑Fi), com o Tailscale ligado no celular, usa o endereço do PC no Tailscale
+/// e volta sozinho para o Wi‑Fi de casa quando ele aparece (ver <see cref="AwayRoute"/>).
 /// Comandos vão por HTTP para receber a resposta (e o erro) na hora.
 /// </summary>
 public sealed class LiveService
@@ -31,6 +33,10 @@ public sealed class LiveService
     public FoundPc? Unpaired { get; private set; }
     /// <summary>Com quem parear quando o PC recusou este celular (pode ser o outro sistema do PC no mesmo endereço).</summary>
     public (string Host, int Port, string Name)? PairTarget { get; private set; }
+    /// <summary>Conectado (ou tentando) pelo Tailscale, fora de casa.</summary>
+    public bool Away => Api is { } a && AwayRoute.IsTailnet(a.Host);
+    /// <summary>O que o PC disse por último sobre o acesso fora de casa (GET /api/remote); null = não sabe ou PC antigo.</summary>
+    public RemoteAccessDto? AwayInfo { get; private set; }
 
     public event Action? Changed;
     /// <summary>Trocou sozinho de PC ou de sistema (texto curto para avisar).</summary>
@@ -45,9 +51,9 @@ public sealed class LiveService
     LiveService()
     {
         // Wi‑Fi voltou (ou mudou): tenta na hora, sem esperar a próxima rodada
-        try { Connectivity.Current.ConnectivityChanged += (_, _) => RetryNow(); } catch { }
+        try { Connectivity.Current.ConnectivityChanged += (_, _) => OnNetworkChanged(); } catch { }
 #if ANDROID
-        LanNetwork.Changed += RetryNow;
+        LanNetwork.Changed += OnNetworkChanged;
 #endif
     }
 
@@ -81,7 +87,8 @@ public sealed class LiveService
         }
     }
 
-    int RateMs => _fast ? 250 : _bg ? 5000 : 1000;
+    // Fora de casa em segundo plano: 1 leitura a cada 10 s, para o rádio dos dados móveis poder cochilar
+    int RateMs => _fast ? 250 : _bg ? (Away ? 10000 : 5000) : 1000;
 
     async Task SendRateAsync()
     {
@@ -110,7 +117,8 @@ public sealed class LiveService
                 MainThread.BeginInvokeOnMainThread(() => Changed?.Invoke());
             }
         }
-        Api = new ApiClient(ConnectionStore.Host, ConnectionStore.Port, await ConnectionStore.GetTokenAsync());
+        // Fora do Wi‑Fi com o Tailscale ligado já começa pelo endereço do PC no Tailscale
+        Api = new ApiClient(ConnectionStore.StartHost(), ConnectionStore.Port, await ConnectionStore.GetTokenAsync());
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
         Unpaired = null;
@@ -139,6 +147,8 @@ public sealed class LiveService
         int offline = 0;      // rodadas seguidas sem resposta do PC
         while (!ct.IsCancellationRequested)
         {
+            await PickRouteAsync(ct);
+            if (ct.IsCancellationRequested) return;
             var api = Api!;
             bool reached = false;
 
@@ -186,13 +196,16 @@ public sealed class LiveService
                 catch (Exception ex) { LastError = ApiClient.NetMessage(ApiClient.Classify(ex)); }
             }
 
-            // 3) O PC não respondeu: procura o mesmo PC em outro IP, ou o outro sistema dele (Windows/Linux)
+            // 3) O PC não respondeu: procura o mesmo PC em outro IP, ou o outro sistema dele (Windows/Linux),
+            //    e pelo Tailscale (fora de casa) se o celular estiver com ele ligado
             offline++;
-            if (!PhoneOnLan())
-                LastError = "O celular não está no Wi‑Fi. Conecte no Wi‑Fi de casa (o mesmo do PC) e o app reconecta sozinho.";
+            bool wifi = ConnectionStore.PhoneOnWifi();
+            bool away = AwayRoute.PhoneHasTailscale() && ConnectionStore.SavedPcs().Any(p => p.Away is { Count: > 0 });
+            if (!wifi && !away) LastError = AwayHint();
             SetState(LinkState.Offline, force: true);
-            if (PhoneOnLan() && await TryFindAsync(ct)) { wsFailures = 0; offline = 0; continue; }
+            if ((wifi || away) && await TryFindAsync(ct, wifi, away)) { wsFailures = 0; offline = 0; continue; }
             if (ct.IsCancellationRequested) return;
+            if (!wifi && away && await AwayFailureAsync(ct) is { } why) { LastError = why; Raise(); }
             await WaitAsync(Backoff(offline), ct);
         }
     }
@@ -210,16 +223,132 @@ public sealed class LiveService
         finally { if (_wake == wake) _wake = null; }
     }
 
-    static bool PhoneOnLan()
+    // ---------- Casa ou fora (Tailscale) ----------
+
+    /// <summary>
+    /// Antes de cada conexão: saiu de casa (sem Wi‑Fi, Tailscale ligado) → endereço do PC no Tailscale;
+    /// voltou para um Wi‑Fi → confere rapidinho se o PC responde pelo endereço de casa e volta para ele.
+    /// </summary>
+    async Task PickRouteAsync(CancellationToken ct)
     {
+        if (Api is not { } api || ConnectionStore.Current is not { } pc) return;
+        bool wifi = ConnectionStore.PhoneOnWifi();
+        if (AwayRoute.IsTailnet(api.Host))
+        {
+            if (pc.Host.Length == 0 || AwayRoute.IsTailnet(pc.Host)) return;
+            bool ts = AwayRoute.PhoneHasTailscale();
+            if (!wifi && ts) return;
+            // No Wi‑Fi: o de casa tem preferência (mais rápido e não depende do Tailscale). Sem o Tailscale: só ele serve.
+            if (!ts || await AnswersAsync(pc.Host, api.Port, pc.Id, ct))
+                Api = new ApiClient(pc.Host, api.Port, api.Token);
+        }
+        else if (!wifi && pc.Away is { Count: > 0 } away && AwayRoute.PhoneHasTailscale())
+            Api = new ApiClient(away[0], api.Port, api.Token);
+    }
+
+    /// <summary>O PC (esta identidade) responde neste endereço em até 1,5 s.</summary>
+    static async Task<bool> AnswersAsync(string host, int port, string? id, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromMilliseconds(1500));
         try
         {
-            var p = Connectivity.Current.ConnectionProfiles;
-            return p.Contains(ConnectionProfile.WiFi) || p.Contains(ConnectionProfile.Ethernet)
-                   // Sem saber (alguns aparelhos não informam): deixa tentar
-                   || Connectivity.Current.NetworkAccess == NetworkAccess.Unknown;
+            var info = await new ApiClient(host, port).GetInfoAsync(cts.Token);
+            return info.App == "ControleVentoinhas" && (id == null || info.Id == id);
         }
-        catch { return true; }
+        catch { return false; }
+    }
+
+    /// <summary>A rede do celular mudou: tenta já e, se a conexão atual não é mais o melhor caminho, reconecta.</summary>
+    void OnNetworkChanged()
+    {
+        RetryNow();
+        if (_ws is not { } ws || State != LinkState.Online) return;
+        bool wifi = ConnectionStore.PhoneOnWifi();
+        bool change = Away
+            ? wifi   // entrou num Wi‑Fi: se for o de casa, volta para ele
+            : !wifi && AwayRoute.PhoneHasTailscale() && ConnectionStore.Current?.Away is { Count: > 0 };   // saiu de casa
+        if (change) try { ws.Abort(); } catch { }
+    }
+
+    /// <summary>Sem Wi‑Fi e sem o caminho pelo Tailscale: o que fazer.</summary>
+    static string AwayHint()
+    {
+        var pc = ConnectionStore.Current;
+        if (pc?.Away is { Count: > 0 })
+            return "Você está fora do Wi‑Fi de casa. Ligue o Tailscale no celular (a mesma conta do PC) e o app conecta sozinho pelos dados móveis.";
+        return "O celular não está no Wi‑Fi de casa. Para usar fora de casa, pelos dados móveis, veja \"Fora de casa\" no menu: é só ter o Tailscale no PC e no celular.";
+    }
+
+    /// <summary>Pelo Tailscale o PC não atendeu: por quê (recusou ou não respondeu).</summary>
+    async Task<string?> AwayFailureAsync(CancellationToken ct)
+    {
+        var pc = ConnectionStore.Current;
+        if (pc?.Away is not { Count: > 0 } away) return null;
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(4));
+        try
+        {
+            await new ApiClient(away[0], pc.Port).GetInfoAsync(cts.Token);
+            return null;
+        }
+        catch (ApiException ex) when (ex.Status == HttpStatusCode.Forbidden)
+        {
+            return $"{pc.Title} recusou a conexão fora de casa: ligue \"Também fora de casa\" na Central do PC (Configurações › Celular).";
+        }
+        catch when (!ct.IsCancellationRequested)
+        {
+            return $"{pc.Title} não respondeu pelo Tailscale. Ele está ligado, com a Central do PC aberta e o Tailscale conectado no PC?";
+        }
+        catch { return null; }
+    }
+
+    DateTime _awayAt;
+    string? _awayKey;
+
+    /// <summary>Conectado: pergunta ao PC o endereço dele no Tailscale (no máximo a cada 10 min) e guarda para fora de casa.</summary>
+    async Task LearnAwayAsync(ApiClient api)
+    {
+        string key = ConnectionStore.CurrentKey;
+        if (_awayKey == key && DateTime.UtcNow - _awayAt < TimeSpan.FromMinutes(10)) return;
+        _awayKey = key;
+        _awayAt = DateTime.UtcNow;
+        try
+        {
+            var r = await api.GetAsync<RemoteAccessDto>("/api/remote");
+            AwayInfo = r;
+            var hosts = new List<string>();
+            if (r.Tailscale?.Ip is { Length: > 0 } ip && AwayRoute.IsTailnet(ip)) hosts.Add(ip);
+            if (r.Tailscale?.Ipv6 is { Length: > 0 } ip6 && AwayRoute.IsTailnet(ip6)) hosts.Add(ip6);
+            ConnectionStore.SetAway(key, hosts, r.Away);
+        }
+        catch (ApiException ex) when (ex.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+        {
+            AwayInfo = null;   // programa do PC antigo (antes da 3.17)
+            ConnectionStore.SetAway(key, Array.Empty<string>(), null);
+        }
+        catch { _awayAt = default; }   // falhou agora: tenta na próxima conexão
+        Raise();
+    }
+
+    /// <summary>Liga ou desliga o acesso fora de casa no PC (POST /api/remote).</summary>
+    public async Task<RemoteAccessDto> SetAwayAsync(bool on)
+    {
+        if (Api is not { } api) throw new ApiException(null, "Nenhum PC conectado.");
+        var r = await api.PostAsync<RemoteAccessDto>("/api/remote", new { away = on });
+        AwayInfo = r;
+        ConnectionStore.SetAway(ConnectionStore.CurrentKey, Array.Empty<string>(), r.Away);
+        Raise();
+        return r;
+    }
+
+    /// <summary>Pergunta de novo ao PC (tela "Fora de casa").</summary>
+    public Task RefreshAwayAsync() => Api is { } api ? LearnAwayNowAsync(api) : Task.CompletedTask;
+
+    Task LearnAwayNowAsync(ApiClient api)
+    {
+        _awayAt = default;
+        return LearnAwayAsync(api);
     }
 
     /// <returns>Como terminou e quem respondeu (identidade e sistema, cabeçalhos X-CV-Id/X-CV-Os).</returns>
@@ -227,6 +356,9 @@ public sealed class LiveService
     {
         using var ws = new ClientWebSocket();
         ws.Options.CollectHttpResponseDetails = true;
+        // Comprimido (permessage-deflate): cada leitura de ~3 KB chega em ~100 bytes. Pelos dados móveis isso é
+        // ~1 MB por hora com o app aberto, em vez de ~12 MB. PC antigo não aceita e segue sem compressão.
+        ws.Options.DangerousDeflateOptions = new WebSocketDeflateOptions();
         ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
         if (!string.IsNullOrEmpty(api.Token)) ws.Options.SetRequestHeader("X-Token", api.Token);
         bool gotData = false;
@@ -308,6 +440,7 @@ public sealed class LiveService
     {
         Unpaired = null;
         PairTarget = null;
+        _ = LearnAwayAsync(api);
         if (id == null) return;
         try
         {
@@ -367,8 +500,11 @@ public sealed class LiveService
         return false;
     }
 
-    /// <summary>Procura os PCs pareados na rede (2,5 s) e passa a usar o primeiro que aceitar o token.</summary>
-    async Task<bool> TryFindAsync(CancellationToken ct)
+    /// <summary>
+    /// Procura os PCs pareados na rede (2,5 s) e passa a usar o primeiro que aceitar o token.
+    /// <paramref name="broadcast"/>: busca UDP no Wi‑Fi; <paramref name="away"/>: pergunta também pelo Tailscale.
+    /// </summary>
+    async Task<bool> TryFindAsync(CancellationToken ct, bool broadcast = true, bool away = false)
     {
         var paired = ConnectionStore.Paired();
         if (paired.Count == 0) return false;
@@ -376,7 +512,7 @@ public sealed class LiveService
         Raise();
         try
         {
-            var found = await PcFinder.FindAsync(paired, TimeSpan.FromSeconds(2.5), ConnectionStore.CurrentKey, true, ct);
+            var found = await PcFinder.FindAsync(paired, TimeSpan.FromSeconds(2.5), ConnectionStore.CurrentKey, broadcast, ct, away);
             FoundPc? refused = null;
             foreach (var f in found)
             {
@@ -544,7 +680,7 @@ public sealed class LiveService
         var live = Instance;
         // Com o app aberto usa a mesma conexão; fechado, o PC guardado como atual (o Api antigo pode ser de outro PC)
         var api = live.Running && live.Api is { } running ? running
-            : new ApiClient(ConnectionStore.Host, ConnectionStore.Port, await ConnectionStore.GetTokenAsync());
+            : new ApiClient(ConnectionStore.StartHost(), ConnectionStore.Port, await ConnectionStore.GetTokenAsync());
         try { return await call(api, cts.Token); }
         catch (ApiException ex) when (ex.Unauthorized && ex.ServerId is { } id && id != ConnectionStore.CurrentId
                                       && ConnectionStore.FindById(id) is { } other)
@@ -558,7 +694,8 @@ public sealed class LiveService
         }
         catch (ApiException ex) when (ex.Offline && !live.Running)
         {
-            var found = await PcFinder.FindAsync(ConnectionStore.Paired(), TimeSpan.FromSeconds(2), ConnectionStore.CurrentKey, true, cts.Token);
+            var found = await PcFinder.FindAsync(ConnectionStore.Paired(), TimeSpan.FromSeconds(2), ConnectionStore.CurrentKey,
+                ConnectionStore.PhoneOnWifi(), cts.Token, away: AwayRoute.PhoneHasTailscale());
             foreach (var f in found.Where(f => f.Paired != null && !f.Guess))
             {
                 if (ConnectionStore.FindByKey(f.Paired!.Key) is not { } pc || await ConnectionStore.TokenForAsync(pc) is not { } token) continue;

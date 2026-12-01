@@ -33,6 +33,7 @@ public sealed class MorePage : LivePage
             ("🔔", "Alertas", "Avisos com o app fechado", Ui.Warn, "alertas"),
             ("⏼", "Ligar e desligar", "Suspender, desligar, ligar pela rede", Ui.Danger, "ligar"),
             ("🖥", "PCs pareados", "Trocar de PC sem parear de novo", Ui.Slate, "pcs"),
+            ("🌐", "Fora de casa", "Pelos dados móveis, com o Tailscale", Ui.Teal, "fora"),
             ("⚙", "Configurações", "Segurança, avisos, celular, sobre", Ui.Slate, "config"),
         };
         for (int i = 0; i < tiles.Length; i++)

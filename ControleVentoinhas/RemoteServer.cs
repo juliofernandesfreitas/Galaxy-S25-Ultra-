@@ -15,6 +15,7 @@ using System.Threading.Channels;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -204,6 +205,7 @@ public sealed partial class RemoteServer : IDisposable
             _saveNow();
         }
         ServerId = _cfg.RemoteId;
+        _away = _cfg.RemoteAway;
         NewPairingCode();
         ReloadTokens();
     }
@@ -227,7 +229,8 @@ public sealed partial class RemoteServer : IDisposable
                 if (!LoopbackOnly)
                 {
                     _discovery = Task.Run(() => DiscoveryLoop(stopping.Token));
-                    _ = Task.Run(() => OpenFirewall(port));
+                    bool away = _cfg.RemoteAway;
+                    _ = Task.Run(() => OpenFirewall(port, away));
                 }
             }
             catch (Exception ex)
@@ -485,6 +488,13 @@ public sealed partial class RemoteServer : IDisposable
             o.Limits.MaxConcurrentConnections = 32;
             o.AddServerHeader = false;
         });
+        // Respostas em JSON comprimidas (gzip) quando o celular aceita: fora de casa, pelos dados móveis, gasta bem menos
+        b.Services.AddResponseCompression(o =>
+        {
+            o.Providers.Add<GzipCompressionProvider>();
+            o.MimeTypes = new[] { "application/json", "text/plain", "text/csv" };
+        });
+        b.Services.Configure<GzipCompressionProviderOptions>(o => o.Level = System.IO.Compression.CompressionLevel.Fastest);
         b.Services.ConfigureHttpJsonOptions(o =>
         {
             o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
@@ -494,10 +504,10 @@ public sealed partial class RemoteServer : IDisposable
 
         var app = b.Build();
 
-        // Só aceita quem está na rede local; e tudo, menos info/pareamento, exige token.
+        // Só aceita quem está na rede local (ou no Tailscale, com "fora de casa" ligado); e tudo, menos info/pareamento, exige token.
         app.Use(async (ctx, next) =>
         {
-            if (!IsLocalNetwork(ctx.Connection.RemoteIpAddress))
+            if (!IsAllowedPeer(ctx.Connection))
             {
                 ctx.Response.StatusCode = 403;
                 return;
@@ -516,6 +526,7 @@ public sealed partial class RemoteServer : IDisposable
             }
             await next(ctx);
         });
+        app.UseResponseCompression();
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 
         app.MapGet("/api/info", () => Results.Json(new { app = AppId, version = Version, name = PcName, pairingRequired = true, id = ServerId, os = OsFamily }, Json));
@@ -540,6 +551,7 @@ public sealed partial class RemoteServer : IDisposable
         });
 
         MapApi(app);
+        MapAway(app);
         MapPlatform(app);
         app.Map("/ws", ctx => WebSocketSession(ctx, stopping));
         return app;
@@ -568,10 +580,16 @@ public sealed partial class RemoteServer : IDisposable
     async Task WebSocketSession(HttpContext ctx, CancellationToken stopping)
     {
         if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
-        using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+        // permessage-deflate (o celular pede; app antigo não pede e segue sem): cada leitura de ~3 KB vira ~100 bytes,
+        // porque o contexto da compressão continua de uma mensagem para a outra. Importa nos dados móveis.
+        using var ws = await ctx.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext { DangerousEnableCompression = true });
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(stopping, ctx.RequestAborted);
         var remoteIp = ctx.Connection.RemoteIpAddress;
-        var client = new WsClient(ws, cts) { Local = remoteIp != null && System.Net.IPAddress.IsLoopback(remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp) };
+        var client = new WsClient(ws, cts)
+        {
+            Local = remoteIp != null && System.Net.IPAddress.IsLoopback(remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp),
+            ViaTailscale = Tailnet.InRange(remoteIp),
+        };
         _clients[client] = 0;
         _fps.Acquire();
         _ui.Post(_ => RaiseChanged(), null);
@@ -659,6 +677,8 @@ public sealed partial class RemoteServer : IDisposable
         public WebSocket Socket => socket;
         /// <summary>Conexão do próprio PC (127.0.0.1).</summary>
         public bool Local { get; init; }
+        /// <summary>Celular fora de casa, pelo Tailscale (cai se o "fora de casa" for desligado).</summary>
+        public bool ViaTailscale { get; init; }
         /// <summary>Intervalo mínimo entre status (setRate); 0 = a cada leitura do PC.</summary>
         public volatile int MinMs;
         public long LastSent;
@@ -730,7 +750,8 @@ public sealed partial class RemoteServer : IDisposable
                    || (b[0] == 169 && b[1] == 254);
         }
         if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-            return ip.IsIPv6LinkLocal || ip.IsIPv6UniqueLocal || ip.IsIPv6SiteLocal;
+            // O IPv6 do Tailscale (fd7a:115c:a1e0::/48) também é "único local", mas só vale com "fora de casa" ligado
+            return (ip.IsIPv6LinkLocal || ip.IsIPv6UniqueLocal || ip.IsIPv6SiteLocal) && !Tailnet.InRange(ip);
         return false;
     }
 
@@ -764,15 +785,25 @@ public sealed partial class RemoteServer : IDisposable
         catch { }
     }
 
-    /// <summary>Tira a regra do firewall (ao desinstalar).</summary>
-    public static void CloseFirewall() => Netsh($"advfirewall firewall delete rule name=\"{FirewallRule}\"");
+    /// <summary>Tira as regras do firewall (ao desinstalar).</summary>
+    public static void CloseFirewall()
+    {
+        Netsh($"advfirewall firewall delete rule name=\"{FirewallRule}\"");
+        Netsh($"advfirewall firewall delete rule name=\"{FirewallAwayRule}\"");
+    }
 
-    static void OpenFirewall(int port)
+    static void OpenFirewall(int port, bool away)
     {
         CloseFirewall();
         string common = $"advfirewall firewall add rule name=\"{FirewallRule}\" dir=in action=allow profile=private,domain remoteip=localsubnet program=\"{Environment.ProcessPath}\"";
         Netsh($"{common} protocol=TCP localport={port}");
         Netsh($"{common} protocol=UDP localport={DiscoveryPort}");
+        if (!away) return;
+        // Fora de casa: só a porta TCP e só para os endereços do Tailscale, em qualquer perfil (o Windows pode marcar a
+        // rede do Tailscale como Pública). O servidor ainda confere se a conexão chegou pela placa do Tailscale.
+        string ts = $"advfirewall firewall add rule name=\"{FirewallAwayRule}\" dir=in action=allow profile=any program=\"{Environment.ProcessPath}\" protocol=TCP localport={port}";
+        Netsh($"{ts} remoteip=100.64.0.0/10");
+        Netsh($"{ts} remoteip=fd7a:115c:a1e0::/48");
     }
 
     // ================= Utilitários =================
