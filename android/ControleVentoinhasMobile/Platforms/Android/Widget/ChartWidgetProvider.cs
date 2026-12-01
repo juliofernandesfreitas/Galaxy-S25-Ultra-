@@ -116,7 +116,7 @@ public class ChartWidgetProvider : AppWidgetProvider
         foreach (int id in ids)
         {
             var v = new RemoteViews(ctx.PackageName, Resource.Layout.widget_chart);
-            var open = ctx.PackageManager?.GetLaunchIntentForPackage(ctx.PackageName!);
+            var open = MainActivity.OpenIntent(ctx);
             if (open != null)
                 v.SetOnClickPendingIntent(Resource.Id.wc_chart, PendingIntent.GetActivity(ctx, 3001, open, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable));
             v.SetOnClickPendingIntent(Resource.Id.wc_refresh, Broadcast(ctx, 3002));

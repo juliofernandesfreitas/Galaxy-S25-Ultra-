@@ -60,6 +60,8 @@
     <Compile Include="../../ControleVentoinhas/RemoteServer.cs" Link="Comum/RemoteServer.cs" />
     <Compile Include="../../ControleVentoinhas/RemoteApi.cs" Link="Comum/RemoteApi.cs" />
     <Compile Include="../../ControleVentoinhas/RemoteApiMenu.cs" Link="Comum/RemoteApiMenu.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiProcesses.cs" Link="Comum/RemoteApiProcesses.cs" />
+    <Compile Include="../../ControleVentoinhas/Processes.cs" Link="Comum/Processes.cs" />
     <Compile Include="../../ControleVentoinhas/HistoryChart.cs" Link="Comum/HistoryChart.cs" />
     <Compile Include="../../ControleVentoinhas/Airflow.cs" Link="Comum/Airflow.cs" />
     <Compile Include="../../ControleVentoinhas/RgbLook.cs" Link="Comum/RgbLook.cs" />
