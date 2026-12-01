@@ -332,6 +332,8 @@ public sealed class PowerPage : LivePage
         if (_power?.GameRunning == true && action is "restart" or "shutdown")
             msg = "Tem um jogo aberto no PC. " + msg;
         if (!await DisplayAlertAsync(title, msg, ok, "Cancelar")) return;
+        if (action is "restart" or "shutdown" && !await SecureConfirm.AskAsync(title, "Confirme com a digital"))
+            return;
         await SendAsync(action);
     }
 

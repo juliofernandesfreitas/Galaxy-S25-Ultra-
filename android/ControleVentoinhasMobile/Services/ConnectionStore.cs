@@ -312,6 +312,8 @@ public static class ConnectionStore
     public static bool AlertDisk { get => Preferences.Get("al_disk", true); set => Preferences.Set("al_disk", value); }
     public static bool AlertOffline { get => Preferences.Get("al_off", false); set => Preferences.Set("al_off", value); }
     public static bool AlertSessionEnd { get => Preferences.Get("al_ses", true); set => Preferences.Set("al_ses", value); }
+    /// <summary>Resumo quando um jogo fecha (tempo, temperatura máxima, FPS médio e energia), mesmo sem gravar sessão.</summary>
+    public static bool AlertGameEnd { get => Preferences.Get("al_jogo", true); set => Preferences.Set("al_jogo", value); }
     /// <summary>Notificação fixa com as temperaturas (mantém o app ligado ao PC com a tela desligada).</summary>
     public static bool PersistentTemps { get => Preferences.Get("al_fixa", false); set => Preferences.Set("al_fixa", value); }
     /// <summary>O app deve continuar ligado ao PC em segundo plano.</summary>

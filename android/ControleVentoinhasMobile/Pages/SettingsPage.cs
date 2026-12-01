@@ -67,6 +67,9 @@ public sealed class SettingsPage : LivePage
                 Divider(),
                 Toggle("Vibrar em alerta", "Vibra quando o PC entra no modo de segurança ou uma ventoinha para.",
                     ConnectionStore.VibrateOnAlert, v => ConnectionStore.VibrateOnAlert = v),
+                Divider(),
+                Toggle("Digital para comandos perigosos", "Pede a digital, o rosto ou o PIN do celular antes de desligar, reiniciar ou aplicar overclock no PC.",
+                    SecureConfirm.Enabled, v => SecureConfirm.Enabled = v),
             }
         }, 14, Ui.Blue));
 

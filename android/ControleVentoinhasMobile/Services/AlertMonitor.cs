@@ -105,6 +105,8 @@ public static partial class AlertMonitor
                 if (newest != last) Preferences.Set(KNoticeLast, newest);
             }
 
+            GameStep(s);
+
             // Fim da sessão gravada
             string? rec = s.Recording?.Name;
             if (_recording != null && rec == null && ConnectionStore.AlertSessionEnd) _ = SessionEndedAsync(_recording);
@@ -124,12 +126,68 @@ public static partial class AlertMonitor
     {
         lock (Gate)
         {
+            GameStep(null);
             if (_offlineSince is { } since && !_offlineNotified && (DateTime.Now - since).TotalSeconds > 60 && ConnectionStore.AlertOffline)
             {
                 _offlineNotified = true;
                 Add(1, $"{ConnectionStore.Name} desconectou", "O PC não responde há 1 minuto (travou, desligou ou saiu da rede).", "off");
             }
         }
+    }
+
+    // ---- Jogo terminado: resumo quando o jogo fecha (mesmo sem gravar sessão) ----
+    const int GameGapSec = 20, GameMinMinutes = 3;
+    static string? _game;
+    static DateTime _gameStart, _gameSeen, _gameSample;
+    static float _gameCpu, _gameGpu;
+    static double _gameFpsSum, _gameWh;
+    static int _gameFpsN;
+    static bool _gameRecorded;
+
+    /// <summary>
+    /// Acompanha o jogo aberto (o app com FPS no PC). Fechou e não voltou em 20 s: manda o resumo
+    /// (tempo, temperatura máxima, FPS médio e energia). Jogo com sessão gravada fica com o aviso da sessão.
+    /// s = null: só confere o tempo (serviço em segundo plano, PC sem responder).
+    /// </summary>
+    static void GameStep(StatusDto? s)
+    {
+        var now = DateTime.Now;
+        string? g = s?.Perf?.FpsApp is { Length: > 0 } a ? a : null;
+        // Outro app na frente (alt-tab) por menos de 20 s não encerra o jogo
+        if (_game != null && (now - _gameSeen).TotalSeconds > GameGapSec) GameEnd();
+        if (s == null || g == null || (_game != null && g != _game)) return;
+        if (_game == null)
+        {
+            _game = g; _gameStart = _gameSeen = _gameSample = now;
+            _gameCpu = _gameGpu = 0; _gameFpsSum = _gameWh = 0; _gameFpsN = 0; _gameRecorded = false;
+        }
+        double dt = Math.Min((now - _gameSample).TotalSeconds, 10);
+        _gameSample = _gameSeen = now;
+        if (s.Temp("virtual:cpu")?.Value is { } c) _gameCpu = Math.Max(_gameCpu, c);
+        if (s.Temp("virtual:gpu")?.Value is { } gp) _gameGpu = Math.Max(_gameGpu, gp);
+        if (s.Perf?.Fps is { } f && f > 0) { _gameFpsSum += f; _gameFpsN++; }
+        if (s.Perf?.PcPowerW is { } w) _gameWh += w * dt / 3600;
+        if (s.Recording != null) _gameRecorded = true;
+    }
+
+    static void GameEnd()
+    {
+        string name = _game!;
+        _game = null;
+        var dur = _gameSeen - _gameStart;
+        if (dur.TotalMinutes < GameMinMinutes || !ConnectionStore.AlertGameEnd) return;
+        if (_gameRecorded && ConnectionStore.AlertSessionEnd) return; // o aviso da sessão já traz o resumo
+        var pt = new System.Globalization.CultureInfo("pt-BR");
+        string time = dur.TotalHours >= 1 ? $"{(int)dur.TotalHours} h {dur.Minutes:00} min" : $"{(int)dur.TotalMinutes} min";
+        string detail = string.Join(" · ", new[]
+        {
+            time,
+            _gameCpu > 0 ? $"CPU máx {_gameCpu:0}°" : null,
+            _gameGpu > 0 ? $"GPU máx {_gameGpu:0}°" : null,
+            _gameFpsN > 0 ? $"{_gameFpsSum / _gameFpsN:0} FPS médio" : null,
+            _gameWh > 1 ? (_gameWh / 1000).ToString("0.00", pt) + " kWh" : null,
+        }.Where(x => x != null));
+        Add(0, $"Jogo fechado: {name}", detail, "ses");
     }
 
     static async Task SessionEndedAsync(string name)

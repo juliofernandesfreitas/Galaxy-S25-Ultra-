@@ -249,6 +249,14 @@
       "sub": "Central do PC no celular",
       "versoes": [
         {
+          "v": "2.25.0", "data": "2026-12-01", "titulo": "Digital, cortina e fim de jogo",
+          "novo": [
+            "Digital, rosto ou PIN do celular antes de desligar, reiniciar ou aplicar overclock no PC (também pela voz). Dá para desligar em Configurações › Este celular.",
+            "Aviso de jogo fechado: tempo jogado, temperatura máxima da CPU e da GPU, FPS médio e energia gasta, mesmo sem gravar sessão.",
+            "O botão Perfil do PC na cortina rápida agora mostra as temperaturas da CPU e da GPU."
+          ]
+        },
+        {
           "v": "2.24.0", "data": "2026-12-01", "titulo": "Histórico de versões",
           "novo": [
             "Mais › Versões: todas as versões do aplicativo, do programa do PC e do relógio, com o que entrou, mudou e foi corrigido.",
