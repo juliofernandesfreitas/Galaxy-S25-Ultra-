@@ -127,7 +127,7 @@ public class UpdatedReceiver : BroadcastReceiver
             string version = "";
             try { version = context.PackageManager?.GetPackageInfo(context.PackageName!, 0)?.VersionName ?? ""; } catch { }
 
-            var open = context.PackageManager?.GetLaunchIntentForPackage(context.PackageName!);
+            var open = MainActivity.OpenIntent(context);
             var builder = new NotificationCompat.Builder(context, Channel)
                 .SetSmallIcon(Resource.Drawable.ic_stat_fan)
                 .SetContentTitle("Central do PC atualizada")

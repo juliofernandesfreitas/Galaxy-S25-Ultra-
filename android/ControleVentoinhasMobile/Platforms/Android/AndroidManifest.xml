@@ -18,6 +18,45 @@
 				<action android:name="android.service.quicksettings.action.QS_TILE" />
 			</intent-filter>
 		</service>
+		<service android:name="com.juliofreitas.controleventoinhas.VoiceTileService" android:exported="true"
+		         android:label="Comando de voz" android:icon="@drawable/ic_stat_fan"
+		         android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+			<intent-filter>
+				<action android:name="android.service.quicksettings.action.QS_TILE" />
+			</intent-filter>
+		</service>
+		<!-- Comando de voz. Ícone "Central Voz" na lista de apps: o Bixby, o Gemini e o botão lateral abrem pelo nome. -->
+		<activity android:name="com.juliofreitas.controleventoinhas.VoiceActivity" android:exported="true"
+		          android:label="Central Voz" android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round"
+		          android:theme="@android:style/Theme.Translucent.NoTitleBar" android:launchMode="singleTask"
+		          android:taskAffinity="com.juliofreitas.controleventoinhas.voz" android:excludeFromRecents="true"
+		          android:noHistory="false">
+			<intent-filter>
+				<action android:name="android.intent.action.MAIN" />
+				<category android:name="android.intent.category.LAUNCHER" />
+			</intent-filter>
+			<!-- Botão do fone de ouvido segurado -->
+			<intent-filter>
+				<action android:name="android.intent.action.VOICE_COMMAND" />
+				<category android:name="android.intent.category.DEFAULT" />
+			</intent-filter>
+			<!-- cventoinhas://comando?texto=modo%20jogo (Modos e Rotinas, automatizadores) -->
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<category android:name="android.intent.category.BROWSABLE" />
+				<data android:scheme="cventoinhas" android:host="comando" />
+			</intent-filter>
+		</activity>
+		<!-- Ícone "Central Modo Jogo": "Oi Bixby, abrir Central Modo Jogo" já liga o modo jogo. Dá para esconder no app. -->
+		<activity-alias android:name="com.juliofreitas.controleventoinhas.ModoJogo" android:exported="true"
+		                android:targetActivity="com.juliofreitas.controleventoinhas.VoiceActivity"
+		                android:label="Central Modo Jogo" android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round">
+			<intent-filter>
+				<action android:name="android.intent.action.MAIN" />
+				<category android:name="android.intent.category.LAUNCHER" />
+			</intent-filter>
+		</activity-alias>
 	</application>
 	<uses-permission android:name="android.permission.INTERNET" />
 	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
