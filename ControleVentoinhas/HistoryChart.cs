@@ -12,6 +12,8 @@ public class History
     public const int Capacity = 14400;
     /// <summary>Momento (Anim.Now) da última leitura: usado para o gráfico rolar suave entre leituras.</summary>
     public double LastPush { get; private set; }
+    /// <summary>Hora da última leitura (para achar a posição de um evento no gráfico).</summary>
+    public DateTime LastTime { get; private set; }
     readonly Dictionary<string, float[]> _data = new();
     public int Count { get; private set; }
     int _head;
@@ -31,6 +33,7 @@ public class History
         _head = (_head + 1) % Capacity;
         Count = Math.Min(Count + 1, Capacity);
         LastPush = Anim.Now;
+        LastTime = DateTime.Now;
     }
 
     /// <summary>Últimos n valores, do mais antigo ao mais recente.</summary>
@@ -148,7 +151,15 @@ public class HistoryChart : Control
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public float? Limit { get; set; }
 
-    int _mouseX = -1;
+    /// <summary>Eventos da linha do tempo para marcar no gráfico (a partir de uma hora).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Func<DateTime, IEnumerable<TimelineEvent>>? Marks { get; set; }
+    /// <summary>Clicou numa marca: abre o evento na linha do tempo.</summary>
+    public event Action<long>? MarkClicked;
+    readonly List<(RectangleF rect, TimelineEvent e)> _markHits = new();
+    GdiHudCanvas? _hud;
+
+    int _mouseX = -1, _mouseY = -1;
     Func<float, bool>? _anim;
     // Rola no ritmo do monitor se o desenho couber; senão um quadro sim, um não
     readonly FramePacer _pacer = new();
@@ -346,6 +357,55 @@ public class HistoryChart : Control
         }
         g.Restore(clipState);
 
+        // Marcas da linha do tempo: faixa na cor do tipo e o selo em cima (passe o mouse para ver, clique para abrir)
+        _markHits.Clear();
+        TimelineEvent? hoverMark = null;
+        if (Marks != null && Source.LastTime != default && IntervalMs > 0)
+        {
+            var last = Source.LastTime;
+            var from = last.AddMilliseconds(-(double)n * IntervalMs);
+            float Xt(DateTime t) => r.Left - shift + r.Width * (float)((n - 1) - (last - t).TotalMilliseconds / IntervalMs) / Math.Max(1, n - 1);
+            var hud = _hud ??= new GdiHudCanvas();
+            hud.Begin(g, 1, 0, 0);
+            var surface = new Rgba(Theme.Surface.R, Theme.Surface.G, Theme.Surface.B);
+            float lastBadge = float.NegativeInfinity;
+            foreach (var ev in Marks(from).OrderBy(m => m.At))
+            {
+                var info = TimelineKinds.Of(ev.Kind);
+                var col = Color.FromArgb(info.Color.R, info.Color.G, info.Color.B);
+                float x1 = Math.Max(r.Left, Xt(ev.At)), x2 = Math.Min(r.Right, ev.Open ? r.Right : Xt(ev.End));
+                if (x1 > r.Right || x2 < r.Left) continue;
+                if (x2 - x1 >= 2) using (var bb = new SolidBrush(Theme.Alpha(col, ev.Level >= 2 ? 38 : 26))) g.FillRectangle(bb, x1, r.Top, x2 - x1, r.Height);
+                using (var lp = new Pen(Theme.Alpha(col, 200), 1.2f) { DashStyle = DashStyle.Dash }) g.DrawLine(lp, x1, r.Top + 18, x1, r.Bottom);
+                // Selos muito juntos sobem um pouco para não ficar um em cima do outro
+                float by = r.Top + 9 + (x1 - lastBadge < 16 ? 14 : 0);
+                lastBadge = x1;
+                TimelineDraw.Badge(hud, ev.Kind, x1, by, ev.Level >= 2 ? 8.5f : 7.5f, surface);
+                var hit = new RectangleF(x1 - 10, by - 10, 20, 20);
+                _markHits.Add((hit, ev));
+                if (hit.Contains(_mouseX, _mouseY)) hoverMark = ev;
+            }
+            hud.End();
+        }
+        if (hoverMark != null)
+        {
+            var info = TimelineKinds.Of(hoverMark.Kind);
+            string l1 = hoverMark.Title, l2 = TimelineText.Clock(hoverMark.At, true) + " · " + (TimelineText.Sub(hoverMark) is { Length: > 0 } sub ? sub : info.Name), l3 = "Clique para ver na linha do tempo";
+            float bw = new[] { l1, l2, l3 }.Max(t => g.MeasureString(t, small).Width) + 16, bh = 54;
+            float bx = Math.Min(_mouseX + 12, r.Right - bw), by = r.Top + 28;
+            using var bb = new SolidBrush(Color.FromArgb(240, Theme.Back));
+            using var bp = new Pen(Color.FromArgb(info.Color.R, info.Color.G, info.Color.B));
+            g.FillRectangle(bb, bx, by, bw, bh);
+            g.DrawRectangle(bp, bx, by, bw, bh);
+            g.DrawString(l1, small, textB, bx + 8, by + 4);
+            g.DrawString(l2, small, subB, bx + 8, by + 20);
+            using var ab = new SolidBrush(Theme.Accent);
+            g.DrawString(l3, small, ab, bx + 8, by + 36);
+            Cursor = Cursors.Hand;
+            return;
+        }
+        if (Cursor == Cursors.Hand) Cursor = Cursors.Default;
+
         // Cursor com valores
         if (_mouseX >= r.Left && _mouseX <= r.Right && n > 1)
         {
@@ -373,12 +433,14 @@ public class HistoryChart : Control
         }
     }
 
-    protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); _mouseX = e.X; Invalidate(); }
-    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _mouseX = -1; Invalidate(); }
+    protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); _mouseX = e.X; _mouseY = e.Y; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _mouseX = _mouseY = -1; Invalidate(); }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
+        foreach (var (rect, ev) in _markHits)
+            if (rect.Contains(e.Location)) { MarkClicked?.Invoke(ev.Id); return; }
         foreach (var (rect, key) in _legendHits)
             if (rect.Contains(e.Location))
             {

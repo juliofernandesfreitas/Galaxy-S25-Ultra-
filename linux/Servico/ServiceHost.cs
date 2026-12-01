@@ -58,6 +58,7 @@ sealed class ServiceHost : IRemoteHost
     readonly History _history = new();
     readonly RemoteServer _remote;
     readonly SessionController _sessions;
+    readonly EventTimeline _timeline;
     readonly EnergyTracker _energy;
     readonly PowerControl _power;
     readonly RgbService _rgb;
@@ -89,6 +90,8 @@ sealed class ServiceHost : IRemoteHost
         _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request(), () => _saver.Flush()) { LoopbackOnly = !cfg.RemoteEnabled };
         _sessions = new SessionController(_cfg, _hw);
         _remote.GamePid = () => _sessions.Current?.Pid;
+        _timeline = new EventTimeline(_cfg, _hw, _sessions, _remote.Fps);
+        _remote.Timeline = _timeline;
         _energy = new EnergyTracker(_cfg, _hw);
         _power = new PowerControl(_cfg, () => _sessions.GameRunning);
         _power.Notify += (t, x) => Desktop.Notify(t, x, urgent: true, page: "power");
@@ -186,6 +189,7 @@ sealed class ServiceHost : IRemoteHost
         _clock.Stop(); _keep.Stop();
         _power.Dispose();
         _rgb.Dispose();
+        _timeline.Dispose();
         _sessions.Dispose();
         _energy.Save();
         _history.Save(_cfg.IntervalMs);
@@ -230,6 +234,7 @@ sealed class ServiceHost : IRemoteHost
         _sample["pw:gpu"] = _energy.HasGpu ? pw.Gpu : null;
         _history.Push(_sample);
         _sessions.OnSnapshot(snap, pw);
+        _timeline.OnSnapshot(snap, pw);
         if (!ReferenceEquals(_hw.Disks, _seenDisks)) { _seenDisks = _hw.Disks; CheckDiskHealth(_seenDisks); }
         CheckAuxSensors();
         _remote.Publish(snap, _energy.HasReading ? _energy.Now : null);

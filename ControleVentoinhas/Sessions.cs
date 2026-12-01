@@ -42,6 +42,7 @@ public sealed class GameWatcher : IDisposable
     bool _detect;
     HashSet<string> _apps = new(StringComparer.OrdinalIgnoreCase);
     int? _tracked;
+    WatchedProcess? _current;
     int _busy;
 
     public event Action<WatchedProcess>? Started;
@@ -49,6 +50,8 @@ public sealed class GameWatcher : IDisposable
 
     /// <summary>Tem um jogo (ou programa da lista) aberto agora.</summary>
     public bool Tracking { get { lock (_lock) return _tracked != null; } }
+    /// <summary>O jogo (ou programa da lista) aberto agora.</summary>
+    public WatchedProcess? Current { get { lock (_lock) return _tracked != null ? _current : null; } }
 
     public GameWatcher(DatalogPrefs prefs)
     {
@@ -79,7 +82,7 @@ public sealed class GameWatcher : IDisposable
             WatchedProcess? started = null; int? exited = null;
             lock (_lock)
             {
-                if (_tracked is int t && !alive.Contains(t)) { _tracked = null; exited = t; }
+                if (_tracked is int t && !alive.Contains(t)) { _tracked = null; _current = null; exited = t; }
                 _rejected.RemoveWhere(id => !alive.Contains(id));
                 foreach (var id in _pending.Keys.Where(id => !alive.Contains(id)).ToList()) _pending.Remove(id);
 
@@ -107,7 +110,7 @@ public sealed class GameWatcher : IDisposable
                         {
                             _pending.Remove(id);
                             _tracked = id;
-                            started = new WatchedProcess(id, Path.GetFileNameWithoutExtension(info.Path), DisplayName(info.Path));
+                            started = _current = new WatchedProcess(id, Path.GetFileNameWithoutExtension(info.Path), DisplayName(info.Path));
                             break;
                         }
                         if (now - info.First > TimeSpan.FromMinutes(3)) { _pending.Remove(id); _rejected.Add(id); }
@@ -706,6 +709,8 @@ public sealed class SessionController : IDisposable
 
     /// <summary>Tem um jogo aberto agora (o mesmo detector da gravação automática).</summary>
     public bool GameRunning => _watcher.Tracking;
+    /// <summary>O jogo aberto agora (null = nenhum).</summary>
+    public WatchedProcess? Game => _watcher.Current;
 
     readonly HashSet<string> _aiBusy = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, string> _aiErrors = new(StringComparer.OrdinalIgnoreCase);
