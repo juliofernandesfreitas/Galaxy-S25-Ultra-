@@ -74,6 +74,11 @@
     <Compile Include="../../ControleVentoinhas/TimelineModel.cs" Link="Comum/TimelineModel.cs" />
     <Compile Include="../../ControleVentoinhas/Timeline.cs" Link="Comum/Timeline.cs" />
     <Compile Include="../../ControleVentoinhas/RemoteApiTimeline.cs" Link="Comum/RemoteApiTimeline.cs" />
+    <Compile Include="../../ControleVentoinhas/CaseFluid.cs" Link="Comum/CaseFluid.cs" />
+    <Compile Include="../../ControleVentoinhas/DiagnosticoModel.cs" Link="Comum/DiagnosticoModel.cs" />
+    <Compile Include="../../ControleVentoinhas/Diagnostico.cs" Link="Comum/Diagnostico.cs" />
+    <Compile Include="../../ControleVentoinhas/Montagem.cs" Link="Comum/Montagem.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiDiagnostico.cs" Link="Comum/RemoteApiDiagnostico.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -78,6 +78,10 @@ public sealed class GabinetePage : LivePage
         _styleChips.Add(gpu);
         Body.Add(_styleChips);
         Body.Add(_card = Ui.Card(_view, 4));
+        var mount = new Button { Text = "✣  ASSISTENTE DE MONTAGEM", FontFamily = Ui.FontHudBold, FontSize = 15, CharacterSpacing = 1.6, CornerRadius = 4, HeightRequest = 50, BackgroundColor = Ui.Good, TextColor = Ui.OnAccent, Margin = new Thickness(0, 12, 0, 0) };
+        mount.Clicked += async (_, _) => await Shell.Current.GoToAsync("montagem");
+        Body.Add(mount);
+        Body.Add(Ui.Sub("Mostra onde cada ventoinha fica melhor no gabinete, testando todas as posições na simulação do ar.", 13));
         Body.Add(Ui.Section("Resumo do ar", Ui.Teal));
         Body.Add(Ui.Card(_sum, 14, Ui.Teal));
         Body.Add(Ui.Section("Peça", Ui.Accent));

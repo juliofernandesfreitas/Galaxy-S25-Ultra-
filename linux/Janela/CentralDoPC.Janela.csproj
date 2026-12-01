@@ -53,6 +53,7 @@
     <Compile Include="../../ControleVentoinhas/AirRaster.cs" Link="Comum/AirRaster.cs" />
     <Compile Include="../../ControleVentoinhas/CaseFluid.cs" Link="Comum/CaseFluid.cs" />
     <Compile Include="../../ControleVentoinhas/TimelineModel.cs" Link="Comum/TimelineModel.cs" />
+    <Compile Include="../../ControleVentoinhas/DiagnosticoModel.cs" Link="Comum/DiagnosticoModel.cs" />
     <Compile Include="../../ControleVentoinhas/TimelineDraw.cs" Link="Comum/TimelineDraw.cs" />
   </ItemGroup>
 

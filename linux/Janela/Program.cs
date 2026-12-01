@@ -94,6 +94,30 @@ public static class Program
             frame?.Save(file);
             Console.WriteLine(file);
         }
+        if (args.Contains("--montagem") && win.Pagina("Gabinete") is PaginaGabinete gab)
+        {
+            win.Mostrar("Gabinete");
+            Bombear(null, 2000);
+            _ = gab.ComecarMontagem();
+            Bombear(() => gab.MontagemPronta, 240000);
+            gab.MostrarMelhor();
+            Bombear(null, 5000);
+            string file = Path.Combine(dir, $"{n++}-montagem.png");
+            win.CaptureRenderedFrame()?.Save(file);
+            Console.WriteLine(file);
+        }
+        if (args.Contains("--diagnostico"))
+        {
+            var dj = new DiagnosticoJanela { Width = 780, Height = Arg("--altura-diag", 1100) };
+            dj.Show();
+            Bombear(null, 1500);
+            Bombear(() => dj.Pronto, 240000);
+            Bombear(null, 1200);
+            string file = Path.Combine(dir, $"{n++}-diagnostico.png");
+            dj.CaptureRenderedFrame()?.Save(file);
+            Console.WriteLine(file);
+            dj.Close();
+        }
         if (args.Contains("--estados"))
         {
             foreach (var (estado, erro, nome) in new[] { (Conexao.Estado.SemServico, "parado", "sem-servico"), (Conexao.Estado.SemPermissao, (string?)null, "sem-permissao") })

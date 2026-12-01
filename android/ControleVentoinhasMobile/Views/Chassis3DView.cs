@@ -157,9 +157,12 @@ public sealed class Chassis3DView : GraphicsView, IDrawable
 
     public void Stop() => _loop.Stop();
 
+    /// <summary>Gabinete para desenhar no lugar do que o PC manda (assistente de montagem). null = o de verdade.</summary>
+    public ControleVentoinhas.CaseSetup? CaseOverride { get; set; }
+
     public void Update(StatusDto s)
     {
-        ChassisView.Fill(_data, s);
+        ChassisView.Fill(_data, s, CaseOverride);
         if (!_loop.Running) Invalidate();
     }
 

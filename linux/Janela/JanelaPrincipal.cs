@@ -22,6 +22,7 @@ public sealed class JanelaPrincipal : Window
     public static readonly string[] NomesPaginas = { "Ventoinhas", "Gabinete", "Gráficos", "Linha do tempo", "Sensores", "Sessões", "Energia", "RGB", "Configurações" };
 
     readonly Dictionary<string, Pagina> _paginas = new();
+    public Pagina? Pagina(string nome) => _paginas.GetValueOrDefault(nome);
     readonly Dictionary<string, ItemDock> _dock = new();
     readonly Panel _host = new();
     string _atual = "";
@@ -34,6 +35,7 @@ public sealed class JanelaPrincipal : Window
     readonly ComboBox _perfil = new() { Width = 200, VerticalAlignment = VerticalAlignment.Center };
     readonly Button _pausar = Hud.Btn("Pausar", Icone.Tipo.Pausa);
     readonly Button _ia = Hud.Btn("Assistente IA", Icone.Tipo.Faisca, primary: true);
+    readonly Button _diag = Hud.Btn("Diagnóstico", Icone.Tipo.Lupa);
     bool _syncPerfil;
 
     // Avisos e capa de "sem serviço"
@@ -185,7 +187,9 @@ public sealed class JanelaPrincipal : Window
             _ = Acao.Rodar(async api => Conexao.Atual.Publish(await api.SetPauseAsync(!p)));
         };
         _ia.Click += (_, _) => new AssistenteIA().ShowDialog(this);
-        var right = Hud.Row(8, _pausar, _ia);
+        ToolTip.SetTip(_diag, "Diagnóstico com um toque: temperaturas, discos, RAM, drivers e sistema, com a lista do que melhorar");
+        _diag.Click += (_, _) => new DiagnosticoJanela().ShowDialog(this);
+        var right = Hud.Row(8, _pausar, _diag, _ia);
         right.HorizontalAlignment = HorizontalAlignment.Right;
 
         var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,*"), Margin = new Thickness(18, 0) };
@@ -201,6 +205,7 @@ public sealed class JanelaPrincipal : Window
             _status.IsVisible = w > 1240;
             _placa.IsVisible = w > 1100;
             _ia.IsVisible = w > 1060;
+            _diag.IsVisible = w > 1180;
         };
         return new Border
         {

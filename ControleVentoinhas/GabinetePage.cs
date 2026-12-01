@@ -19,7 +19,14 @@ public class GabinetePage : Panel
     readonly Segmented _airStyle = new(ChassisScene3D.StyleInfo.Select(i => i.Short).ToArray()) { ItemColors = new[] { Theme.Sky, Theme.Teal, Theme.Lime, Theme.Orange } };
     readonly Toggle _showNames = new() { Checked = true, Tint = Theme.Yellow };
     readonly Toggle _showRpm = new() { Checked = true, Tint = Theme.Teal };
-    readonly Card _scenCard, _fanCard, _loadCard, _simCard, _telCard, _infoCard;
+    readonly Card _scenCard, _fanCard, _loadCard, _simCard, _telCard, _infoCard, _mountCard;
+    // Assistente de montagem: testa os lugares e sentidos das ventoinhas na simulação dos fluidos
+    readonly NiceButton _mountGo = new("Achar a melhor montagem", NiceButton.Kind.Primary, Icon2.Wand) { Height = 34 };
+    readonly Label _mountText = new() { AutoSize = false, ForeColor = Theme.SubText, BackColor = Theme.Surface, Font = Ui.F(8.5f) };
+    readonly FlowLayoutPanel _mountList = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface };
+    readonly List<ScenarioItem> _mountItems = new();
+    MountReport? _mountShown;
+    MountPlan? _plan;
     readonly List<ScenarioItem> _scenarios = new();
     readonly Toggle _filter = new() { Checked = true, Tint = Theme.Teal };
     readonly Label _filterText = new() { AutoSize = false, ForeColor = Theme.SubText, BackColor = Theme.Surface, Height = 18 };
@@ -49,9 +56,11 @@ public class GabinetePage : Panel
         ("Personalizado", "Do jeito que você deixou nos controles", "SEU"),
     };
 
-    public GabinetePage(AppConfig cfg, HardwareService hw, Action save)
+    readonly History _history;
+
+    public GabinetePage(AppConfig cfg, HardwareService hw, History history, Action save)
     {
-        _cfg = cfg; _hw = hw; _save = save;
+        _cfg = cfg; _hw = hw; _save = save; _history = history;
         BackColor = Theme.Back;
         AutoScroll = true;
         Ui.HudBackground(this);
@@ -71,6 +80,31 @@ public class GabinetePage : Panel
         scenList.Resize += (_, _) => { foreach (var s in _scenarios) s.Width = scenList.ClientSize.Width - 2; };
         _scenCard.Controls.Add(scenList);
         _scenCard.Controls.Add(new HudTitle("Cenários prontos", "Mudam só a simulação") { Dock = DockStyle.Top, Dot = Theme.Sky });
+
+        _mountCard = new Card { Padding = new Padding(14, 12, 14, 12) };
+        var mountFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface };
+        _mountGo.Margin = new Padding(0, 0, 0, 6);
+        _mountText.Margin = new Padding(0, 0, 0, 6);
+        _mountList.Margin = new Padding(0);
+        mountFlow.Controls.AddRange(new Control[] { _mountGo, _mountText, _mountList });
+        mountFlow.Resize += (_, _) =>
+        {
+            int w = mountFlow.ClientSize.Width - 2;
+            _mountGo.Width = w; _mountText.Width = w; _mountList.Width = w;
+            foreach (var it in _mountItems) it.Width = w;
+            FitMountText();
+        };
+        _mountCard.Controls.Add(mountFlow);
+        _mountCard.Controls.Add(new HudTitle("Assistente de montagem", "Onde cada ventoinha fica melhor") { Dock = DockStyle.Top, Dot = Theme.Lime, Badge = "FLUIDOS", BadgeColor = Theme.Lime });
+        _mountGo.Click += (_, _) =>
+        {
+            var snapNow = _snap ?? _hw.Latest;
+            if (snapNow == null) return;
+            MountJob.Shared.Start(MountAdvisor.FromLive(_cfg, _hw, _history));
+        };
+        MountJob.Shared.Changed += OnMountChanged;
+        Disposed += (_, _) => MountJob.Shared.Changed -= OnMountChanged;
+        ShowMount(MountJob.Shared.State);
 
         _fanCard = new Card { Padding = new Padding(14, 12, 14, 12) };
         var fanList = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface };
@@ -172,7 +206,7 @@ public class GabinetePage : Panel
         _infoCard.Controls.Add(_info);
         _infoCard.Controls.Add(_infoTitle);
 
-        Controls.AddRange(new Control[] { _scenCard, _fanCard, _loadCard, _simCard, _telCard, _infoCard });
+        Controls.AddRange(new Control[] { _scenCard, _mountCard, _fanCard, _loadCard, _simCard, _telCard, _infoCard });
         Resize += (_, _) => LayoutPage();
         ApplyScenario(0);
         ShowInfo();
@@ -203,10 +237,13 @@ public class GabinetePage : Panel
         int scenH = 46 + Scenarios.Length * 64 + 8;
         int fanH = 46 + 54 + _fanRows.Count * 58 + 44;
         int loadH = 46 + 28 + 2 * (18 + 30) + 16;
+        int mountH = 46 + 40 + _mountText.Height + 6 + _mountItems.Count * 64 + 8;
         _scenCard.Bounds = new Rectangle(x, y, leftW, scenH);
-        _fanCard.Bounds = new Rectangle(x, y + scenH + gap, leftW, fanH);
-        _loadCard.Bounds = new Rectangle(x, y + scenH + fanH + gap * 2, leftW, loadH);
-        int leftH = scenH + fanH + loadH + gap * 2;
+        _mountCard.Bounds = new Rectangle(x, y + scenH + gap, leftW, mountH);
+        int y2 = y + scenH + mountH + gap * 2;
+        _fanCard.Bounds = new Rectangle(x, y2, leftW, fanH);
+        _loadCard.Bounds = new Rectangle(x, y2 + fanH + gap, leftW, loadH);
+        int leftH = scenH + mountH + fanH + loadH + gap * 3;
         int midH = Math.Max(620, Math.Min(leftH, ClientSize.Height - pad * 2));
         _simCard.Bounds = new Rectangle(x + leftW + gap, y, midW, midH);
         int telH = 46 + SimTiles.PreferredHeight + 8;
@@ -225,6 +262,71 @@ public class GabinetePage : Panel
     {
         _scenario = i;
         for (int k = 0; k < _scenarios.Count; k++) _scenarios[k].Selected = k == i;
+        if (i != 3 || _plan == null) { foreach (var m in _mountItems) m.Selected = false; if (i != 3) _plan = null; }
+    }
+
+    // ================= Assistente de montagem =================
+
+    void OnMountChanged()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(() => ShowMount(MountJob.Shared.State)); } catch (InvalidOperationException) { }
+    }
+
+    void ShowMount(MountState st)
+    {
+        _mountGo.Enabled = !st.Busy;
+        _mountGo.Text = st.Busy ? $"Simulando… {st.Progress * 100:0}%" : st.Report == null ? "Achar a melhor montagem" : "Simular de novo";
+        _mountGo.Invalidate();
+        var r = st.Report;
+        _mountText.ForeColor = st.Error != null ? Theme.Danger : Theme.SubText;
+        _mountText.Text = st.Error ?? (st.Busy && r == null
+            ? "Testando cada ventoinha em cada lugar (frente, topo e traseira) e nos dois sentidos, com o ar de um jogo."
+            : r == null ? "Testa cada ventoinha em cada lugar do gabinete e nos dois sentidos, na simulação dos fluidos, e mostra as melhores."
+            : r.Summary + $"  ({r.Tested} montagens testadas, {r.Simulated} na simulação dos fluidos, com {r.CpuW:0} W no processador e {r.GpuW:0} W na placa de vídeo.)");
+        if (r != null && !ReferenceEquals(r, _mountShown))
+        {
+            _mountShown = r;
+            foreach (var it in _mountItems) it.Dispose();
+            _mountItems.Clear();
+            _mountList.Controls.Clear();
+            for (int i = 1; i < r.Plans.Count; i++)
+            {
+                var plan = r.Plans[i];
+                var color = i == 1 ? Theme.Lime : i == 2 ? Theme.Teal : Theme.Sky;
+                string sub = plan.Steps.Count > 0 ? plan.Steps[0] : plan.Why;
+                var it = new ScenarioItem(plan.Title, sub, plan.Badge, color) { Margin = new Padding(0, 0, 0, 8), Width = _mountList.Width };
+                it.Click += (_, _) => ApplyPlan(plan, it);
+                _mountItems.Add(it);
+                _mountList.Controls.Add(it);
+            }
+            _mountList.Height = _mountItems.Count * 64;
+        }
+        FitMountText();
+        LayoutPage();
+    }
+
+    void FitMountText()
+    {
+        int w = Math.Max(100, _mountText.Width);
+        _mountText.Height = TextRenderer.MeasureText(_mountText.Text, _mountText.Font, new Size(w, 0), TextFormatFlags.WordBreak).Height + 4;
+    }
+
+    /// <summary>Mostra a montagem sugerida no simulador 3D (só a simulação muda) e explica o que fazer.</summary>
+    void ApplyPlan(MountPlan plan, ScenarioItem item)
+    {
+        _plan = plan;
+        _sim = plan.ToSetup(_base);
+        _rpm = new float?[_sim.Fans.Count];
+        _syncing = true;
+        _liveLoad.Checked = true;
+        _syncing = false;
+        SetScenario(3);
+        foreach (var m in _mountItems) m.Selected = ReferenceEquals(m, item);
+        Recompute();
+        _selected = "montagem";
+        _chassis.Selected = null;
+        ShowInfo();
     }
 
     void ApplyScenario(int i)
@@ -331,6 +433,21 @@ public class GabinetePage : Panel
         {
             text = "Clique no processador, na placa de vídeo, no SSD, na fonte, em qualquer ventoinha ou no filtro para ver os dados.\n\n" +
                    (a?.Tip ?? "");
+        }
+        else if (_selected == "montagem" && _plan is MountPlan pl)
+        {
+            title = pl.Title;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine(pl.Why);
+            sb.AppendLine();
+            if (pl.Steps.Count == 0) sb.AppendLine("Nada a mudar.");
+            int n = 0;
+            foreach (var st in pl.Steps) sb.AppendLine(st.StartsWith("Dica") ? "\n" + st : $"{++n}. {st}");
+            sb.AppendLine();
+            sb.AppendLine($"Ar no processador: {F(pl.CpuAirC, "0.0")} °C ({F(pl.CpuDeltaC, "+0.0;−0.0;0.0")})");
+            sb.AppendLine($"Ar na placa de vídeo: {F(pl.GpuAirC, "0.0")} °C ({F(pl.GpuDeltaC, "+0.0;−0.0;0.0")})");
+            sb.AppendLine($"Pressão: {F(pl.PressurePa, "+0.0;−0.0;0.0")} Pa · {F(pl.UnfilteredPct, "0")}% sem filtro");
+            text = sb.ToString();
         }
         else if (_selected.StartsWith("fan:") && int.TryParse(_selected[4..], out int i) && i < a.Fans.Count)
         {
