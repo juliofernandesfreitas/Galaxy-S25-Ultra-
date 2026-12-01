@@ -208,7 +208,7 @@ public sealed class RgbPage : LivePage
             _oldServer = true;
             _body.IsVisible = false;
             _stateCard.Content = null;
-            SetNotice("Para controlar as luzes RGB pelo celular, atualize o programa do PC (Central do PC 3.10 ou mais nova).");
+            SetNotice("Para controlar as luzes RGB pelo celular, atualize o programa do PC (Central do PC 3.12 ou mais nova).");
         }
         catch (ApiException e) when (e.Unauthorized) { }
         catch (Exception ex) { SetNotice(Friendly(ex)); }

@@ -245,7 +245,7 @@ public sealed partial class RemoteServer
         // ---------- Menu do celular: perfis e ligar/desligar (3.5.1) ----------
         MapMenuApi(app);
 
-        // ---------- Luzes RGB pelo OpenRGB (3.10) ----------
+        // ---------- Luzes RGB pelo OpenRGB (3.12) ----------
         MapRgbApi(app);
     }
 

@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http;
 namespace ControleVentoinhas;
 
 // =====================================================================================
-//  Rotas das luzes RGB (3.10): ler e mudar o efeito, a cor, o brilho, quais aparelhos a
+//  Rotas das luzes RGB (3.12): ler e mudar o efeito, a cor, o brilho, quais aparelhos a
 //  Central controla e quantos LEDs tem cada conector ARGB. Contrato em docs/API-celular.md.
 // =====================================================================================
 

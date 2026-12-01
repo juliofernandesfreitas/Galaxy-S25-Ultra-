@@ -41,7 +41,7 @@ public record RecordingDto(string Name, int Seconds);
 /// <summary>Nomes do hardware (para o gabinete e os títulos no celular). RAM: só o total ("32 GB").</summary>
 public record HardwareDto(string? Cpu, string? Gpu, string? Board, string? Ram);
 
-/// <summary>O que as luzes RGB mostram agora, para o desenho do gabinete acompanhar (3.10+).
+/// <summary>O que as luzes RGB mostram agora, para o desenho do gabinete acompanhar (3.12+).
 /// Effect: Free, Off, Static, Breathing, Temperature ou Wave. Brightness e Speed de 0 a 1.
 /// Clock: relógio das luzes no PC (segundos), para a respiração e a onda andarem no mesmo passo.</summary>
 public record RgbLookDto(RgbEffect Effect, string Color, float Brightness, float Speed, float? Temp, bool Alert, bool Dark, double Clock)
@@ -104,7 +104,7 @@ public interface IRemoteHost
     (string? Profile, string? Reason) AutoProfileNow { get; }
     PowerControl Power { get; }
 
-    // ---- Luzes RGB pelo OpenRGB (3.10) ----
+    // ---- Luzes RGB pelo OpenRGB (3.12) ----
     /// <summary>Linha das luzes (null = a plataforma não tem).</summary>
     RgbService? Rgb { get; }
     /// <summary>As preferências de RGB (cfg.Rgb) mudaram: salva, aplica nas luzes e atualiza a tela.</summary>

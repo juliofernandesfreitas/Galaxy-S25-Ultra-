@@ -491,7 +491,7 @@ public class PowerDto
     public PowerNetworkDto? Network { get; set; }
 }
 
-// ---------- Luzes RGB da placa-mãe (servidor 3.10+, /api/rgb) ----------
+// ---------- Luzes RGB da placa-mãe (servidor 3.12+, /api/rgb) ----------
 
 public class RgbZoneDto
 {

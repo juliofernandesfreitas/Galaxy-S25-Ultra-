@@ -89,7 +89,7 @@ public class StatusDto
     public long? UptimeSec { get; set; }
     /// <summary>Ventoinhas do gabinete para o desenho do fluxo de ar (servidor 3.6.0+). null = padrão.</summary>
     public ControleVentoinhas.CaseSetup? Case { get; set; }
-    /// <summary>O que as luzes RGB do PC mostram agora (servidor 3.10+). null = as luzes do desenho ficam com as cores de sempre.</summary>
+    /// <summary>O que as luzes RGB do PC mostram agora (servidor 3.12+). null = as luzes do desenho ficam com as cores de sempre.</summary>
     public RgbLookDto? Rgb { get; set; }
 
     public TempDto? Temp(string id) => Temps.FirstOrDefault(t => t.Id == id);
