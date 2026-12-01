@@ -41,6 +41,10 @@ public sealed class PaginaConfiguracoes : Pagina
     readonly TextBlock _enderecos = Hud.T("", 12, Hud.SubText, font: Hud.Mono, wrap: true);
     readonly StackPanel _aparelhos = new() { Spacing = 4 };
     readonly StackPanel _celularCorpo = new() { Spacing = 10 };
+    // Fora de casa (Tailscale)
+    readonly ToggleSwitch _fora = Hud.Toggle(true, Hud.Teal);
+    readonly TextBlock _foraStatus = Hud.T("", 12.5, Hud.SubText, wrap: true);
+    readonly Button _foraBaixar = Hud.Btn("Como instalar o Tailscale", Icone.Tipo.Download);
     // IA
     readonly ComboBox _provedor = new() { Width = 220 };
     readonly TextBox _chave = new() { PasswordChar = '•', Width = 320, Watermark = "cole a chave aqui" };
@@ -153,12 +157,21 @@ public sealed class PaginaConfiguracoes : Pagina
         _celularCorpo.Children.Add(qrRow);
         var portaRow = Hud.Row(10, _porta, Hud.Btn("Usar esta porta", Icone.Tipo.Check));
         ((Button)portaRow.Children[1]).Click += (_, _) => Remoto(_remoto.IsChecked == true, (int)(_porta.Value ?? 5577));
+        _foraBaixar.Click += (_, _) => Hud.Open("https://tailscale.com/download/linux");
         var celular = new Cartao(Hud.Col(10,
-            Hud.CardTitle("Celular", "O app Central do PC no Android (mesmo Wi-Fi)", Hud.Accent),
+            Hud.CardTitle("Celular", "O app Central do PC no Android (Wi-Fi de casa ou Tailscale)", Hud.Accent),
             Hud.Field("Deixar o celular ver e controlar este PC", _remoto, "Abre a porta na rede local. Só celulares pareados com o código entram"),
             Hud.Field("Porta", portaRow),
-            _remotoStatus, _celularCorpo), Hud.Accent);
+            _remotoStatus, _celularCorpo,
+            Hud.Field("Também fora de casa (Tailscale)", _fora, "Dados móveis ou o Wi-Fi de outro lugar, sem abrir porta no roteador. Só aparelhos da sua conta do Tailscale chegam no PC"),
+            _foraStatus, Hud.Row(8, _foraBaixar)), Hud.Accent);
         _remoto.IsCheckedChanged += (_, _) => { if (!_loading) Remoto(_remoto.IsChecked == true, null); };
+        _fora.IsCheckedChanged += (_, _) =>
+        {
+            if (_loading) return;
+            var body = new JsonObject { ["away"] = _fora.IsChecked == true };
+            _ = Acao.Rodar(async api => Fora(await api.PostAsync<JsonElement>("/api/remote", body)), "Não mudei o acesso fora de casa");
+        };
 
         // ----- IA -----
         _provedor.ItemsSource = new[] { new ComboBoxItem { Content = "Google Gemini", Tag = "Gemini" }, new ComboBoxItem { Content = "Claude (Anthropic)", Tag = "Claude" }, new ComboBoxItem { Content = "IA local (Ollama)", Tag = "Local" } };
@@ -306,6 +319,29 @@ public sealed class PaginaConfiguracoes : Pagina
     {
         var j = await Acao.Json(api => api.GetAsync<JsonElement>("/api/local/info"), silencioso: true);
         if (j is JsonElement info) { Celular(info); Sobre(info); }
+        var fora = await Acao.Json(api => api.GetAsync<JsonElement>("/api/remote"), silencioso: true);
+        if (fora is JsonElement f) Fora(f);
+    }
+
+    /// <summary>Fora de casa: o que falta para o celular conectar pelos dados móveis (GET /api/remote).</summary>
+    void Fora(JsonElement r)
+    {
+        bool away = r.B("away");
+        _loading = true;
+        _fora.IsChecked = away;
+        _loading = false;
+        var ts = r.O("tailscale");
+        bool installed = ts?.B("installed") == true, running = ts?.B("running") == true;
+        string? ip = ts?.S("ip") ?? ts?.S("ipv6");
+        bool server = _remoto.IsChecked == true;
+        (string texto, Color cor) = !away ? ("Desligado: o celular só conecta no Wi-Fi de casa.", Hud.SubText)
+            : !server ? ("Ligue \"Deixar o celular ver e controlar este PC\" para usar também fora de casa.", Hud.SubText)
+            : running ? ($"● Pronto: pelo Tailscale o celular acha este PC em {ip} (dados móveis ou outro Wi-Fi). No celular, deixe o Tailscale ligado com a mesma conta.", Hud.Good)
+            : installed ? ("● O Tailscale está instalado, mas desligado ou sem conta. No terminal: sudo tailscale up (e entre na mesma conta do celular).", Hud.Warn)
+            : ("Para usar pelos dados móveis: instale o Tailscale (grátis) neste PC e no celular e entre com a mesma conta nos dois. Não precisa abrir porta no roteador.", Hud.SubText);
+        _foraStatus.Text = texto;
+        _foraStatus.Foreground = Hud.B(cor);
+        _foraBaixar.IsVisible = away && !installed;
     }
 
     void Ajustes(PcSettingsDto s)

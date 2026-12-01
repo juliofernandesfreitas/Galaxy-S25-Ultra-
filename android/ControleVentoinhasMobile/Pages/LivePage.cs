@@ -367,7 +367,7 @@ public abstract class LivePage : ContentPage
         {
             case LinkState.Online:
                 _dot.Fill = s?.Paused == true ? Ui.Warn : Ui.Good;
-                _link.Text = (s?.Paused == true ? "PAUSADO" : "ONLINE") + $" · {pc.ToUpperInvariant()}{OsTag} · {ConnectionStore.Host}";
+                _link.Text = (s?.Paused == true ? "PAUSADO" : "ONLINE") + $" · {pc.ToUpperInvariant()}{OsTag} · {(live.Away ? "FORA DE CASA" : ConnectionStore.Host)}";
                 break;
             case LinkState.Connecting:
                 _dot.Fill = Ui.SubText;
@@ -422,6 +422,15 @@ public abstract class LivePage : ContentPage
         var stack = new VerticalStackLayout { Spacing = 6, Children = { Ui.Sub(error, 14), _offLine } };
         var buttons = new Grid { ColumnDefinitions = { new(GridLength.Star) }, ColumnSpacing = 10, Margin = new Thickness(0, 6, 0, 0) };
         buttons.Add(retry, 0, 0);
+        if (unpaired == null && !ConnectionStore.PhoneOnWifi())
+        {
+            var away = Ui.Outline("Fora de casa");
+            away.TextColor = Ui.Teal;
+            away.BorderColor = Ui.Teal;
+            away.Clicked += async (_, _) => await Shell.Current.GoToAsync("//mais/fora");
+            buttons.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            buttons.Add(away, 1, 0);
+        }
         if (unpaired != null)
         {
             var pair = Ui.Outline("Parear " + unpaired.Info.Name);
