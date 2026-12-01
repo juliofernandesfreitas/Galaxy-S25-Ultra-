@@ -77,7 +77,7 @@ public sealed class ProcessesPage : LivePage
         catch (ApiException e) when (e.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
             _oldServer = true;
-            SetNotice("Para ver os processos pelo celular, atualize o programa do PC (Central do PC 3.12.0 ou mais nova).");
+            SetNotice("Para ver os processos pelo celular, atualize o programa do PC (Central do PC 3.13.0 ou mais nova).");
         }
         catch (ApiException e) when (e.Unauthorized) { }
         catch (Exception e) { SetNotice(Friendly(e)); }

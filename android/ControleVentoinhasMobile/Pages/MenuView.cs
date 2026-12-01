@@ -26,6 +26,7 @@ public sealed class MenuView : ContentView
         ("Controlar", "☰", "Perfis", Ui.Accent, "//mais/perfis", false),
         ("Controlar", "⚡", "Overclock", Ui.Orange, "//mais/overclock", false),
         ("Controlar", "🎮", "Modo jogo", Ui.Warn, "//mais/jogo", false),
+        ("Controlar", "💡", "Luzes RGB", Ui.Good, "//mais/rgb", true),
         ("Energia e histórico", "⏻", "Energia", Ui.Yellow, "//energia", false),
         ("Energia e histórico", "●", "Sessões", Ui.Good, "//mais/sessoes", false),
         ("Energia e histórico", "🔔", "Alertas", Ui.Warn, "//mais/alertas", false),

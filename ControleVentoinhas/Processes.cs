@@ -6,7 +6,7 @@ using System.Text;
 namespace ControleVentoinhas;
 
 // =====================================================================================
-//  Gerenciador de processos para o celular (3.12.0): o que está pesando no PC (CPU, RAM,
+//  Gerenciador de processos para o celular (3.13.0): o que está pesando no PC (CPU, RAM,
 //  disco) e fechar um programa de longe. Windows e Linux no mesmo arquivo: cada um lê do
 //  seu jeito (Windows: lista de processos + janelas; Linux: /proc) e o resto é comum.
 //  Só lê quando alguém pede (tela de processos aberta no celular), nunca em segundo plano.
