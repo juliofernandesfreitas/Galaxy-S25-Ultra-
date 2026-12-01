@@ -161,6 +161,7 @@ public sealed partial class RemoteServer : IDisposable
     volatile string _code = "";
     PowerReading? _power;
     readonly FpsMonitor _fps = new();
+    readonly DataHealth _health = new();
 
     /// <summary>Processo do jogo que está sendo gravado (para o FPS quando ele não está em primeiro plano).</summary>
     public Func<int?>? GamePid { get; set; }
@@ -456,6 +457,7 @@ public sealed partial class RemoteServer : IDisposable
     public void Publish(HardwareSnapshot snap, PowerReading? power = null)
     {
         if (power != null) _power = power;
+        _health.Check(snap, _host.Energy);
         if (_app == null) return;
         var status = BuildStatus(snap);
         _last = status;

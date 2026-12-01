@@ -33,7 +33,11 @@ public sealed partial class RemoteServer
     {
         try { return await f(); }
         catch (ApiException e) { return Error(e.Code, e.Message); }
-        catch (Exception e) { return Error(500, "Erro no PC: " + e.Message); }
+        catch (Exception e)
+        {
+            ErrorReports.Capture(e, "API do celular");
+            return Error(500, "Erro no PC: " + e.Message);
+        }
     }
 
     void MapApi(WebApplication app)
@@ -278,6 +282,7 @@ public sealed partial class RemoteServer
         // ---------- Luzes RGB pelo OpenRGB (3.12) ----------
         MapRgbApi(app);
         MapTimelineApi(app);
+        MapErrorApi(app);
     }
 
     // ================= JSON: leitura do corpo =================

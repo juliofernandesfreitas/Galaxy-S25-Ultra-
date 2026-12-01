@@ -47,6 +47,8 @@ static class Program
 
         var cfg = AppConfig.Load();
         cfg.EnsureDefaults();
+        // Relatórios de erro: pega até o erro que fecha o programa (gravado na hora, enviado na próxima abertura)
+        ErrorReports.Init(cfg, cfg.Save);
 
         // Atalhos: --perfil="Nome do perfil"  --pagina=Gráficos
         string? Arg(string name) => args.FirstOrDefault(a => a.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase))?[(name.Length + 1)..].Trim('"');
@@ -79,6 +81,7 @@ static class Program
             {
                 try { hw.Dispose(); } catch { }
                 if (args.Contains("--reiniciar") && attempt < 6) { Thread.Sleep(2000); hw = new HardwareService(); continue; }
+                ErrorReports.Capture(ex, "Abrir o hardware", fatal: true);
                 MessageBox.Show("Não consegui acessar o hardware:\n" + ex.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
@@ -88,6 +91,7 @@ static class Program
         Application.ThreadException += (_, e) =>
         {
             hw.RestoreAll();
+            ErrorReports.Capture(e.Exception, "Janela do programa");
             MessageBox.Show("Erro inesperado (as ventoinhas voltaram para a BIOS):\n" + e.Exception.Message, Title,
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
         };

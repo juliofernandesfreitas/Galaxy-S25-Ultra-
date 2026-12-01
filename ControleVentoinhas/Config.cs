@@ -253,6 +253,8 @@ public class AppConfig
     public ClimaPrefs Clima { get; set; } = new();
     /// <summary>Luzes RGB da placa-mãe pelo OpenRGB.</summary>
     public RgbPrefs Rgb { get; set; } = new();
+    /// <summary>Relatórios de erro automáticos (GitHub).</summary>
+    public ErrorReportPrefs ErrorReports { get; set; } = new();
 
     // Controle pelo celular (servidor na rede local)
     public bool RemoteEnabled { get; set; }
