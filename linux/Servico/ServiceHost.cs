@@ -144,6 +144,7 @@ sealed class ServiceHost : IRemoteHost
                 n == 0 ? $"{r.Duration} gravados. Tudo certo, nada fora do normal." : $"{r.Duration} gravados. {n} ponto(s) de atenção: veja as recomendações na aba Sessões.",
                 page: "sessoes");
         };
+        _sessions.GameChanged += RememberGame;
         _sessions.GameChanged += EvaluateAutoProfile;
         _energy.Warn += (title, text) => Desktop.Notify(title, text, page: "energia");
         _energy.PrefsChanged += () => _saver.Request();
@@ -404,11 +405,7 @@ sealed class ServiceHost : IRemoteHost
         string old = profile.Name;
         profile.Name = newName;
         if (_cfg.ActiveProfile == old) _cfg.ActiveProfile = newName;
-        var a = _cfg.AutoProfile;
-        if (a.Game == old) a.Game = newName;
-        if (a.Night != null && a.Night.Profile == old) a.Night.Profile = newName;
-        if (a.Applied == old) a.Applied = newName;
-        if (a.ReturnTo == old) a.ReturnTo = newName;
+        _cfg.AutoProfile.ProfileRenamed(old, newName);
         ConfigChanged();
     }
 
@@ -416,11 +413,7 @@ sealed class ServiceHost : IRemoteHost
     {
         string name = profile.Name;
         _cfg.Profiles.Remove(profile);
-        var a = _cfg.AutoProfile;
-        if (a.Game == name) a.Game = null;
-        if (a.Night != null && a.Night.Profile == name) a.Night = null;
-        if (a.Applied == name) a.Applied = null;
-        if (a.ReturnTo == name) a.ReturnTo = null;
+        _cfg.AutoProfile.ProfileRemoved(name);
         if (_cfg.ActiveProfile == name) SwitchProfile(_cfg.Profiles[0].Name);
         else ConfigChanged();
     }
@@ -442,6 +435,12 @@ sealed class ServiceHost : IRemoteHost
 
     // ---------- Troca automática (jogo aberto e horário da noite), igual ao Windows ----------
 
+    /// <summary>Guarda o jogo que abriu na lista dos vistos (para escolher o perfil dele sem digitar).</summary>
+    void RememberGame()
+    {
+        if (_sessions.Game is { } g && _cfg.AutoProfile.Remember(g.Exe, g.Name)) _saver.Request();
+    }
+
     bool ProfileExists(string? name) => name != null && _cfg.Profiles.Any(p => p.Name == name);
 
     string? WantedAutoProfile(out string? reason)
@@ -449,7 +448,12 @@ sealed class ServiceHost : IRemoteHost
         reason = null;
         var a = _cfg.AutoProfile;
         if (!a.Enabled) return null;
-        if (ProfileExists(a.Game) && _sessions.GameRunning) { reason = "game"; return a.Game; }
+        if (_sessions.GameRunning)
+        {
+            // Perfil do próprio jogo (3.25) vence o perfil geral de jogo
+            if (a.For(_sessions.Game?.Exe) is { } gp && ProfileExists(gp.Profile)) { reason = "game"; return gp.Profile; }
+            if (ProfileExists(a.Game)) { reason = "game"; return a.Game; }
+        }
         if (a.Night is { } n && ProfileExists(n.Profile) && InWindow(DateTime.Now.TimeOfDay, n.From, n.To)) { reason = "night"; return n.Profile; }
         return null;
     }

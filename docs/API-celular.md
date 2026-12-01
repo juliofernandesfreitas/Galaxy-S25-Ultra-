@@ -370,6 +370,11 @@ Para ativar um perfil continua `POST /api/profile {"name":"..."}`.
   anterior quando fecha. Entre `from` e `to` (pode passar da meia-noite) troca para `night.profile`. O jogo vence a noite.
   Se a pessoa trocar o perfil na mão no meio, o PC não volta por cima. `applied`/`reason` (`game` ou `night`)
   dizem se a troca automática está valendo agora (`null` quando não). O PC mostra um aviso perto do relógio a cada troca.
+- Perfil por jogo (3.25): `POST /api/profiles/auto {"games":[{"exe":"eldenring","name":"Elden Ring","profile":"Desempenho"}]}`
+  troca a lista inteira (`[]` apaga). `exe` é o nome do programa sem pasta (o `.exe` é tirado), `name` é opcional.
+  Até 40 jogos; `400` se o perfil não existe. O perfil do jogo vence `game` (que vira o perfil geral de jogo).
+  Na resposta, `auto.games` (os com perfil próprio) e `auto.seen` (até 20 jogos que o PC viu abrir, o mais recente
+  primeiro, cada um com `profile` = o perfil próprio ou `null`). Renomear um perfil leva os jogos junto; apagar tira os jogos dele.
 
 ### Ligar e desligar
 
@@ -618,3 +623,17 @@ ligadas por mês. Modelo em `ControleVentoinhas/SaudeModel.cs` (comum ao PC, ao 
 - Status: `"notices": [{id, kind, title, text, ageSec}]` (últimos 30 min, até 8) ou `null`. `id` sempre cresce (ms desde 1970): o celular notifica só os de `id` maior que o último visto e com `ageSec` ≤ 15 min. `kind`: `download`, `render`, `game_update`, `test`.
 - `GET /api/notices` → `{download, render, gameUpdate, extraRenderApps, downloadDirs, steamLibraries, recent}`; `POST /api/notices` muda qualquer um desses (bools; `extraRenderApps` = nomes de executável, até 20). `POST /api/notices/test` cria um aviso de teste.
 - Só procura com o celular ligado no PC. Download: arquivo novo (≥ 256 KB) na pasta Downloads que parou de crescer por 8 s (ignora .crdownload, .part etc.). Render: Blender, Premiere, Media Encoder, After Effects, DaVinci, HandBrake, FFmpeg, Vegas, Kdenlive/Shotcut (melt) e outros usando ≥ 1 núcleo (ou a GPU ≥ 70% sem jogo) por 1 min, avisa quando para por 25 s ou fecha. Jogo: `appmanifest_*.acf` da Steam (todas as bibliotecas) que volta a `StateFlags 4` com `LastUpdated` novo. No Linux o serviço olha as pastas de todos os usuários em /home.
+
+## Aparelhos pareados e registro de comandos (PC 3.25.0)
+
+| Rota | Resposta |
+|---|---|
+| `GET /api/devices` | `{"devices":[{"id","name","pairedAt","lastSeen","lastIp","lastAway","online","you"}]}`, o último usado primeiro |
+| `DELETE /api/devices/{id}` | a lista. Esquece só esse aparelho (o token dele para de valer na hora e o WebSocket cai). `404` se o id não existe. O próprio aparelho pode se apagar (`you: true`) |
+
+- `id` é curto e não serve como token. `lastSeen` muda no máximo uma vez por minuto (`null` em aparelho que não usou desde a 3.25). `lastAway` = o último acesso veio pelo Tailscale. `online` = WebSocket aberto agora.
+- Pareamento novo: os celulares recebem em `notices` do status um aviso `{"kind":"paired","title":"Novo celular pareado","text":"<nome> às HH:mm"}`.
+- Linha do tempo: tipo novo `remote` ("Comando de outro aparelho", grupo `sistema`), com o nome do aparelho no `detail`
+  ("Pedido por Galaxy S25 Ultra."). Entra em: `/api/power` (dormir, bloquear, reiniciar e desligar; cancelar com nível 0),
+  overclock da GPU (aplicar, padrão, parar), fechar programa, restaurar backup, pareamento novo e aparelho desconectado.
+- Linux: `/api/local/info` → `remote.devices[]` ganhou `id`, `lastSeen`, `seen` (texto pronto: "há 5 min"), `lastAway` e `online`.

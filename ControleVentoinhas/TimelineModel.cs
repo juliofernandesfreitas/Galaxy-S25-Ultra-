@@ -83,7 +83,8 @@ public static class TimelineKinds
     public const string TempHigh = "temp_high", TempRise = "temp_rise", Safety = "safety", SensorAlert = "sensor_alert", FanStop = "fan_stop",
         FpsDrop = "fps_drop", Stutter = "stutter", GameFreeze = "game_freeze",
         PcFreeze = "pc_freeze", Crash = "crash", Hang = "hang", AppCrash = "app_crash", Driver = "driver", HwError = "hw_error", Memory = "memory",
-        GameStart = "game_start", GameEnd = "game_end", Profile = "profile", Sleep = "sleep", Boot = "boot";
+        GameStart = "game_start", GameEnd = "game_end", Profile = "profile", Sleep = "sleep", Boot = "boot",
+        Remote = "remote";
 
     public const string GroupTemp = "temp", GroupFps = "fps", GroupErr = "erro", GroupSys = "sistema";
 
@@ -116,6 +117,7 @@ public static class TimelineKinds
         [Profile] = new(GroupSys, "Perfil trocado", Glyph.Sliders, Sky),
         [Sleep] = new(GroupSys, "PC dormiu", Glyph.Moon, Slate),
         [Boot] = new(GroupSys, "PC ligado", Glyph.Power, Green),
+        [Remote] = new(GroupSys, "Comando de outro aparelho", Glyph.Power, Amber),
     };
 
     public static Info Of(string? kind) => kind != null && Map.TryGetValue(kind, out var i) ? i : new(GroupSys, "Evento", Glyph.Warning, Slate);
