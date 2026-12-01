@@ -179,6 +179,8 @@ public sealed partial class RemoteServer
         if (_cfg.RemoteAway == on) return;
         _cfg.RemoteAway = on;
         _save();
+        // Desligou: quem está conectado pelo Tailscale cai agora (não só nas próximas conexões)
+        if (!on) foreach (var c in _clients.Keys) if (c.ViaTailscale) c.Abort();
         if (IsRunning && !LoopbackOnly)
         {
             int port = Port;

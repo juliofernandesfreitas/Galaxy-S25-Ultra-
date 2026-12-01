@@ -23,7 +23,9 @@ public sealed class ApiException(HttpStatusCode? status, string message) : Excep
 /// <summary>Cliente HTTP da API do PC.</summary>
 public sealed class ApiClient
 {
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(6) };
+    // Respostas em gzip (programa 3.13+): as consultas das telas gastam bem menos dados móveis fora de casa
+    static readonly HttpClient Http = new(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.GZip })
+    { Timeout = TimeSpan.FromSeconds(6) };
 
     public string Host { get; }
     public int Port { get; }

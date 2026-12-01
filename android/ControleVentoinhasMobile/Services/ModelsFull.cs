@@ -573,3 +573,24 @@ public class RgbStateDto
     public List<RgbTempSourceDto> TempSources { get; set; } = new();
     public bool Connected => State == "connected";
 }
+
+// ---------- Fora de casa pelo Tailscale (programa 3.13+, GET/POST /api/remote) ----------
+
+public class RemoteAccessDto
+{
+    /// <summary>O PC aceita o celular fora de casa ("Também fora de casa" ligado).</summary>
+    public bool Away { get; set; }
+    /// <summary>Por onde este pedido chegou: "lan", "tailscale" ou "local".</summary>
+    public string? Via { get; set; }
+    public int Port { get; set; }
+    public TailscaleDto? Tailscale { get; set; }
+}
+
+public class TailscaleDto
+{
+    public bool Installed { get; set; }
+    /// <summary>Ligado e com conta no PC (a placa do Tailscale tem endereço).</summary>
+    public bool Running { get; set; }
+    public string? Ip { get; set; }
+    public string? Ipv6 { get; set; }
+}

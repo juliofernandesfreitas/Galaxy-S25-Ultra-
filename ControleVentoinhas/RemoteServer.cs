@@ -579,7 +579,11 @@ public sealed partial class RemoteServer : IDisposable
         using var ws = await ctx.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext { DangerousEnableCompression = true });
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(stopping, ctx.RequestAborted);
         var remoteIp = ctx.Connection.RemoteIpAddress;
-        var client = new WsClient(ws, cts) { Local = remoteIp != null && System.Net.IPAddress.IsLoopback(remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp) };
+        var client = new WsClient(ws, cts)
+        {
+            Local = remoteIp != null && System.Net.IPAddress.IsLoopback(remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp),
+            ViaTailscale = Tailnet.InRange(remoteIp),
+        };
         _clients[client] = 0;
         _fps.Acquire();
         _ui.Post(_ => RaiseChanged(), null);
@@ -667,6 +671,8 @@ public sealed partial class RemoteServer : IDisposable
         public WebSocket Socket => socket;
         /// <summary>Conexão do próprio PC (127.0.0.1).</summary>
         public bool Local { get; init; }
+        /// <summary>Celular fora de casa, pelo Tailscale (cai se o "fora de casa" for desligado).</summary>
+        public bool ViaTailscale { get; init; }
         /// <summary>Intervalo mínimo entre status (setRate); 0 = a cada leitura do PC.</summary>
         public volatile int MinMs;
         public long LastSent;
