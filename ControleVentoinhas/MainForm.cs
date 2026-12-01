@@ -61,6 +61,8 @@ public partial class MainForm : Form, IRemoteHost
     SessionsPage? _sessionsPage;
     GpuOcPage? _ocPage;
     readonly EnergyTracker _energy;
+    readonly CoolingHealth _saude;
+    SaudePage? _saudePage;
     readonly ClimaService _clima;
     EnergyPage? _energyPage;
     GabinetePage? _gabPage;
@@ -96,6 +98,8 @@ public partial class MainForm : Form, IRemoteHost
         _remote.Timeline = _timeline;
         _energy = new EnergyTracker(_cfg, _hw);
         _clima = new ClimaService(_cfg, _hw);
+        _saude = new CoolingHealth(_cfg, _hw, _energy, () => _cfg.Clima.Enabled ? _clima.Last?.Temp : null);
+        _remote.Saude = _saude;
         Text = "Central do PC";
         Font = Ui.F(9f);
         ClientSize = new Size(1360, 860);
@@ -123,6 +127,8 @@ public partial class MainForm : Form, IRemoteHost
         AddPage("Sessões", _sessionsPage);
         _energyPage = new EnergyPage(_cfg, _hw, _energy, _history, () => _saver.Request());
         AddPage("Energia", _energyPage);
+        _saudePage = new SaudePage(_saude, () => _saver.Request());
+        AddPage("Saúde", _saudePage);
         _ocPage = new GpuOcPage(_cfg, _hw, () => _saver.Request(), ApplyGpuFanCurve);
         AddPage("Overclock", _ocPage);
         BuildRgbPage();
@@ -196,6 +202,9 @@ public partial class MainForm : Form, IRemoteHost
         };
         _energy.Warn += (title, text) => ShowBalloon(7000, title, text, ToolTipIcon.Warning, "Energia");
         _energy.PrefsChanged += () => _saver.Request();
+        _saude.PrefsChanged += () => _saver.Request();
+        _saude.Warn += (title, text) => ShowBalloon(9000, title, text, ToolTipIcon.Warning, "Saúde");
+        _saude.TestFinished += (title, text) => ShowBalloon(9000, title, text, ToolTipIcon.Info, "Saúde");
         _tray.BalloonTipClicked += (_, _) =>
         {
             if (_balloonPage == UpdatePage) { ApplyUpdateNow(); return; }
@@ -228,7 +237,7 @@ public partial class MainForm : Form, IRemoteHost
 
         if (ocMsg != null && _startHidden) _tray.ShowBalloonTip(8000, "Overclock desligado", ocMsg, ToolTipIcon.Warning);
         if (_ocPage != null) _ocPage.Notify += (title, text) => _tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
-        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); StopRgb(); _timeline.Dispose(); _sessions.Dispose(); _energy.Save(); SaveHistory(); _saver.Flush(); _hw.Shutdown(); };
+        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); StopRgb(); _timeline.Dispose(); _saude.Dispose(); _sessions.Dispose(); _energy.Save(); SaveHistory(); _saver.Flush(); _hw.Shutdown(); };
         RefreshUi(_hw.Latest, pushHistory: false);
         _clima.Changed += () => { if (IsHandleCreated && !IsDisposed) BeginInvoke(ShowClima); };
         _clima.Start();
@@ -366,7 +375,7 @@ public partial class MainForm : Form, IRemoteHost
             using (var pen = new Pen(Theme.Alpha(Theme.Accent, 80))) g.DrawPath(pen, path);
         };
         int nx = 10;
-        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gabinete", Icon2.Eye), ("Gráficos", Icon2.Chart), ("Linha do tempo", Icon2.Clock), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Overclock", Icon2.Bolt), ("RGB", Icon2.Bulb), ("Configurações", Icon2.Gear) })
+        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gabinete", Icon2.Eye), ("Gráficos", Icon2.Chart), ("Linha do tempo", Icon2.Clock), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Saúde", Icon2.Heart), ("Overclock", Icon2.Bolt), ("RGB", Icon2.Bulb), ("Configurações", Icon2.Gear) })
         {
             var b = new NavItem(name, icon) { Tint = NavTint(name), Location = new Point(nx, 6) };
             if (name is "Configurações" or "Linha do tempo") b.Width = 104;
@@ -505,7 +514,7 @@ public partial class MainForm : Form, IRemoteHost
     static Color NavTint(string page) => page switch
     {
         "Ventoinhas" => Theme.Sky, "Gabinete" => Theme.Red, "Gráficos" => Theme.Blue, "Sensores" => Theme.Orange,
-        "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, "RGB" => Theme.Lime, "Linha do tempo" => Theme.Orange, _ => Theme.Slate
+        "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, "RGB" => Theme.Lime, "Linha do tempo" => Theme.Orange, "Saúde" => Theme.Red, _ => Theme.Slate
     };
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -1332,6 +1341,7 @@ public partial class MainForm : Form, IRemoteHost
             _history.Push(_sample);
             _sessions.OnSnapshot(snap, pw);
             _timeline.OnSnapshot(snap, pw);
+            _saude.OnSnapshot(snap);
             if (!ReferenceEquals(_hw.Disks, _seenDisks)) { _seenDisks = _hw.Disks; CheckDiskHealth(_seenDisks); }
         }
 
@@ -1601,7 +1611,7 @@ public partial class MainForm : Form, IRemoteHost
         }
         // Abre a instalada (com os mesmos perfis) e fecha esta
         _saver.Flush();
-        _energy.Save();
+        _energy.Save(); _saude.Save();
         try { Installer.StartInstalled(Array.Empty<string>()); }
         catch (Exception ex) { Warn("Instalei, mas não consegui abrir a versão instalada: " + ex.Message); return; }
         _noSave = true;
@@ -1678,7 +1688,7 @@ public partial class MainForm : Form, IRemoteHost
     {
         // Grava antes de abrir a nova instância, senão ela pode ler o arquivo antigo.
         if (!skipSave) _saver.Flush(); else _saver.Cancel();
-        _energy.Save();
+        _energy.Save(); _saude.Dispose();
         SaveHistory();
         _noSave = true;
         Process.Start(new ProcessStartInfo(Application.ExecutablePath, hidden ? "--reiniciar --minimizado" : "--reiniciar") { UseShellExecute = false });
@@ -1731,7 +1741,7 @@ public partial class MainForm : Form, IRemoteHost
         _clima.Dispose();
         _sessions.Dispose();
         StopRgb();
-        _energy.Save();
+        _energy.Save(); _saude.Dispose();
         SaveHistory();
         _remote.Dispose();
         _hw.Shutdown();

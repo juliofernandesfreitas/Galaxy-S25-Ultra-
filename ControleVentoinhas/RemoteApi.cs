@@ -278,6 +278,7 @@ public sealed partial class RemoteServer
         // ---------- Luzes RGB pelo OpenRGB (3.12) ----------
         MapRgbApi(app);
         MapTimelineApi(app);
+        MapSaudeApi(app);
         // ---------- Backup, tela do PC e avisos (3.21) ----------
         MapBackupApi(app);
     }

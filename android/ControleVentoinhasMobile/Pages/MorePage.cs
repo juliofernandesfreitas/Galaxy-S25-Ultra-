@@ -21,6 +21,7 @@ public sealed class MorePage : LivePage
         {
             ("📈", "Gráficos", "Temperaturas e rotação ao vivo", Ui.Blue, "graficos"),
             ("⏱", "Linha do tempo", "Quedas de FPS, calor e travamentos", Ui.Yellow, "linha"),
+            ("♥", "Saúde", "Barulho, antes e depois, desgaste", Ui.Danger, "saude"),
             ("●", "Sessões", "Gravações de jogo, datalog e PDF", Ui.Good, "sessoes"),
             ("⚡", "Overclock", "Placa de vídeo, teste de estabilidade", Ui.Orange, "overclock"),
             ("🎮", "Modo jogo", "FPS e medidores em tela cheia", Ui.Warn, "jogo"),
