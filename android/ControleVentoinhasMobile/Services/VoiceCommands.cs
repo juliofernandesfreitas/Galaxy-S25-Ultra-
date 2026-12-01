@@ -234,6 +234,8 @@ public static class VoiceCommands
             _ => ("", "", "", "Desligamento cancelado."),
         };
         if (title.Length > 0 && !await confirm(title, msg, ok)) return new("Tudo bem, não fiz nada.");
+        if (action is "restart" or "shutdown" && !await SecureConfirm.AskAsync(title, "Confirme com a digital"))
+            return new("Sem a digital, não fiz nada.", false);
         await LiveService.CallAnyAsync((a, ct) => a.PostAsync<PowerDto>("/api/power", new { action }, ct));
         return new(done);
     }

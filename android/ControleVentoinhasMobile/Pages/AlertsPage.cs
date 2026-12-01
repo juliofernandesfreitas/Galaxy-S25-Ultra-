@@ -10,7 +10,7 @@ public sealed class AlertsPage : LivePage
     readonly Switch _bg = NewSwitch(ConnectionStore.AlertsBackground);
     readonly Button _temp = PickButton($"{ConnectionStore.AlertTemp:0} °C");
     readonly Switch _fan = NewSwitch(ConnectionStore.AlertFanStop), _disk = NewSwitch(ConnectionStore.AlertDisk),
-        _off = NewSwitch(ConnectionStore.AlertOffline), _ses = NewSwitch(ConnectionStore.AlertSessionEnd), _fixed = NewSwitch(ConnectionStore.PersistentTemps);
+        _off = NewSwitch(ConnectionStore.AlertOffline), _ses = NewSwitch(ConnectionStore.AlertSessionEnd), _game = NewSwitch(ConnectionStore.AlertGameEnd), _fixed = NewSwitch(ConnectionStore.PersistentTemps);
     readonly VerticalStackLayout _history = new();
     readonly Switch _nDownload = NewSwitch(true, Ui.Teal), _nRender = NewSwitch(true, Ui.Teal), _nGame = NewSwitch(true, Ui.Teal);
     readonly Label _nHint = Ui.Sub("", 12);
@@ -34,6 +34,8 @@ public sealed class AlertsPage : LivePage
                 RowOf("PC desconectou", "Avisa se o PC sumir da rede (travou ou desligou)", _off),
                 Line(),
                 RowOf("Fim da sessão de jogo", "Resumo: temperatura máxima, duração, custo", _ses),
+                Line(),
+                RowOf("Jogo fechado", "Quando o jogo fecha (3 min ou mais): tempo, temperatura máxima, FPS médio e energia, mesmo sem gravar sessão", _game),
             }
         }, 14, Ui.Danger));
         Body.Add(Ui.Section("Avisos do PC", Ui.Teal));
@@ -78,7 +80,7 @@ public sealed class AlertsPage : LivePage
         {
             Children =
             {
-                RowOf("Botão na cortina", "Puxe a cortina do Android, toque no lápis e arraste \"Perfil do PC\". Cada toque troca o perfil.", Badge("Novo", Ui.Teal)),
+                RowOf("Botão na cortina", "Puxe a cortina do Android, toque no lápis e arraste \"Perfil do PC\". Mostra o perfil e as temperaturas da CPU e da GPU; cada toque troca o perfil.", Badge("Novo", Ui.Teal)),
                 Line(),
                 RowOf("Notificação fixa com as temperaturas", "CPU, GPU e consumo sempre à vista, também com a tela desligada e na Now Bar da tela de bloqueio", _fixed),
             }
@@ -90,6 +92,7 @@ public sealed class AlertsPage : LivePage
         _disk.Toggled += (_, e) => ConnectionStore.AlertDisk = e.Value;
         _off.Toggled += (_, e) => ConnectionStore.AlertOffline = e.Value;
         _ses.Toggled += (_, e) => ConnectionStore.AlertSessionEnd = e.Value;
+        _game.Toggled += (_, e) => ConnectionStore.AlertGameEnd = e.Value;
         _temp.Clicked += async (_, _) =>
         {
             var options = new[] { 70, 75, 80, 85, 90, 95 }.Select(t => $"{t} °C").ToArray();
