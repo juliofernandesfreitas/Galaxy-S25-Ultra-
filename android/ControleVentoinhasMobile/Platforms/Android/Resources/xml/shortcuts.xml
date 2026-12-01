@@ -9,7 +9,7 @@
 	</shortcut>
 	<shortcut android:shortcutId="modojogo" android:enabled="true" android:icon="@mipmap/appicon"
 	          android:shortcutShortLabel="@string/atalho_jogo" android:shortcutLongLabel="@string/atalho_jogo_longo">
-		<intent android:action="android.intent.action.VIEW" android:data="cventoinhas://comando?texto=modo%20jogo"
+		<intent android:action="android.intent.action.VIEW" android:data="cventoinhas://comando?texto=jogar%20no%20pc"
 		        android:targetPackage="com.juliofreitas.controleventoinhas"
 		        android:targetClass="com.juliofreitas.controleventoinhas.VoiceActivity" />
 	</shortcut>

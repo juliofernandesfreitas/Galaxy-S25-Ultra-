@@ -10,7 +10,7 @@ namespace ControleVentoinhasMobile.Pages;
 public sealed class VoicePage : LivePage
 {
     readonly Switch _speak = new() { OnColor = Ui.Accent, ThumbColor = Ui.Text };
-    readonly Entry _test = new() { Placeholder = "ou escreva: modo jogo", FontFamily = Ui.FontBody, FontSize = 16, TextColor = Ui.Text, PlaceholderColor = Ui.SubText };
+    readonly Entry _test = new() { Placeholder = "ou escreva: jogar no PC", FontFamily = Ui.FontBody, FontSize = 16, TextColor = Ui.Text, PlaceholderColor = Ui.SubText };
     bool _sync;
 
     public VoicePage() : base("Comandos de voz", "Menu")
@@ -28,7 +28,7 @@ public sealed class VoicePage : LivePage
         typed.Add(run, 1, 0);
         Body.Add(Ui.Card(new VerticalStackLayout
         {
-            Children = { Ui.Sub("Diga \"Central, modo jogo\" ou só \"modo jogo\". O celular entende sozinho, sem internet, e responde falando.", 14), new ContentView { HeightRequest = 12 }, talk, typed }
+            Children = { Ui.Sub("Diga \"jogar no PC\" ou \"como está o PC\". O celular entende sozinho, sem internet, e responde falando.", 14), new ContentView { HeightRequest = 12 }, talk, typed }
         }, 14, Ui.Accent));
 
         Body.Add(Ui.Section("Atalhos", Ui.Teal));
@@ -37,10 +37,10 @@ public sealed class VoicePage : LivePage
             Spacing = 10,
             Children =
             {
-                Tip("Ícone do app", "Segure o ícone da Central do PC: “Comando de voz” abre o microfone e “Modo jogo” já liga o modo jogo. Dá para arrastar esses atalhos para a tela inicial."),
+                Tip("Ícone do app", "Segure o ícone da Central do PC: “Comando de voz” abre o microfone e “Jogar no PC” já liga o perfil de jogo. Dá para arrastar esses atalhos para a tela inicial."),
                 Tip("Cortina", "Adicione o botão “Comando de voz” na cortina (editar botões)."),
                 Tip("Bixby e Gemini", "“Oi Bixby, abrir Central do PC” abre o app; o Bixby e o Gemini ainda não deixam apps de fora da loja receberem comandos direto."),
-                Tip("Modos e Rotinas", "Use o atalho “Modo jogo” do app (por exemplo, ao abrir a Steam)."),
+                Tip("Modos e Rotinas", "Use o atalho “Jogar no PC” do app (por exemplo, ao abrir a Steam)."),
             }
         }, 14, Ui.Teal));
 

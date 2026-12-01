@@ -18,7 +18,7 @@ public static class VoiceCommands
 
     public static readonly (string Say, string Does)[] Examples =
     {
-        ("modo jogo", "perfil de jogo no PC e o painel de jogo no celular"),
+        ("jogar no PC", "perfil de jogo no PC e o painel de jogo no celular (\"modo jogo\" também vale)"),
         ("perfil silencioso", "troca para qualquer perfil pelo nome"),
         ("próximo perfil", "passa para o perfil seguinte"),
         ("como está o PC", "temperaturas, uso e perfil"),
@@ -66,7 +66,7 @@ public static class VoiceCommands
     public static async Task<Result> RunAsync(string spoken, Confirm confirm)
     {
         string t = Normalize(spoken);
-        if (t.Length == 0) return new("Não entendi. Diga, por exemplo: modo jogo.", false);
+        if (t.Length == 0) return new("Não entendi. Diga, por exemplo: jogar no PC.", false);
         if (!ConnectionStore.HasPc) return new("O celular ainda não está pareado com um PC. Abra a Central do PC e pareie primeiro.", false);
         try
         {
@@ -74,7 +74,7 @@ public static class VoiceCommands
             if (Has(t, "ligar o pc", "ligar pc", "ligue o pc", "liga o pc", "acordar", "acorda"))
                 return await WakeAsync();
 
-            if (Has(t, "modo jogo", "modo game", "modo gamer", "vou jogar", "hora do jogo", "jogar"))
+            if (Has(t, "jogar no pc", "pc gamer", "modo jogo", "modo game", "modo gamer", "vou jogar", "hora do jogo", "jogar"))
                 return await GameModeAsync();
             if (Has(t, "proximo perfil", "trocar perfil", "troca perfil", "trocar de perfil", "outro perfil"))
             {
@@ -125,7 +125,7 @@ public static class VoiceCommands
                 }
             if (Has(t, "como esta", "como ta", "status", "temperatura", "quente", "esquentando", "resumo", "tudo bem"))
                 return new(Summary(status));
-            return new($"Não entendi \"{spoken.Trim()}\". Tente: modo jogo, como está o PC, ou fechar o Chrome.", false);
+            return new($"Não entendi \"{spoken.Trim()}\". Tente: jogar no PC, como está o PC, ou fechar o Chrome.", false);
         }
         catch (ApiException e) when (e.Offline)
         {
