@@ -69,7 +69,7 @@ public sealed class BackupPage : LivePage
         }
         catch (ApiException e) when (e.Status == HttpStatusCode.NotFound)
         {
-            await Ui.Toast("Atualize a Central do PC (3.21 ou mais nova) para fazer backup pelo celular.");
+            await Ui.Toast("Atualize a Central do PC (3.23 ou mais nova) para fazer backup pelo celular.");
         }
         catch (Exception ex) { await Ui.Toast("Não deu para fazer o backup: " + Friendly(ex)); }
         finally { _busy = false; _now.IsEnabled = true; _now.Text = "FAZER BACKUP AGORA"; }
@@ -138,7 +138,7 @@ public sealed class BackupPage : LivePage
         }
         catch (ApiException e) when (e.Status == HttpStatusCode.NotFound)
         {
-            await Ui.Toast("Atualize a Central do PC (3.21 ou mais nova) para restaurar pelo celular.");
+            await Ui.Toast("Atualize a Central do PC (3.23 ou mais nova) para restaurar pelo celular.");
         }
         catch (Exception ex) { await Ui.Toast("Não deu para restaurar: " + Friendly(ex)); }
     }

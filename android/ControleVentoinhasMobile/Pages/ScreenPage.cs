@@ -164,7 +164,7 @@ public sealed class ScreenPage : LivePage
         {
             _oldServer = true;
             _live.IsToggled = false;
-            SetNotice("Para ver a tela do PC no celular, atualize a Central do PC (3.21 ou mais nova).");
+            SetNotice("Para ver a tela do PC no celular, atualize a Central do PC (3.23 ou mais nova).");
         }
         catch (ApiException e) when (e.Status is HttpStatusCode.NotImplemented)
         {

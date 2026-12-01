@@ -69,7 +69,7 @@ public class ShutdownWidgetProvider : AppWidgetProvider
             {
                 Preferences.Set("widget_offline", true);
                 if (what != null) error = ex is ApiException { Status: System.Net.HttpStatusCode.NotFound } or ApiException { Status: System.Net.HttpStatusCode.BadRequest }
-                    ? "Atualize a Central do PC (3.21 ou mais nova)" : "Sem conexão com o PC";
+                    ? "Atualize a Central do PC (3.23 ou mais nova)" : "Sem conexão com o PC";
             }
             finally
             {

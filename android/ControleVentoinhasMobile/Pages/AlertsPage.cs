@@ -106,7 +106,7 @@ public sealed class AlertsPage : LivePage
         catch (ApiException e) when (e.Status == System.Net.HttpStatusCode.NotFound)
         {
             _noticesCard.IsEnabled = false;
-            _nHint.Text = "Atualize a Central do PC (3.21 ou mais nova) para receber esses avisos.";
+            _nHint.Text = "Atualize a Central do PC (3.23 ou mais nova) para receber esses avisos.";
         }
         catch { }
     }
