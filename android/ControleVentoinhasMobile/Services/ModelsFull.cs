@@ -187,7 +187,7 @@ public class EnergyLast30Dto
 {
     public float Kwh { get; set; }
     public float Cost { get; set; }
-    public int TrackedDays { get; set; }
+    public float TrackedDays { get; set; }
     public float? PerDayKwh { get; set; }
     public float? PerDayCost { get; set; }
     public float? OnHoursPerDay { get; set; }

@@ -99,8 +99,9 @@ public sealed class EnergyPage : LivePage
     void Show(EnergyDto e)
     {
         _e = e;
-        Ui.SetBig(_now, Ui.Num(e.Now.WallW), " W", Ui.Text, 36);
-        _nowSub.Text = "na tomada · estimativa" + (e.Now.CpuW is { } c ? $"\nCPU {c:0} W · GPU {Ui.Num(e.Now.GpuW)} W" : "");
+        var n = e.Now ?? new(); // o PC manda "now": null enquanto não tem a primeira leitura
+        Ui.SetBig(_now, Ui.Num(n.WallW), " W", Ui.Text, 36);
+        _nowSub.Text = "na tomada · estimativa" + (n.CpuW is { } c ? $"\nCPU {c:0} W · GPU {Ui.Num(n.GpuW)} W" : "");
 
         var cost = e.Month.Cost;
         var cents = cost.ToString("0.00", Br);
