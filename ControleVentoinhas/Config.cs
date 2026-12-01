@@ -257,6 +257,11 @@ public class AppConfig
     /// endereço e a mesma porta, mas identidades diferentes: o celular guarda um pareamento para cada um.
     /// </summary>
     public string RemoteId { get; set; } = "";
+    /// <summary>
+    /// O celular também conecta fora de casa (dados móveis, outro Wi‑Fi) pelo Tailscale, quando o Tailscale está
+    /// ligado neste PC. Só aparelhos da conta do Tailscale chegam no PC; o pareamento continua exigido.
+    /// </summary>
+    public bool RemoteAway { get; set; } = true;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<LegacyFan>? Fans { get; set; }
