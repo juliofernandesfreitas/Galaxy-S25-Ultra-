@@ -229,6 +229,8 @@ public sealed class SettingsPage : LivePage
             () => Ask("Proteção de temperatura (°C, 60 a 100)", s.SafetyTemp, 60, 100, v => new { safetyTemp = v })));
         _pc.Add(Row("Histerese da proteção", $"{s.SafetyHysteresis:0} °C ✎", "Quanto precisa esfriar para sair da proteção.",
             () => Ask("Histerese (°C, 2 a 20)", s.SafetyHysteresis, 2, 20, v => new { safetyHysteresis = v })));
+        if (s.CpuShown is { } cs)
+            _pc.Add(Row("Temperatura da CPU", CpuName(cs) + " ▾", "A proteção e as curvas usam sempre o Tctl.", PickCpuAsync));
         _pc.Add(Divider());
         _pc.Add(Row("Leitura dos sensores", $"a cada {Interval(s.IntervalMs)} ▾", null, PickIntervalAsync));
         _pc.Add(Row("Gráfico do PC", $"{s.ChartMinutes} min ✎", null,
@@ -294,6 +296,25 @@ public sealed class SettingsPage : LivePage
         var pick = await DisplayActionSheetAsync("Ler os sensores a cada", "Cancelar", null, options.Select(Interval).ToArray());
         int i = Array.FindIndex(options, o => Interval(o) == pick);
         if (i >= 0) await SaveAsync(new { intervalMs = options[i] });
+    }
+
+    static readonly (string Id, string Name)[] CpuChoices =
+        { ("auto", "Automático"), ("tctl", "Tctl"), ("ccd", "CCD1"), ("socket", "Soquete") };
+
+    static string CpuName(string id) => CpuChoices.FirstOrDefault(c => c.Id == id).Name ?? id;
+
+    async Task PickCpuAsync()
+    {
+        // Mostra a temperatura de agora em cada opção, para comparar com o Armoury Crate.
+        string Label((string Id, string Name) c)
+        {
+            var now = _settings?.CpuOptions?.FirstOrDefault(o => o.Id == c.Id);
+            return now?.Value is double v ? $"{c.Name} ({now.Name} {v:0} °C)" : c.Name;
+        }
+        var labels = CpuChoices.Select(Label).ToArray();
+        var pick = await DisplayActionSheetAsync("Temperatura da CPU na tela", "Cancelar", null, labels);
+        int i = Array.IndexOf(labels, pick);
+        if (i >= 0) await SaveAsync(new { cpuShown = CpuChoices[i].Id });
     }
 
     async Task PickThemeAsync()

@@ -124,7 +124,7 @@ public interface IRemoteHost
 
 /// <summary>Configurações gerais pedidas pelo celular; null = não muda.</summary>
 public sealed record SettingsChange(int? IntervalMs, float? SafetyTemp, float? SafetyHysteresis, int? ChartMinutes, bool? ShowHidden,
-    bool? NotifyHighTemp, bool? NotifyFanStop, ThemeMode? Theme, bool? Autostart);
+    bool? NotifyHighTemp, bool? NotifyFanStop, ThemeMode? Theme, bool? Autostart, string? CpuShown = null);
 
 /// <summary>
 /// Servidor HTTP + WebSocket na rede local para o app do celular.
@@ -420,7 +420,10 @@ public sealed partial class RemoteServer : IDisposable
             _cfg.Profiles.Select(p => p.Name).ToList(),
             // Virtuais (CPU/GPU/maior/média) + sensores que a thread de hardware está lendo (sem os limites fixos do SSD).
             _hw.Temps.Where(t => !t.IsLimit && (t.Sensor == null || snap.Temps.ContainsKey(t.Id)))
-                .Select(t => new TempDto(t.Id, t.Label.TrimStart('★', ' '), Clean(snap.ReadTemp(t.Id)))).ToList(),
+                .Select(t => t.Id == TempIds.Cpu
+                    // CPU: o celular e a janela do Linux mostram a mesma temperatura que a tela do PC (Configurações › Temperatura da CPU).
+                    ? new TempDto(t.Id, $"Processador (CPU): {snap.CpuShownName}", Clean(snap.CpuDisplay))
+                    : new TempDto(t.Id, t.Label.TrimStart('★', ' '), Clean(snap.ReadTemp(t.Id)))).ToList(),
             snap.Fans.Where(f => f.Visible).Select(f =>
             {
                 var s = _cfg.Settings(f.Id);

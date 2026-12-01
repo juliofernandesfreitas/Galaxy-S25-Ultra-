@@ -750,6 +750,8 @@ public sealed partial class RemoteServer
                 showHidden = _cfg.ShowHidden, notifyHighTemp = _cfg.NotifyHighTemp, notifyFanStop = _cfg.NotifyFanStop, theme = _cfg.Theme,
                 autostart = auto, aiProvider = ai.Provider.ToString(), aiName = ai.Display, aiConfigured = ai.Missing == null,
                 restartNeeded = _cfg.Theme != _host.ThemeAtStart,
+                cpuShown = CpuChoice.Normalize(_cfg.CpuShown), cpuShownNames = CpuChoice.Names,
+                cpuOptions = CpuOptions(),
             };
         });
     }
@@ -769,9 +771,26 @@ public sealed partial class RemoteServer
             if (!Enum.TryParse(Str(tv), true, out ThemeMode tm) || !Enum.IsDefined(tm)) throw Bad("\"theme\" precisa ser Sistema, Claro ou Escuro.");
             theme = tm;
         }
+        string? cpuShown = null;
+        if (Has(b, "cpuShown", out var cv) && cv.ValueKind != JsonValueKind.Null)
+        {
+            cpuShown = Str(cv)?.ToLowerInvariant();
+            if (cpuShown == null || Array.IndexOf(CpuChoice.All, cpuShown) < 0) throw Bad("\"cpuShown\" precisa ser auto, tctl, ccd ou socket.");
+        }
         return new SettingsChange(interval, Num(b, "safetyTemp", 60, 100) is float st ? MathF.Round(st) : null,
             Num(b, "safetyHysteresis", 2, 20) is float sh ? MathF.Round(sh) : null, chart, Bool(b, "showHidden"),
-            Bool(b, "notifyHighTemp"), Bool(b, "notifyFanStop"), theme, Bool(b, "autostart"));
+            Bool(b, "notifyHighTemp"), Bool(b, "notifyFanStop"), theme, Bool(b, "autostart"), cpuShown);
+    }
+
+    /// <summary>Temperatura de agora em cada opção da CPU (para a pessoa comparar com o Armoury Crate).</summary>
+    object CpuOptions()
+    {
+        static double? R(float? v) => v is float f && !float.IsNaN(f) ? Math.Round(f, 1) : null;
+        return CpuChoice.All.Select(c =>
+        {
+            var (sensor, name) = _hw.ShownCpu(c);
+            return new { id = c, name, value = R(sensor?.Value) };
+        }).ToList();
     }
 
     // ================= Assistente de IA =================

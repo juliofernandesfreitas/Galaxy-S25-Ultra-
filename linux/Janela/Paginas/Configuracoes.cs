@@ -25,6 +25,8 @@ public sealed class PaginaConfiguracoes : Pagina
     static readonly int[] MinGrafico = { 1, 5, 10, 30, 60 };
     readonly ComboBox _intervalo = Hud.Combo(new[] { "0,25 s", "0,5 s", "1 s", "2 s", "3 s" }, 2, 120);
     readonly NumericUpDown _seguranca = Num(60, 100), _histerese = Num(2, 20);
+    static readonly string[] CpuIds = { "auto", "tctl", "ccd", "socket" };
+    readonly ComboBox _cpuMostrada = Hud.Combo(new[] { "Automático (igual ao Armoury)", "Tctl (ponto mais quente)", "CCD1 (chip dos núcleos)", "Soquete (sensor da placa)" }, 0, 260);
     readonly ComboBox _grafico = Hud.Combo(new[] { "1 min", "5 min", "10 min", "30 min", "60 min" }, 1, 120);
     readonly ToggleSwitch _avisoTemp = Hud.Toggle(true), _avisoFan = Hud.Toggle(true), _iniciar = Hud.Toggle(true, Hud.Lime);
     // Aparência
@@ -91,12 +93,14 @@ public sealed class PaginaConfiguracoes : Pagina
             Hud.Field("Ler os sensores a cada", _intervalo, "Mais rápido responde antes; mais devagar gasta menos processador"),
             Hud.Field("Segurança: todas em 100% acima de (°C)", _seguranca, "Vale para CPU e GPU, em qualquer perfil, mesmo pausado"),
             Hud.Field("Voltar ao normal quando cair (°C)", _histerese, "Quanto a temperatura precisa cair para a segurança soltar"),
+            Hud.Field("Temperatura da CPU na tela", _cpuMostrada, "A segurança e as curvas usam sempre o Tctl"),
             Hud.Field("Minutos no gráfico da aba Ventoinhas", _grafico),
             Hud.Field("Avisar quando esquentar demais", _avisoTemp, "Notificação na área de trabalho"),
             Hud.Field("Avisar quando uma ventoinha parar", _avisoFan),
             Hud.Field("Ligar o controle junto com o computador", _iniciar, "O serviço do systemd (centraldopc.service) fica habilitado")), Hud.Sky);
         _intervalo.SelectionChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["intervalMs"] = Intervalos[Math.Max(0, _intervalo.SelectedIndex)] }); };
         _seguranca.ValueChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["safetyTemp"] = (double)(_seguranca.Value ?? 85) }); };
+        _cpuMostrada.SelectionChanged += (_, _) => { if (!_loading && _cpuMostrada.SelectedIndex >= 0) Salvar(new JsonObject { ["cpuShown"] = CpuIds[_cpuMostrada.SelectedIndex] }); };
         _histerese.ValueChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["safetyHysteresis"] = (double)(_histerese.Value ?? 5) }); };
         _grafico.SelectionChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["chartMinutes"] = MinGrafico[Math.Max(0, _grafico.SelectedIndex)] }); };
         _avisoTemp.IsCheckedChanged += (_, _) => { if (!_loading) Salvar(new JsonObject { ["notifyHighTemp"] = _avisoTemp.IsChecked == true }); };
@@ -352,6 +356,7 @@ public sealed class PaginaConfiguracoes : Pagina
             _intervalo.SelectedIndex = Math.Max(0, Array.IndexOf(Intervalos, s.IntervalMs));
             _seguranca.Value = (decimal)s.SafetyTemp;
             _histerese.Value = (decimal)s.SafetyHysteresis;
+            _cpuMostrada.SelectedIndex = Math.Max(0, Array.IndexOf(CpuIds, s.CpuShown ?? "auto"));
             _grafico.SelectedIndex = Math.Max(0, Array.IndexOf(MinGrafico, s.ChartMinutes));
             _avisoTemp.IsChecked = s.NotifyHighTemp ?? true;
             _avisoFan.IsChecked = s.NotifyFanStop ?? true;

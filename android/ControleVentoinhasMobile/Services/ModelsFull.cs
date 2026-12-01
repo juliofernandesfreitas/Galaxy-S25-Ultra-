@@ -405,6 +405,16 @@ public class PcSettingsDto
     public string? AiName { get; set; }
     public bool? AiConfigured { get; set; }
     public bool? RestartNeeded { get; set; }
+    /// <summary>Temperatura da CPU mostrada (auto, tctl, ccd, socket). null = PC antigo, sem a opção.</summary>
+    public string? CpuShown { get; set; }
+    public List<CpuOptionDto>? CpuOptions { get; set; }
+}
+
+public class CpuOptionDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public double? Value { get; set; }
 }
 
 // ---------- Assistente de IA ----------

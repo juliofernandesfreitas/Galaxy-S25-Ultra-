@@ -375,6 +375,7 @@ sealed class ServiceHost : IRemoteHost
         if (c.IntervalMs is int iv && iv != _cfg.IntervalMs) { _cfg.IntervalMs = iv; plan = true; }
         if (c.SafetyTemp is float st && st != _cfg.SafetyTemp) { _cfg.SafetyTemp = st; plan = true; }
         if (c.SafetyHysteresis is float sh && sh != _cfg.SafetyHysteresis) { _cfg.SafetyHysteresis = sh; plan = true; }
+        if (c.CpuShown is string cs && cs != CpuChoice.Normalize(_cfg.CpuShown)) { _cfg.CpuShown = cs; plan = true; }
         if (c.ChartMinutes is int cm && cm != _cfg.ChartMinutes) { _cfg.ChartMinutes = cm; save = true; }
         if (c.NotifyHighTemp is bool nh) { _cfg.NotifyHighTemp = nh; save = true; }
         if (c.NotifyFanStop is bool ns) { _cfg.NotifyFanStop = ns; save = true; }

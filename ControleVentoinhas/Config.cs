@@ -202,6 +202,8 @@ public class AppConfig
     public int IntervalMs { get; set; } = 1000;
     public float SafetyTemp { get; set; } = 85;
     public float SafetyHysteresis { get; set; } = 5;
+    /// <summary>Temperatura da CPU mostrada na tela (<see cref="CpuChoice"/>). A segurança e as curvas usam sempre o Tctl.</summary>
+    public string CpuShown { get; set; } = CpuChoice.Auto;
     public TrayIconMode TrayIcon { get; set; } = TrayIconMode.TemperaturaCpu;
     public bool NotifyHighTemp { get; set; } = true;
     public bool NotifyFanStop { get; set; } = true;
@@ -522,4 +524,22 @@ public class DatalogPrefs
     public List<string> Apps { get; set; } = new();
     /// <summary>Quantas sessões guardar (as mais antigas são apagadas).</summary>
     public int Keep { get; set; } = 40;
+}
+
+/// <summary>Qual temperatura do processador aparece na tela.</summary>
+public static class CpuChoice
+{
+    /// <summary>Automático: o soquete (igual ao "CPU" do Armoury Crate da ASUS); sem ele, o Tctl.</summary>
+    public const string Auto = "auto";
+    /// <summary>Tctl: o ponto mais quente do processador (o "CPU Package" do Armoury).</summary>
+    public const string Tctl = "tctl";
+    /// <summary>CCD1 (Tdie): o chip dos núcleos.</summary>
+    public const string Ccd = "ccd";
+    /// <summary>Sensor da placa-mãe embaixo do processador.</summary>
+    public const string Socket = "socket";
+
+    public static readonly string[] All = { Auto, Tctl, Ccd, Socket };
+    public static readonly string[] Names = { "Automático (igual ao Armoury)", "Tctl (ponto mais quente)", "CCD1 (chip dos núcleos)", "Soquete (sensor da placa)" };
+
+    public static string Normalize(string? v) => v is not null && Array.IndexOf(All, v.ToLowerInvariant()) is int i and >= 0 ? All[i] : Auto;
 }

@@ -78,7 +78,7 @@ public partial class MainForm : Form, IRemoteHost
     static readonly int[] Intervals = { 250, 500, 1000, 2000, 3000 };
     static readonly int[] ChartWindows = { 1, 5, 10, 30, 60 };
     Segmented? _chartWin;
-    ComboBox? _setInterval, _setTheme;
+    ComboBox? _setInterval, _setTheme, _setCpuShown;
     NumericUpDown? _setSafety, _setHyst;
     CheckBox? _setHot, _setStop, _setAuto;
     /// <summary>Mudança feita pelo celular: os eventos dos campos não gravam de novo nem perguntam nada.</summary>
@@ -981,6 +981,15 @@ public partial class MainForm : Form, IRemoteHost
         _setHyst = hyst;
         hyst.ValueChanged += (_, _) => { if (_remoteSync) return; _cfg.SafetyHysteresis = (float)hyst.Value; ConfigChanged(); };
         RowOf(t3, "Voltar ao normal quando cair", hyst, "°C abaixo do limite");
+        var cpuShown = Combo(CpuChoice.Names, Array.IndexOf(CpuChoice.All, CpuChoice.Normalize(_cfg.CpuShown)));
+        cpuShown.Width = 250;
+        _setCpuShown = cpuShown;
+        cpuShown.SelectedIndexChanged += (_, _) =>
+        {
+            if (_remoteSync || cpuShown.SelectedIndex < 0) return;
+            _cfg.CpuShown = CpuChoice.All[cpuShown.SelectedIndex]; ConfigChanged();
+        };
+        RowOf(t3, "Temperatura da CPU na tela", cpuShown, "a segurança e as curvas usam sempre o Tctl");
 
         var t4 = t3;
         var nHot = Check("Avisar quando a CPU ou a GPU passar do limite", _cfg.NotifyHighTemp);
@@ -1236,7 +1245,7 @@ public partial class MainForm : Form, IRemoteHost
 
     void UpdateTrayIcon(HardwareSnapshot snap)
     {
-        float? cpu = snap.Cpu, gpu = snap.Gpu;
+        float? cpu = snap.CpuDisplay, gpu = snap.Gpu;
         float? v = _cfg.TrayIcon switch
         {
             TrayIconMode.TemperaturaCpu => cpu,
@@ -1324,7 +1333,7 @@ public partial class MainForm : Form, IRemoteHost
     /// <summary>Mostra uma leitura na tela. Não toca no hardware (isso é feito na thread de hardware).</summary>
     void RefreshUi(HardwareSnapshot snap, bool pushHistory)
     {
-        float? c = snap.Cpu, g = snap.Gpu;
+        float? c = snap.CpuDisplay, g = snap.Gpu;
         var chartTemps = ChartTemps();
 
         if (pushHistory)
@@ -1364,7 +1373,7 @@ public partial class MainForm : Form, IRemoteHost
         foreach (var t in _hw.Temps)
             if (t.Sensor != null && SensorNames.IsBoard(t.Sensor.Hardware) && !_cfg.SensorHidden(t.Id)
                 && snap.Temps.TryGetValue(t.Id, out var bv) && bv is float v && !float.IsNaN(v) && v > 0 && (board == null || v > board)) { board = v; boardSub = ShortName(t.Label); }
-        _gCpu.SetSub("Tctl"); _gGpu.SetSub("Núcleo");
+        _gCpu.SetSub(snap.CpuShownName); _gGpu.SetSub("Núcleo");
         _gBoard.Value = board; _gBoard.Caption = boardName; _gBoard.SetSub(boardSub);
         string sys = string.IsNullOrEmpty(_hw.BoardName) ? "PAINEL TÉRMICO" : _hw.BoardName.ToUpperInvariant();
         if (_sysLine != sys) { _sysLine = sys; _top.Invalidate(); }
@@ -1538,6 +1547,11 @@ public partial class MainForm : Form, IRemoteHost
             {
                 _cfg.SafetyTemp = st; plan = true;
                 if (_setSafety != null) _setSafety.Value = Math.Clamp((decimal)st, _setSafety.Minimum, _setSafety.Maximum);
+            }
+            if (c.CpuShown is string cs && cs != CpuChoice.Normalize(_cfg.CpuShown))
+            {
+                _cfg.CpuShown = cs; plan = true;
+                if (_setCpuShown != null) _setCpuShown.SelectedIndex = Array.IndexOf(CpuChoice.All, cs);
             }
             if (c.SafetyHysteresis is float sh && sh != _cfg.SafetyHysteresis)
             {
