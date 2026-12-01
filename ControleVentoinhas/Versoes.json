@@ -1,0 +1,403 @@
+{
+  "_leia": "Histórico de versões mostrado em Configurações › Versões (PC) e Mais › Versões (celular). A cada versão nova, ponha a entrada no TOPO do produto. Listas: novo, mudou, corrigido. Datas no horário de Brasília.",
+  "produtos": [
+    {
+      "id": "pc",
+      "nome": "Programa do PC",
+      "sub": "Central do PC no Windows e no Linux",
+      "versoes": [
+        {
+          "v": "3.23.0", "data": "2026-12-01", "titulo": "Histórico de versões",
+          "novo": [
+            "Aba Versões: todas as versões do programa, do aplicativo e do relógio, com o que entrou, o que mudou e o que foi corrigido em cada uma.",
+            "A versão que está instalada aparece marcada, e a lista se atualiza pela internet quando sai versão nova."
+          ]
+        },
+        {
+          "v": "3.20.0", "data": "2026-12-01", "titulo": "Leva o aplicativo 2.19.0",
+          "mudou": ["O programa passa a entregar o aplicativo 2.19.0 (um ícone só) para o celular que atualiza pelo PC."]
+        },
+        {
+          "v": "3.19.0", "data": "2026-12-01", "titulo": "Energia do Windows e do Linux somadas",
+          "novo": [
+            "Quem usa Windows e Linux no mesmo PC vê o gasto de energia dos dois somado: mês, hoje, 30 dias, previsão e gasto por jogo.",
+            "A conta do mês mostra quanto foi no Linux e quanto foi no Windows."
+          ],
+          "mudou": ["O celular leva sozinho o gasto de um sistema para o outro quando conecta."]
+        },
+        {
+          "v": "3.18.0", "data": "2026-12-01", "titulo": "Linha do tempo de eventos",
+          "novo": [
+            "Aba Linha do tempo: o PC anota o que aconteceu de diferente (calor, subida rápida, ventoinha parada, queda de FPS, engasgos, travamentos, tela azul, desligou sem avisar, erros do driver de vídeo).",
+            "Cada evento mostra as leituras daquele instante, um pedaço do gráfico e os programas que mais pesavam.",
+            "Marcas clicáveis nos Gráficos levam ao evento."
+          ]
+        },
+        {
+          "v": "3.17.0", "data": "2026-12-01", "titulo": "Celular fora de casa pelo Tailscale",
+          "novo": [
+            "O celular controla o PC pelos dados móveis ou de outro Wi‑Fi, pelo Tailscale, sem abrir porta no roteador.",
+            "Chave \"Também fora de casa\" em Configurações › Celular, com o passo a passo."
+          ],
+          "mudou": ["Respostas comprimidas: cerca de 20 vezes menos dados para o celular."]
+        },
+        {
+          "v": "3.15.0", "data": "2026-12-01", "titulo": "Processos e comandos de voz",
+          "novo": [
+            "O celular vê o que está pesando no PC (CPU, memória e disco) e pode fechar um programa.",
+            "Partes do Windows, do Linux e a própria Central ficam protegidas."
+          ]
+        },
+        {
+          "v": "3.14.0", "data": "2026-12-01", "titulo": "Clima de Santa Luzia",
+          "novo": [
+            "O programa busca a temperatura lá fora a cada 15 minutos.",
+            "Em dia quente as curvas das ventoinhas sobem um pouco (padrão: a partir de 28 °C, até +15%).",
+            "Configurações › Clima lá fora para ligar, desligar e ajustar."
+          ]
+        },
+        {
+          "v": "3.12.0", "data": "2026-12-01", "titulo": "Luzes RGB da placa-mãe",
+          "novo": [
+            "Aba RGB: cor fixa, respirando, temperatura, onda, apagado ou livre, pelo OpenRGB.",
+            "Pisca em vermelho com aviso de calor ou ventoinha parada, e apaga à noite num horário.",
+            "O gabinete desenhado no programa e no celular fica com as cores de verdade das luzes."
+          ]
+        },
+        {
+          "v": "3.11.0", "data": "2026-11-30", "titulo": "Parear uma vez por sistema",
+          "novo": ["Cada instalação (Windows e Linux) tem uma identidade fixa, e o celular guarda um pareamento para cada uma."],
+          "corrigido": [
+            "Ligar o Windows depois do Linux (ou o contrário) não pede mais o QR code de novo.",
+            "O pareamento é gravado na hora e não se perde se o PC reiniciar logo em seguida.",
+            "O servidor do celular tenta abrir a porta de novo sozinho se ela estiver ocupada."
+          ]
+        },
+        {
+          "v": "3.10.0", "data": "2026-11-30", "titulo": "No ritmo do monitor de 75 Hz",
+          "novo": ["Configurações › Sobre mostra o Hz da tela e quanto de cada quadro o gabinete usa."],
+          "mudou": [
+            "Animações presas ao monitor de 75 Hz, sem desperdiçar quadros.",
+            "Compilado para o Ryzen (AVX2) e o gabinete 3D usando os 8 núcleos.",
+            "O desenho pausa quando um jogo ou vídeo cobre a janela inteira.",
+            "No Linux, a tela cheia ficou igual à do Windows."
+          ]
+        },
+        {
+          "v": "3.9.0", "data": "2026-11-30", "titulo": "Central do PC para Linux",
+          "novo": [
+            "Versão Linux com o mesmo visual e as mesmas abas (menos FPS dos jogos e Overclock).",
+            "Pacotes .deb e AppImage, com atualização automática.",
+            "O celular conecta no Linux do mesmo jeito que no Windows."
+          ]
+        },
+        {
+          "v": "3.8.0", "data": "2026-11-30", "titulo": "Gabinete 3D rápido e estilos do ar",
+          "novo": [
+            "4 estilos do ar: Fumaça, Feixes de luz, Fios de corrente e Quente e frio.",
+            "Chaves para esconder os nomes das peças e o RPM das ventoinhas."
+          ],
+          "mudou": ["A simulação do ar roda à parte e não trava mais a tela."]
+        },
+        {
+          "v": "3.7.0", "data": "2026-11-30", "titulo": "Gabinete em 3D",
+          "novo": [
+            "Aba Gabinete em 3D com as peças do gabinete Hayom e a física do ar (fumaça de túnel de vento).",
+            "Camadas juntas: fluxo de ar, mapa térmico, pressão e CFM."
+          ],
+          "corrigido": ["O programa não fica mais atualizando para a 3.6.0 sem parar."]
+        },
+        {
+          "v": "3.6.0", "data": "2026-11-29", "titulo": "Fluxo de ar do gabinete",
+          "novo": [
+            "4 visões do gabinete: Fluxo de ar, Mapa térmico, Pressão e CFM.",
+            "Cálculo da pressão dentro do gabinete, do CFM de cada ventoinha e do ar que entra sem filtro."
+          ],
+          "mudou": ["O gabinete é desenhado com as ventoinhas no lugar de verdade."]
+        },
+        {
+          "v": "3.5.5", "data": "2026-11-29", "titulo": "Atualização sem erro 403",
+          "corrigido": ["A atualização não para mais no erro 403 do GitHub: procura a versão nova pela página de Releases."]
+        },
+        {
+          "v": "3.5.4", "data": "2026-11-29", "titulo": "Correções do vídeo",
+          "corrigido": [
+            "Picos falsos de RPM (como 18.692) são ignorados.",
+            "Manual não deixa menos de 20% (a ventoinha parava).",
+            "Títulos com \"&\" voltam a aparecer em Configurações.",
+            "Sensores Auxiliar parados somem sozinhos.",
+            "Sem rosa: GPU em verde-limão e vermelho mais puro.",
+            "A última hora dos gráficos fica guardada ao reiniciar."
+          ]
+        },
+        {
+          "v": "3.5.3", "data": "2026-11-29", "titulo": "Reabre sozinho depois de atualizar",
+          "corrigido": ["Depois de atualizar o programa reabre sozinho e avisa \"Agora na versão X\"."]
+        },
+        {
+          "v": "3.5.2", "data": "2026-11-29", "titulo": "Ventoinhas em tela grande",
+          "mudou": ["Na tela cheia a aba Ventoinhas fica menos gigante e o gabinete não é mais cortado."]
+        },
+        {
+          "v": "3.5.1", "data": "2026-11-29", "titulo": "Perfis e ligar/desligar pelo celular",
+          "novo": [
+            "Perfis: criar, renomear, apagar e troca automática quando um jogo abre e à noite.",
+            "Suspender, bloquear, reiniciar e desligar pelo celular, com aviso de 30 s no PC.",
+            "Desligar todo dia num horário ou quando o download terminar."
+          ]
+        },
+        {
+          "v": "3.5.0", "data": "2026-11-29", "titulo": "Tudo do PC no celular, instalador e atualização",
+          "novo": [
+            "O celular passa a ter tudo do PC: energia, gráficos, sessões, sensores, curvas, overclock, configurações e IA.",
+            "Saúde do SSD (vida útil e total gravado) na aba Sensores.",
+            "FPS dos jogos no modo jogo.",
+            "Instalador de verdade (Arquivos de Programas e atalhos) e atualização automática pela internet."
+          ]
+        },
+        {
+          "v": "3.4.0", "data": "2026-11-29", "titulo": "Sensores novos e PDF da sessão",
+          "novo": [
+            "Tarifa de energia por estado e bandeira da ANEEL automática.",
+            "Relatório da sessão de jogo em PDF."
+          ],
+          "mudou": [
+            "Aba Sensores com cartões, barras coloridas e chaves (\"No gráfico\" amarela e \"Avisar\" verde).",
+            "Aba Ventoinhas maior."
+          ]
+        },
+        {
+          "v": "3.3.0", "data": "2026-11-29", "titulo": "Aba Energia",
+          "novo": [
+            "Consumo do PC (estimado), conta do mês em R$, previsão e meta.",
+            "Gasto de energia em cada sessão de jogo e dicas para economizar."
+          ]
+        },
+        {
+          "v": "3.2.2", "data": "2026-11-29", "titulo": "Animações fluidas",
+          "mudou": ["Ventoinhas girando suave, medidores e gráficos deslizando entre leituras e leitura a cada 0,25 s (opcional)."]
+        },
+        {
+          "v": "3.2.1", "data": "2026-11-29", "titulo": "Distribuição do CyberHUD",
+          "mudou": ["Conteúdo centralizado, gráfico de 60 s e carga vs dissipação na aba Ventoinhas, Configurações em duas colunas."]
+        },
+        {
+          "v": "3.2.0", "data": "2026-11-29", "titulo": "Visual CyberHUD",
+          "novo": ["Visual CyberHUD: fundo quadriculado, telemetria e gabinete ao vivo, matriz do modo manual e curva com faixas."]
+        },
+        {
+          "v": "3.1.3", "data": "2026-11-29", "titulo": "Medidor da placa",
+          "corrigido": ["O medidor PLACA e o gráfico de RPM se atualizam quando o RPM da placa-mãe aparece."]
+        },
+        {
+          "v": "3.1.2", "data": "2026-11-29", "titulo": "RPM da placa-mãe",
+          "corrigido": ["Acha o sensor de RPM da placa-mãe que aparece depois de abrir."]
+        },
+        {
+          "v": "3.1.1", "data": "2026-11-29", "titulo": "Foto das abas",
+          "novo": ["Botão e tecla F12 para salvar a imagem de todas as abas."],
+          "corrigido": ["O menu lateral rola em vez de ficar por cima."]
+        },
+        {
+          "v": "3.1.0", "data": "2026-11-29", "titulo": "Visual no padrão do layout",
+          "mudou": ["Paleta grafite, menu com ícones coloridos e um cartão só com os três medidores."]
+        },
+        {
+          "v": "3.0.0", "data": "2026-11-29", "titulo": "Visual colorido",
+          "novo": ["Cores por ventoinha, por modo e por componente, medidores do verde ao vermelho."],
+          "mudou": ["Sai o rosa e o roxo do visual."]
+        },
+        {
+          "v": "2.9", "data": "2026-11-29", "titulo": "Central do PC",
+          "novo": [
+            "O programa passa a se chamar Central do PC.",
+            "Overclock da placa de vídeo guiado por IA, com teste de estabilidade e volta automática.",
+            "Assistente de IA: Gemini, Claude ou IA local.",
+            "Aba Sessões: grava os jogos e analisa no fim.",
+            "Temperatura do SSD, modo 0 RPM, suavização e calibração das ventoinhas.",
+            "Servidor para o celular e pareamento por QR code."
+          ],
+          "mudou": ["Sensores lidos numa linha própria: o programa ficou mais leve."]
+        },
+        {
+          "v": "2.0", "data": "2026-11-29", "titulo": "Controle de Ventoinhas",
+          "novo": ["Versão original: controle das ventoinhas da placa-mãe e da placa de vídeo, modos Auto, Manual e Curva, perfis e segurança de 85 °C."]
+        }
+      ]
+    },
+    {
+      "id": "app",
+      "nome": "Aplicativo",
+      "sub": "Central do PC no celular",
+      "versoes": [
+        {
+          "v": "2.22.0", "data": "2026-12-01", "titulo": "Histórico de versões",
+          "novo": [
+            "Mais › Versões: todas as versões do aplicativo, do programa do PC e do relógio, com o que entrou, mudou e foi corrigido.",
+            "A versão instalada aparece marcada, e a lista se atualiza pela internet quando sai versão nova."
+          ]
+        },
+        {
+          "v": "2.19.0", "data": "2026-12-01", "titulo": "Um ícone só",
+          "mudou": [
+            "Volta a ter um ícone só na tela de apps (saíram \"Central Voz\" e \"Central Modo Jogo\").",
+            "Voz pelos atalhos do ícone: \"Comando de voz\" e \"Jogar no PC\"."
+          ]
+        },
+        {
+          "v": "2.18.0", "data": "2026-12-01", "titulo": "Energia do Windows e do Linux",
+          "novo": ["Linhas \"No Windows (mês)\" e \"No Linux (mês)\" na Energia; o celular leva o gasto de um sistema para o outro."]
+        },
+        {
+          "v": "2.17.0", "data": "2026-12-01", "titulo": "Linha do tempo",
+          "novo": [
+            "Menu › Linha do tempo: calor, quedas de FPS, travamentos e erros do PC, com o detalhe de cada evento.",
+            "Marcas nos Gráficos: tocar abre o evento."
+          ]
+        },
+        {
+          "v": "2.16.0", "data": "2026-12-01", "titulo": "Fora de casa",
+          "novo": [
+            "Controla o PC pelos dados móveis com o Tailscale e volta para o Wi‑Fi ao chegar em casa.",
+            "Tela Menu › Fora de casa com o passo a passo."
+          ],
+          "mudou": ["A atualização do app nunca baixa pelos dados móveis."]
+        },
+        {
+          "v": "2.14.0", "data": "2026-12-01", "titulo": "Processos e comandos de voz",
+          "novo": [
+            "Tela Processos: o que pesa no PC, com Fechar ou Forçar.",
+            "Comandos de voz: \"modo jogo\", \"como está o PC\", \"fechar o Chrome\", perfis, desligar e outros."
+          ]
+        },
+        {
+          "v": "2.13.0", "data": "2026-12-01", "titulo": "Clima lá fora",
+          "novo": ["Temperatura de Santa Luzia no Painel e ajustes do reforço das curvas em Configurações."]
+        },
+        {
+          "v": "2.11.0", "data": "2026-11-30", "titulo": "Luzes RGB",
+          "novo": [
+            "Mais › Luzes RGB: efeito, cor, brilho, velocidade e aparelhos.",
+            "O gabinete do Painel fica com as cores de verdade das luzes."
+          ]
+        },
+        {
+          "v": "2.10.0", "data": "2026-11-30", "titulo": "Reconexão sozinha",
+          "novo": ["Troca sozinha entre o Windows e o Linux do mesmo PC, cada um pareado uma vez."],
+          "corrigido": [
+            "Não pede mais o QR code de novo ao trocar de sistema.",
+            "Acha o PC se o endereço dele mudar e reconecta sozinho quando o Wi‑Fi volta.",
+            "Mensagens de erro claras no lugar do texto técnico."
+          ]
+        },
+        {
+          "v": "2.9.0", "data": "2026-11-30", "titulo": "Preto puro e zoom",
+          "novo": [
+            "Preto puro (AMOLED), zoom por pinça nos gráficos e vibração própria para cada alerta.",
+            "Widget grande com CPU e GPU na última hora."
+          ]
+        },
+        {
+          "v": "2.8.0", "data": "2026-11-30", "titulo": "Ar do gabinete na placa de vídeo",
+          "mudou": ["O ar do Gabinete 3D é montado pela placa de vídeo do celular, com mais resolução."]
+        },
+        {
+          "v": "2.7.0", "data": "2026-11-30", "titulo": "Now Bar e tela cheia",
+          "novo": [
+            "Temperaturas na Now Bar (One UI 8).",
+            "Gabinete 3D e Gráficos em tela cheia com o celular deitado.",
+            "Atalhos dos perfis no ícone do app."
+          ],
+          "mudou": ["Wi‑Fi de baixa latência com o app aberto."]
+        },
+        {
+          "v": "2.6.0", "data": "2026-11-30", "titulo": "O máximo do S25 Ultra",
+          "mudou": [
+            "Abre na hora com as últimas leituras enquanto conecta.",
+            "Cores Display P3, vibração nos botões e menos bateria em segundo plano."
+          ],
+          "novo": ["Relatório de erro oferecido na próxima abertura."]
+        },
+        {
+          "v": "2.5.1", "data": "2026-11-30", "titulo": "O app inteiro a 120 Hz",
+          "mudou": ["Gráficos, medidores, curva e menu desenhados direto no Android, a 120 Hz, e o app já sai compilado (abre cada tela mais rápido)."]
+        },
+        {
+          "v": "2.5.0", "data": "2026-11-30", "titulo": "Estilos do ar",
+          "novo": ["Estilos do ar e chaves Nomes e RPM na tela Gabinete."],
+          "mudou": ["Gabinete 3D a 120 Hz sem travar."]
+        },
+        {
+          "v": "2.4.1", "data": "2026-11-30", "titulo": "Animações a 120 Hz",
+          "corrigido": ["As animações rodavam a 30 fps; agora seguem a tela de 120 Hz."]
+        },
+        {
+          "v": "2.4.0", "data": "2026-11-30", "titulo": "Gabinete 3D",
+          "novo": ["Tela Gabinete com o mesmo 3D e a mesma física do PC: girar com o dedo e tocar numa peça mostra os dados dela."]
+        },
+        {
+          "v": "2.3.0", "data": "2026-11-29", "titulo": "Fluxo de ar",
+          "novo": ["Botões Fluxo de ar, Mapa térmico, Pressão e CFM no desenho do gabinete."]
+        },
+        {
+          "v": "2.2.2", "data": "2026-11-29", "titulo": "Gráficos em cada ventoinha",
+          "novo": ["Cada ventoinha mostra o RPM e a temperatura dos últimos 10 minutos."],
+          "corrigido": ["Sem o espaço vazio enorme nos modos Auto e Manual."]
+        },
+        {
+          "v": "2.2.1", "data": "2026-11-29", "titulo": "Atualização mais firme",
+          "corrigido": ["A atualização não depende mais da API do GitHub nem do PC."]
+        },
+        {
+          "v": "2.2.0", "data": "2026-11-29", "titulo": "Menu lateral",
+          "novo": [
+            "Menu lateral com troca rápida de perfil.",
+            "Telas Desempenho, Discos, Perfis, Alertas (com o app fechado), Ligar e desligar o PC e PCs pareados.",
+            "Ligar o PC pela rede (Wake-on-LAN)."
+          ]
+        },
+        {
+          "v": "2.1.2", "data": "2026-11-29", "titulo": "Atualização pela nuvem",
+          "novo": ["O app se atualiza sozinho pela internet, com o PC ligado ou não."]
+        },
+        {
+          "v": "2.1.1", "data": "2026-11-29", "titulo": "Fonte grande",
+          "corrigido": ["Títulos e números não quebram mais com a fonte do celular grande; gabinete maior."]
+        },
+        {
+          "v": "2.1.0", "data": "2026-11-29", "titulo": "Tudo do PC no celular",
+          "novo": [
+            "Abas Painel, Sensores, Ventoinhas, Energia e Mais.",
+            "Editor de curva por toque, Gráficos, Sessões, Overclock, Assistente de IA e Configurações do PC."
+          ]
+        },
+        {
+          "v": "2.0.0", "data": "2026-11-29", "titulo": "Visual CyberHUD",
+          "novo": [
+            "Visual igual ao do PC, sem rosa nem roxo.",
+            "Modo jogo com FPS e medidores, widget na tela inicial e troca rápida de perfil."
+          ]
+        },
+        {
+          "v": "1.1.0", "data": "2026-11-29", "titulo": "QR code",
+          "novo": ["Parear lendo o QR code do PC, também pela câmera do celular."]
+        },
+        {
+          "v": "1.0.0", "data": "2026-11-29", "titulo": "Primeira versão",
+          "novo": ["Conecta ao PC pelo Wi‑Fi, mostra CPU, GPU e temperaturas, troca perfis e muda o modo de cada ventoinha."]
+        }
+      ]
+    },
+    {
+      "id": "relogio",
+      "nome": "Relógio",
+      "sub": "Central do PC no Galaxy Watch",
+      "versoes": [
+        {
+          "v": "1.0.0", "data": "2026-11-30", "titulo": "Primeira versão",
+          "novo": ["Temperaturas, troca de perfis, ligar (pela rede), suspender, reiniciar e desligar o PC pelo relógio."]
+        }
+      ]
+    }
+  ]
+}

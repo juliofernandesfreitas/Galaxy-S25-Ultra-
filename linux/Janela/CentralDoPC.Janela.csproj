@@ -54,6 +54,9 @@
     <Compile Include="../../ControleVentoinhas/CaseFluid.cs" Link="Comum/CaseFluid.cs" />
     <Compile Include="../../ControleVentoinhas/TimelineModel.cs" Link="Comum/TimelineModel.cs" />
     <Compile Include="../../ControleVentoinhas/TimelineDraw.cs" Link="Comum/TimelineDraw.cs" />
+    <Compile Include="../../ControleVentoinhas/VersionHistory.cs" Link="Comum/VersionHistory.cs" />
+    <Compile Include="../../ControleVentoinhas/VersionsDraw.cs" Link="Comum/VersionsDraw.cs" />
+    <EmbeddedResource Include="../../ControleVentoinhas/Versoes.json" LogicalName="Versoes.json" Link="Comum/Versoes.json" />
   </ItemGroup>
 
   <ItemGroup>
