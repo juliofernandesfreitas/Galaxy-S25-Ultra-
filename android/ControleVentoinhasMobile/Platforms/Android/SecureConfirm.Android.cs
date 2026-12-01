@@ -10,7 +10,7 @@ public static partial class SecureConfirm
     static partial void PlatformAsk(string title, string subtitle, TaskCompletionSource<bool> done, ref bool handled)
     {
         handled = true;
-        if (!OperatingSystem.IsAndroidVersionAtLeast(28)) { done.TrySetResult(true); return; }
+        if (!OperatingSystem.IsAndroidVersionAtLeast(29)) { done.TrySetResult(true); return; } // Android 9 ou mais antigo: sem PIN no BiometricPrompt
         Context ctx = Platform.CurrentActivity ?? (Context)Android.App.Application.Context;
         var km = (KeyguardManager?)ctx.GetSystemService(Context.KeyguardService);
         if (km?.IsDeviceSecure != true) { done.TrySetResult(true); return; } // sem bloqueio de tela: nada a pedir
