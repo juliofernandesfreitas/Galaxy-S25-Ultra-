@@ -231,6 +231,14 @@ public sealed class HardwareService : IDisposable
     public HardwareSnapshot Latest => _latest;
 
     /// <summary>Quando true, todas as ventoinhas ficam com a BIOS (programa só monitora).</summary>
+    /// <summary>Reforço do clima (pontos de %) somado às curvas nos dias quentes. Vem do <see cref="ClimaService"/>.</summary>
+    public float ClimateBoost
+    {
+        get => _climateBoost;
+        set => _climateBoost = float.IsFinite(value) ? Math.Clamp(value, 0, ClimaService.MaxBoostLimit) : 0;
+    }
+    volatile float _climateBoost;
+
     public bool Paused
     {
         get => _paused;
@@ -798,9 +806,10 @@ public sealed class HardwareService : IDisposable
                 }
                 else
                 {
-                    target = best;
+                    float boost = _climateBoost;
+                    target = boost > 0 ? Math.Min(100, best + boost) : best;
                     string who = st.ExtraCurves.Count > 0 ? ShortLabel(bestLabel!) + " " : "";
-                    status = $"Curva · {who}{bestTemp:0} °C" + (missing ? " · sensor faltando" : "");
+                    status = $"Curva · {who}{bestTemp:0} °C" + (boost > 0 ? $" · clima +{boost:0}%" : "") + (missing ? " · sensor faltando" : "");
                 }
                 break;
             default:

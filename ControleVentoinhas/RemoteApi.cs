@@ -77,6 +77,20 @@ public sealed partial class RemoteServer
             flags = TariffTable.Flags.Select(f => new { id = f.Id, name = f.Name, kwh = f.Kwh }),
         }));
 
+        // ---------- Clima lá fora ----------
+        app.MapGet("/api/clima", () => Api(async () => Ok(await OnUi(() => _host.Clima.ToDto()))));
+        app.MapPost("/api/clima", (HttpRequest req) => Api(async () =>
+        {
+            var b = await Body(req);
+            return Ok(await OnUi(() => { ClimaSettings(b); return _host.Clima.ToDto(); }));
+        }));
+        app.MapPost("/api/clima/refresh", () => Api(async () => Accepted(await OnUi(() =>
+        {
+            if (!_cfg.Clima.Enabled) throw Conflict("Ligue o clima primeiro.");
+            _host.Clima.RefreshNow();
+            return _host.Clima.ToDto();
+        }))));
+
         // ---------- Gráficos ----------
         app.MapGet("/api/history", (HttpRequest req) => Api(async () =>
         {
@@ -406,6 +420,21 @@ public sealed partial class RemoteServer
                 restWatts = p.RestWatts, psuEfficiency = p.PsuEfficiency, monitorWatts = p.MonitorWatts, cpuMaxWatts = p.CpuMaxWatts, gpuMaxWatts = p.GpuMaxWatts,
             },
         };
+    }
+
+    void ClimaSettings(JsonElement b)
+    {
+        // Valida tudo antes de mudar qualquer coisa
+        bool? enabled = Bool(b, "enabled");
+        bool? adjust = Bool(b, "adjustCurves");
+        float? threshold = Num(b, "threshold", ClimaService.MinThreshold, ClimaService.MaxThreshold);
+        float? maxBoost = Num(b, "maxBoost", 0, ClimaService.MaxBoostLimit);
+        var p = _cfg.Clima;
+        if (enabled is bool e) p.Enabled = e;
+        if (adjust is bool a) p.AdjustCurves = a;
+        if (threshold is float t) p.Threshold = MathF.Round(t);
+        if (maxBoost is float m) p.MaxBoost = MathF.Round(m);
+        _host.ClimaChanged();
     }
 
     void EnergySettings(JsonElement b)

@@ -155,7 +155,7 @@ ignorado, porque a tarifa é calculada); `flag` só vale com `flagAuto: false`. 
 `POST /api/energy/flag/check` devolve `409` sem estado escolhido. Os `202` já trazem a Energia (com `flagBusy`/`aiBusy`).
 Tudo é estimativa (só CPU e GPU vêm de sensores).
 
-#### Windows + Linux no mesmo PC (3.13+)
+#### Windows + Linux no mesmo PC (3.16+)
 
 | Rota | Corpo | Resposta |
 |---|---|---|
@@ -401,6 +401,24 @@ Para ativar um perfil continua `POST /api/profile {"name":"..."}`.
 - `afterIdleNetwork`: desliga quando a internet ficar parada (menos de 150 KB/s recebidos) por 10 minutos seguidos.
   Vale uma vez só e não fica salvo (desliga sozinho depois de disparar ou se o programa reiniciar). Enquanto está
   ligado, `network` traz `{"downKBps":12.3,"idleSec":300}` (`downKBps` é `null` até a primeira medida, uns 20 s).
+
+## Clima lá fora (versão 3.14.0)
+
+O PC busca a temperatura de fora no Open-Meteo (grátis, sem chave) a cada 15 min (5 min depois de um erro),
+para a cidade em `Clima` do config.json (padrão Santa Luzia/MG). Nos dias quentes as curvas sobem: reforço =
+`maxBoost × (temp − threshold) / 8`, de 0 até o máximo, arredondado, só no modo Curva, sem passar de 100% nem do
+máximo de cada ventoinha. Leitura com mais de 3 h não conta. O status traz `clima` (mesmo formato abaixo; null em PC antigo)
+e o `status` de cada ventoinha ganha `· clima +N%`.
+
+| Método | Rota | Corpo | Resposta |
+|---|---|---|---|
+| GET | `/api/clima` | — | `ClimaDto` |
+| POST | `/api/clima` | `{"enabled"?, "adjustCurves"?, "threshold"? (18–40), "maxBoost"? (0–30)}` | `ClimaDto` (400 fora da faixa) |
+| POST | `/api/clima/refresh` | — | 202 `ClimaDto` (409 com o clima desligado) |
+
+`ClimaDto`: `{enabled, adjustCurves, threshold, maxBoost, city, temp?, apparent?, humidity?, code? (WMO), description?,
+isDay?, todayMax?, todayMin?, when?, boost, hot, error?}`. `boost` = pontos de % somados agora; `hot` = a máxima de hoje
+passa do limite.
 
 ## Luzes RGB (versão 3.12.0)
 
