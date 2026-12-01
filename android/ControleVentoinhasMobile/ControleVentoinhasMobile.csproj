@@ -12,8 +12,8 @@
 
 		<ApplicationTitle>Central do PC</ApplicationTitle>
 		<ApplicationId>com.juliofreitas.controleventoinhas</ApplicationId>
-		<ApplicationDisplayVersion>2.9.0</ApplicationDisplayVersion>
-		<ApplicationVersion>18</ApplicationVersion>
+		<ApplicationDisplayVersion>2.10.0</ApplicationDisplayVersion>
+		<ApplicationVersion>19</ApplicationVersion>
 
 		<SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
 
@@ -42,6 +42,7 @@
 	<ItemGroup>
 		<Compile Include="..\..\ControleVentoinhas\Airflow.cs" Link="Shared\Airflow.cs" />
 		<Compile Include="..\..\ControleVentoinhas\ChassisScene.cs" Link="Shared\ChassisScene.cs" />
+		<Compile Include="..\..\ControleVentoinhas\RgbLook.cs" Link="Shared\RgbLook.cs" />
 		<Compile Include="..\..\ControleVentoinhas\ChassisScene3D.cs" Link="Shared\ChassisScene3D.cs" />
 		<Compile Include="..\..\ControleVentoinhas\CaseFluid.cs" Link="Shared\CaseFluid.cs" />
 		<Compile Include="..\..\ControleVentoinhas\AirRaster.cs" Link="Shared\AirRaster.cs" />

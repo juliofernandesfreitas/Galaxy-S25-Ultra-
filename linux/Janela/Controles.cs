@@ -51,7 +51,7 @@ public sealed class Icone : Control
     public enum Tipo
     {
         Nenhum, Ventoinha, Grafico, Termo, Engrenagem, Faisca, Pausa, Play, Mais, Editar, Lixo, Lupa, Olho, OlhoFechado, Copiar,
-        Varinha, Celular, Raio, Tomada, Gabinete, Sessao, Desligar, Disco, Alerta, Check, Download, Atualizar, Fechar, Relogio, Chip,
+        Varinha, Celular, Raio, Tomada, Gabinete, Sessao, Desligar, Disco, Alerta, Check, Download, Atualizar, Fechar, Relogio, Chip, Lampada,
     }
 
     Tipo _tipo;
@@ -218,6 +218,13 @@ public sealed class Icone : Control
             case Tipo.Relogio:
                 g.DrawEllipse(null, pen, new Point(cx, cy), w * .42, h * .42);
                 L(.5, .5, .5, .24); L(.5, .5, .68, .6);
+                break;
+            case Tipo.Lampada:
+                // Lâmpada: bulbo aberto embaixo, rosca e três raios de luz
+                g.DrawGeometry(null, pen, Draw.Arc(P(.5, .40), w * .26, 130, 280));
+                L(.31, .58, .39, .74); L(.69, .58, .61, .74);
+                L(.39, .78, .61, .78); L(.42, .92, .58, .92);
+                L(.5, 0, .5, .06); L(.06, .22, .13, .27); L(.94, .22, .87, .27);
                 break;
             case Tipo.Chip:
                 g.DrawRectangle(null, pen, new Rect(w * .24, h * .24, w * .52, h * .52), 2, 2);

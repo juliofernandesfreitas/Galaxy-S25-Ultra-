@@ -191,6 +191,11 @@ public sealed class Conexao
 
     public void Publish(StatusDto s)
     {
+        // Luzes do gabinete no desenho: as mesmas cores (e o mesmo passo) das luzes RGB de verdade
+        var rgb = s.Rgb;
+        ControleVentoinhas.CaseLights.Look = rgb == null ? null
+            : ControleVentoinhas.RgbLook.From(rgb.Effect, rgb.Color, rgb.Brightness, rgb.Speed, rgb.Temp, rgb.Alert, rgb.Dark);
+        if (rgb?.Clock is double clock) ControleVentoinhas.CaseLights.SyncClock(clock);
         Dispatcher.UIThread.Post(() =>
         {
             Status = s;

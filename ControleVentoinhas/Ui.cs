@@ -5,7 +5,7 @@ using System.Drawing.Text;
 namespace ControleVentoinhas;
 
 /// <summary>Ícones desenhados à mão (não dependem de fonte de ícones instalada).</summary>
-public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone, Bolt, Plug }
+public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone, Bolt, Plug, Bulb }
 
 public static class Ui
 {
@@ -265,6 +265,17 @@ public static class Ui
                 g.DrawLine(pen, x + w * .64f, y + h * .06f, x + w * .64f, y + h * .28f);
                 using (var pb = Round(new RectangleF(x + w * .18f, y + h * .28f, w * .64f, h * .34f), 3)) g.DrawPath(pen, pb);
                 g.DrawLines(pen, new[] { new PointF(cx, y + h * .62f), new PointF(cx, y + h * .78f), new PointF(cx + w * .16f, y + h * .94f) });
+                break;
+            case Icon2.Bulb:
+                // Lâmpada: bulbo, rosca e três raios de luz
+                g.DrawArc(pen, x + w * .24f, y + h * .14f, w * .52f, h * .52f, 140, 260);
+                g.DrawLine(pen, x + w * .31f, y + h * .58f, x + w * .39f, y + h * .74f);
+                g.DrawLine(pen, x + w * .69f, y + h * .58f, x + w * .61f, y + h * .74f);
+                g.DrawLine(pen, x + w * .39f, y + h * .78f, x + w * .61f, y + h * .78f);
+                g.DrawLine(pen, x + w * .42f, y + h * .92f, x + w * .58f, y + h * .92f);
+                g.DrawLine(pen, cx, y, cx, y + h * .06f);
+                g.DrawLine(pen, x + w * .06f, y + h * .22f, x + w * .13f, y + h * .27f);
+                g.DrawLine(pen, x + w * .94f, y + h * .22f, x + w * .87f, y + h * .27f);
                 break;
             case Icon2.Phone:
                 using (var p2 = Round(new RectangleF(x + w * .25f, y + 1, w * .5f, h - 2), 3)) g.DrawPath(pen, p2);

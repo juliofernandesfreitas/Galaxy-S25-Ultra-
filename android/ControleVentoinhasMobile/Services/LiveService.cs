@@ -227,6 +227,11 @@ public sealed class LiveService
             try { ConnectionStore.UpdateCurrent(pc => { pc.LastSeen = DateTime.Now; if (s.Name.Length > 0) pc.Name = s.Name; }); } catch { }
         }
         SetState(LinkState.Online, force: true);
+        // Luzes do gabinete no desenho: as mesmas cores (e o mesmo passo) das luzes RGB do PC
+        var rgb = s.Rgb;
+        ControleVentoinhas.CaseLights.Look = rgb == null ? null
+            : ControleVentoinhas.RgbLook.From(rgb.Effect, rgb.Color, rgb.Brightness, rgb.Speed, rgb.Temp, rgb.Alert, rgb.Dark);
+        if (rgb?.Clock is double clock) ControleVentoinhas.CaseLights.SyncClock(clock);
         WidgetBridge.OnStatus(s);
         ProfileShortcuts.OnStatus(s);
         PerfHistory.Add(s);

@@ -89,8 +89,31 @@ public class StatusDto
     public long? UptimeSec { get; set; }
     /// <summary>Ventoinhas do gabinete para o desenho do fluxo de ar (servidor 3.6.0+). null = padrão.</summary>
     public ControleVentoinhas.CaseSetup? Case { get; set; }
+    /// <summary>O que as luzes RGB do PC mostram agora (servidor 3.10+). null = as luzes do desenho ficam com as cores de sempre.</summary>
+    public RgbLookDto? Rgb { get; set; }
 
     public TempDto? Temp(string id) => Temps.FirstOrDefault(t => t.Id == id);
+}
+
+/// <summary>Efeito, cor e brilho das luzes RGB do PC, para o desenho do gabinete acender igual (ver RgbLook no PC).</summary>
+public class RgbLookDto
+{
+    /// <summary>Free, Off, Static, Breathing, Temperature ou Wave.</summary>
+    public string Effect { get; set; } = "";
+    /// <summary>"#RRGGBB"</summary>
+    public string Color { get; set; } = "#00B4FF";
+    /// <summary>0 a 1.</summary>
+    public float Brightness { get; set; } = 1;
+    /// <summary>0 a 1.</summary>
+    public float Speed { get; set; } = 0.5f;
+    /// <summary>Temperatura que o efeito Temperatura está seguindo (°C).</summary>
+    public float? Temp { get; set; }
+    /// <summary>Piscando em vermelho (aviso de temperatura).</summary>
+    public bool Alert { get; set; }
+    /// <summary>Apagadas pelo horário da noite.</summary>
+    public bool Dark { get; set; }
+    /// <summary>Relógio das luzes no PC (s): acerta o passo da respiração e da onda com as de verdade.</summary>
+    public double? Clock { get; set; }
 }
 
 public class DiscoveredPc

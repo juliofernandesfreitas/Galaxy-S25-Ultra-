@@ -247,6 +247,8 @@ public class AppConfig
     public AutoProfilePrefs AutoProfile { get; set; } = new();
     /// <summary>Desligar sozinho num horário.</summary>
     public PowerPrefs Power { get; set; } = new();
+    /// <summary>Luzes RGB da placa-mãe pelo OpenRGB.</summary>
+    public RgbPrefs Rgb { get; set; } = new();
 
     // Controle pelo celular (servidor na rede local)
     public bool RemoteEnabled { get; set; }
@@ -301,6 +303,8 @@ public class AppConfig
         Update ??= new();
         AutoProfile ??= new();
         Power ??= new();
+        Rgb ??= new();
+        Rgb.EnsureDefaults();
         if (!PowerPrefs.TryTime(Power.ShutdownAt, out _)) Power.ShutdownAt = null;
         if (AutoProfile.Night is { } night && (!PowerPrefs.TryTime(night.From, out var nf) || !PowerPrefs.TryTime(night.To, out var nt) || nf == nt))
             AutoProfile.Night = null;
