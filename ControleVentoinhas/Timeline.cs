@@ -609,7 +609,7 @@ public sealed class EventTimeline : IDisposable
         // Queda de FPS: bem abaixo do normal do jogo por pelo menos 1 s
         if (_drop is not { Open: true })
         {
-            bool low = float.IsFinite(b) && b >= 30 && fps < b * 0.6f && b - fps >= 15;
+            bool low = take.Frames > 0 && float.IsFinite(b) && b >= 30 && fps < b * 0.6f && b - fps >= 15;
             if (low && ++_lowTicks >= 2) StartDrop(b, fps, now);
             else if (!low) { _lowTicks = 0; Learn(fps); }
         }

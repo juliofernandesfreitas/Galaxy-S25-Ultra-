@@ -20,7 +20,7 @@ public sealed class MorePage : LivePage
         var tiles = new (string Icon, string Title, string Sub, Color Color, string Route)[]
         {
             ("📈", "Gráficos", "Temperaturas e rotação ao vivo", Ui.Blue, "graficos"),
-            ("⏱", "Linha do tempo", "Quedas de FPS, calor e travamentos", Ui.Orange, "linha"),
+            ("⏱", "Linha do tempo", "Quedas de FPS, calor e travamentos", Ui.Yellow, "linha"),
             ("●", "Sessões", "Gravações de jogo, datalog e PDF", Ui.Good, "sessoes"),
             ("⚡", "Overclock", "Placa de vídeo, teste de estabilidade", Ui.Orange, "overclock"),
             ("🎮", "Modo jogo", "FPS e medidores em tela cheia", Ui.Warn, "jogo"),
