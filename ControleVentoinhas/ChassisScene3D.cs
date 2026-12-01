@@ -572,7 +572,7 @@ public sealed partial class ChassisScene3D : IDisposable
     }
 
     /// <summary>Faixa de LED em anel (coroa): cada pedaço com a sua cor do arco-íris, andando com o tempo.</summary>
-    void LedRing(Vector3 c0, Vector3 n, float r0, float r1, float shift, float dim, int seg = 32, float bias = 0)
+    void LedRing(Vector3 c0, Vector3 n, float r0, float r1, float shift, float drift, float dim, int seg = 32, float bias = 0)
     {
         var (u, v) = Basis(n);
         float rm = (r0 + r1) / 2;
@@ -581,7 +581,7 @@ public sealed partial class ChassisScene3D : IDisposable
         {
             float a0 = k * MathF.Tau / seg, a1 = (k + 1) * MathF.Tau / seg;
             var d0 = u * MathF.Cos(a0) + v * MathF.Sin(a0); var d1 = u * MathF.Cos(a1) + v * MathF.Sin(a1);
-            var col = Mul(ChassisScene.RgbAt(k / (float)seg + shift), dim);
+            var col = Mul(ChassisScene.RgbAt(k / (float)seg + shift, drift), dim);
             Poly([c0 + d0 * r0, c0 + d0 * r1, c0 + d1 * r1, c0 + d1 * r0], Mul(col, 0.9f), bias);
             if (dim >= 1) Line3(c0 + d0 * rm, c0 + d1 * rm, Rgba.Mix(col, white, 0.55f), 1.1f, bias + 0.01f);
         }
@@ -602,11 +602,11 @@ public sealed partial class ChassisScene3D : IDisposable
         var near = Facing(f1, axis) ? f1 : f2;   // face virada para a câmera (com perspectiva)
         var far = near == f1 ? f2 : f1;
         var nAx = near == f1 ? axis : -axis;
-        float shift = _t * 0.22f + colorShift;
+        float shift = colorShift, drift = _t * 0.22f;
         var frameCol = kind == FanKind.Delta ? new Rgba(22, 24, 28) : new Rgba(26, 28, 34);
         _noDepth++;     // ventoinha é vazada: o ar que passa por ela continua aparecendo
         Group(c0);
-        if (rgb) LedRing(far, nAx, R * 0.9f, R, shift, 0.6f, 24);
+        if (rgb) LedRing(far, nAx, R * 0.9f, R, shift, drift, 0.6f, 24);
         // Moldura (plástico preto, um pouco translúcida para o anel de trás aparecer)
         Box(c0 - half, c0 + half, frameCol.Alpha(rgb ? 0.78f : 0.97f), hit, new Rgba(60, 64, 72, 150), 0, 0.6f, null, 0.35f);
         var (u, v) = Basis(axis);
@@ -625,7 +625,7 @@ public sealed partial class ChassisScene3D : IDisposable
             float a0 = (angle + b * 360f / nb) * MathF.PI / 180;
             for (int q = 0; q <= 4; q++) { float t = q / 4f, rr = r0 + (r1 - r0) * t, a = a0 + sweep * t; pts[q] = near + (u * MathF.Cos(a) + v * MathF.Sin(a)) * rr; }
             for (int q = 4; q >= 0; q--) { float t = q / 4f, rr = r0 + (r1 - r0) * t, a = a0 + sweep * t - (0.28f + 0.22f * t) * back; pts[9 - q] = near + (u * MathF.Cos(a) + v * MathF.Sin(a)) * rr; }
-            var bc = kind == FanKind.Delta ? new Rgba(30, 33, 38, 235) : Rgba.Mix(new Rgba(215, 225, 235), ChassisScene.RgbAt(b * 3 / 32f + shift), 0.35f).Alpha(0.22f * (1 - blur * 0.6f));
+            var bc = kind == FanKind.Delta ? new Rgba(30, 33, 38, 235) : Rgba.Mix(new Rgba(215, 225, 235), ChassisScene.RgbAt(b * 3 / 32f + shift, drift), 0.35f).Alpha(0.22f * (1 - blur * 0.6f));
             Poly(pts, bc, 0.04f, kind == FanKind.Delta ? new Rgba(70, 76, 86, 160) : null, 0.7f);
         }
         // Miolo
@@ -644,15 +644,15 @@ public sealed partial class ChassisScene3D : IDisposable
             {
                 float a = k * MathF.Tau / 16;
                 var cur = c1 + (u * MathF.Cos(a) + v * MathF.Sin(a)) * (R * 0.31f);
-                Line3(prev, cur, ChassisScene.RgbAt((k - 1) * 2 / 32f + shift).Alpha(0.8f), 1.2f, 0.07f);
+                Line3(prev, cur, ChassisScene.RgbAt((k - 1) * 2 / 32f + shift, drift).Alpha(0.8f), 1.2f, 0.07f);
                 prev = cur;
             }
         }
         if (rgb)
         {
             // Anel de LED da frente + brilho em volta (bloom)
-            LedRing(near + nAx * 0.3f, nAx, R * 0.88f, R * 1.02f, shift, 1, 32, 0.08f);
-            Glow3(near, R * 1.9f, ChassisScene.RgbAt(8 / 32f + shift).Alpha(0.20f), 0.09f);
+            LedRing(near + nAx * 0.3f, nAx, R * 0.88f, R * 1.02f, shift, drift, 1, 32, 0.08f);
+            Glow3(near, R * 1.9f, ChassisScene.RgbAt(8 / 32f + shift, drift).Alpha(0.20f), 0.09f);
         }
         EndGroup();
         _noDepth--;
@@ -891,12 +891,12 @@ public sealed partial class ChassisScene3D : IDisposable
             for (int k = 0; k < n; k++)
             {
                 var a = Vector3.Lerp(s0, s1, k / (float)n); var b = Vector3.Lerp(s0, s1, (k + 1f) / n);
-                var col = ChassisScene.RgbAt(k / (float)n + _t * 0.15f);
+                var col = ChassisScene.RgbAt(k / (float)n, _t * 0.15f);
                 Line3(a, b, col.Alpha(0.22f), 9, 1);
                 Line3(a, b, col, 2.8f, 1.1f);
                 Line3(a, b, Rgba.Mix(col, white, 0.6f), 0.9f, 1.2f);
             }
-            Glow3(Vector3.Lerp(s0, s1, 0.5f), 120, ChassisScene.RgbAt(0.5f + _t * 0.15f).Alpha(0.10f), 1.3f);
+            Glow3(Vector3.Lerp(s0, s1, 0.5f), 120, ChassisScene.RgbAt(0.5f, _t * 0.15f).Alpha(0.10f), 1.3f);
         }
         else
         {
@@ -905,7 +905,7 @@ public sealed partial class ChassisScene3D : IDisposable
             for (int k = 0; k < n; k++)
             {
                 var a = V(CX + 2, 50 + k * (CY - 90) / n, CZ + 3); var b = V(CX + 2, 50 + (k + 1) * (CY - 90) / n, CZ + 3);
-                var col = ChassisScene.RgbAt(k / (float)n + _t * 0.15f);
+                var col = ChassisScene.RgbAt(k / (float)n, _t * 0.15f);
                 Line3(a, b, col.Alpha(0.18f), 8, 1);
                 Line3(a, b, col.Alpha(0.85f), 2.2f, 1.1f);
             }
@@ -1038,11 +1038,11 @@ public sealed partial class ChassisScene3D : IDisposable
             {
                 for (int q = 0; q < 12; q++)
                 {
-                    var col = ChassisScene.RgbAt(q / 12f + _t * 0.3f);
+                    var col = ChassisScene.RgbAt(q / 12f, _t * 0.3f);
                     QuadZ(40.4f, x + 0.5f, 274 + q * 10.7f, x + 6.5f, 284 + q * 10.7f, col, 0.1f);
                     Line3(V(x + 7.2f, 275 + q * 10.7f, 36), V(x + 7.2f, 283 + q * 10.7f, 36), col, 2.2f, 0.12f);
                 }
-                Glow3(V(x + 3.5f, 338, 40), 70, ChassisScene.RgbAt(0.4f + _t * 0.3f).Alpha(0.16f), 0.2f, null, 1.6f);
+                Glow3(V(x + 3.5f, 338, 40), 70, ChassisScene.RgbAt(0.4f, _t * 0.3f).Alpha(0.16f), 0.2f, null, 1.6f);
             }
             else if (Facing(V(x + 7, 338, 21), Vector3.UnitX))
                 Text3("DDR4", V(x + 7.3f, 338, 22), new Rgba(150, 156, 166), 3.2f, HudFont.MonoBold, 0.2f);
@@ -1092,7 +1092,7 @@ public sealed partial class ChassisScene3D : IDisposable
             for (int k = 0; k < corners.Length; k++)
             {
                 var a = corners[k]; var b = corners[(k + 1) % corners.Length];
-                var col = ChassisScene.RgbAt(k / (float)corners.Length + _t * 0.2f);
+                var col = ChassisScene.RgbAt(k / (float)corners.Length, _t * 0.2f);
                 Line3(a, b, col.Alpha(0.25f), 7, 0.2f);
                 Line3(a, b, col, 2.4f, 0.25f);
                 Line3(a, b, Rgba.Mix(col, white, 0.6f), 0.8f, 0.3f);
@@ -1100,12 +1100,12 @@ public sealed partial class ChassisScene3D : IDisposable
             for (int s = 0; s < 2; s++)
             {
                 float y0 = s == 0 ? 268 : 337, y1 = s == 0 ? 323 : 392;
-                var col = ChassisScene.RgbAt((s == 0 ? 0.2f : 0.7f) + _t * 0.2f);
+                var col = ChassisScene.RgbAt(s == 0 ? 0.2f : 0.7f, _t * 0.2f);
                 Line3(V(152, y0, 132), V(152, y1, 132), col.Alpha(0.25f), 6, 0.2f);
                 Line3(V(152, y0, 132), V(152, y1, 132), col, 2.2f, 0.25f);
             }
             Text3("DEEPCOOL", V(149, 330, 132.2f), white.Alpha(0.85f), 3.4f, HudFont.MonoBold, 0.3f);
-            Glow3(V(149, 330, 132), 110, ChassisScene.RgbAt(_t * 0.2f + 0.4f).Alpha(0.14f), 0.35f, null, 2.2f);
+            Glow3(V(149, 330, 132), 110, ChassisScene.RgbAt(0.4f, _t * 0.2f).Alpha(0.14f), 0.35f, null, 2.2f);
         }
         EndGroup();
         Fan3(V(186.5f, 330, 71), Vector3.UnitX, 120, 25, _cpuAngle, FanKind.CoolerRgb, "cpu", p, 0.3f, _cpuRpm);
@@ -1173,7 +1173,7 @@ public sealed partial class ChassisScene3D : IDisposable
         float rpm = i < _fanRpm.Length ? _fanRpm[i] : 1000;
         Fan3(c0, axis, Math.Min(f.SizeMm, 140), th, i < _fanAngle.Length ? _fanAngle[i] : 0, f.Fixed ? FanKind.HaloRgb : FanKind.Delta, "fan:" + i, p, i * 0.17f, rpm);
         // Luz do RGB batendo na chapa de trás
-        if (f.Fixed) Glow3(V(c0.X, c0.Y, 1), 150, ChassisScene.RgbAt(i * 0.17f + _t * 0.22f + 0.25f).Alpha(0.13f), fixedZ: Back + 7.2f);
+        if (f.Fixed) Glow3(V(c0.X, c0.Y, 1), 150, ChassisScene.RgbAt(i * 0.17f + 0.25f, _t * 0.22f).Alpha(0.13f), fixedZ: Back + 7.2f);
 
         if (Layers == CaseLayer.Termico || Layers == CaseLayer.Nenhuma) return;
         string? name = ShowNames ? f.Side switch { CaseSide.Frente => "FRENTE", CaseSide.Tras => f.Name.ToUpperInvariant(), CaseSide.Topo => "TOPO", _ => "FUNDO" } : null;
