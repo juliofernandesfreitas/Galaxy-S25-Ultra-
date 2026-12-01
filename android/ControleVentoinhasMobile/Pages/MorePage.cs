@@ -37,6 +37,7 @@ public sealed class MorePage : LivePage
             ("🖥", "PCs pareados", "Trocar de PC sem parear de novo", Ui.Slate, "pcs"),
             ("🌐", "Fora de casa", "Pelos dados móveis, com o Tailscale", Ui.Teal, "fora"),
             ("⚙", "Configurações", "Segurança, avisos, celular, sobre", Ui.Slate, "config"),
+            ("🏷", "Versões", "Tudo o que mudou em cada versão", Ui.Teal, "versoes"),
         };
         for (int i = 0; i < tiles.Length; i++)
         {

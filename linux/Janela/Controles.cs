@@ -51,7 +51,7 @@ public sealed class Icone : Control
     public enum Tipo
     {
         Nenhum, Ventoinha, Grafico, Termo, Engrenagem, Faisca, Pausa, Play, Mais, Editar, Lixo, Lupa, Olho, OlhoFechado, Copiar,
-        Varinha, Celular, Raio, Tomada, Gabinete, Sessao, Desligar, Disco, Alerta, Check, Download, Atualizar, Fechar, Relogio, Chip, Lampada, Coracao,
+        Varinha, Celular, Raio, Tomada, Gabinete, Sessao, Desligar, Disco, Alerta, Check, Download, Atualizar, Fechar, Relogio, Chip, Lampada, Coracao, Etiqueta,
     }
 
     Tipo _tipo;
@@ -227,6 +227,11 @@ public sealed class Icone : Control
                     for (int i = 1; i < hx.Length; i++) L(hx[i - 1], hy[i - 1], hx[i], hy[i]);
                     L(.22, .5, .38, .5); L(.38, .5, .45, .34); L(.45, .34, .55, .66); L(.55, .66, .62, .5); L(.62, .5, .78, .5);
                 }
+                break;
+            case Tipo.Etiqueta:
+                // Versões: etiqueta com o furo
+                Lines(.1, .1, .52, .1, .92, .5, .52, .9, .1, .48, .1, .1);
+                g.DrawEllipse(null, pen, new Point(w * .3, h * .3), w * .07, h * .07);
                 break;
             case Tipo.Lampada:
                 // Lâmpada: bulbo aberto embaixo, rosca e três raios de luz
