@@ -88,7 +88,7 @@ var energy = J("""
   "tariff": { "kwh": 1.18, "state": "MG", "company": "Cemig", "baseKwh": 0.903, "taxesPercent": 23.5, "flag": "verde", "flagName": "Verde", "flagKwh": 0, "flagAuto": true, "flagMonth": "2026-11", "flagNext": "verde", "flagChecked": "2026-11-29T15:40:00", "flagBusy": false, "flagError": null },
   "today": { "kwh": 1.23, "cost": 1.45, "onHours": 5.2, "lightHours": 3.1, "avgW": 236, "peakW": 260 },
   "month": { "start": "2026-11-01", "end": "2026-11-30", "kwh": 31.4, "cost": 37.05, "forecastKwh": 32.5, "forecastCost": 38.35, "forecastRough": false, "goal": 0 },
-  "last30": { "kwh": 30.2, "cost": 35.6, "trackedDays": 30, "perDayKwh": 1.0, "perDayCost": 1.19, "onHoursPerDay": 6.1, "lightHoursPerDay": 2.0, "lightShare": 0.31, "peakW": 280 },
+  "last30": { "kwh": 30.2, "cost": 35.6, "trackedDays": 12.4, "perDayKwh": 1.0, "perDayCost": 1.19, "onHoursPerDay": 6.1, "lightHoursPerDay": 2.0, "lightShare": 0.31, "peakW": 280 },
   "days": [], "games": [{ "name": "Counter-Strike 2", "sessions": 3, "hours": 4.2, "kwh": 0.8, "cost": 0.94, "avgW": 190 }],
   "tips": [{ "level": 1, "title": "PC parado", "detail": "Suspender depois de 20 min." }],
   "aiTips": null, "aiTipsAt": null, "aiBusy": false, "aiError": null,
