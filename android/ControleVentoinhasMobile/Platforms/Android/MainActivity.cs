@@ -14,6 +14,12 @@ namespace ControleVentoinhasMobile;
 [IntentFilter(new[] { Intent.ActionView },
     Categories = new[] { Intent.CategoryDefault },
     DataScheme = "cventoinhas", DataHost = "perfil")]
+// Comando de voz abrindo uma tela do app: cventoinhas://abrir?rota=//mais/jogo
+[IntentFilter(new[] { Intent.ActionView },
+    Categories = new[] { Intent.CategoryDefault },
+    DataScheme = "cventoinhas", DataHost = "abrir")]
+// Atalho fixo "Comando de voz" no ícone do app (os perfis são atalhos dinâmicos)
+[MetaData("android.app.shortcuts", Resource = "@xml/shortcuts")]
 public class MainActivity : MauiAppCompatActivity
 {
     /// <summary>
@@ -29,6 +35,14 @@ public class MainActivity : MauiAppCompatActivity
         }
         base.AttachBaseContext(@base);
     }
+
+    /// <summary>
+    /// Abre o app (widget, aviso de atualização). Não usa GetLaunchIntentForPackage: com o ícone "Central Voz"
+    /// o Android poderia devolver a tela de voz em vez do app.
+    /// </summary>
+    public static Intent OpenIntent(Context ctx) =>
+        new Intent(ctx, typeof(MainActivity)).SetAction(Intent.ActionMain)!.AddCategory(Intent.CategoryLauncher)!
+            .AddFlags(ActivityFlags.NewTask | ActivityFlags.ResetTaskIfNeeded)!;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -76,6 +90,27 @@ public class MainActivity : MauiAppCompatActivity
                 Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(() => _ = Services.ProfileShortcuts.HandleAsync(name));
             return;
         }
+        if (intent.Data?.Host == "abrir")
+        {
+            var route = intent.Data.GetQueryParameter("rota");
+            if (!string.IsNullOrEmpty(route) && route.StartsWith("//", StringComparison.Ordinal))
+                Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(() => _ = OpenRouteAsync(route));
+            return;
+        }
         Microsoft.Maui.ApplicationModel.MainThread.BeginInvokeOnMainThread(() => App.HandlePairLink(uri));
+    }
+
+    /// <summary>Abre uma tela do app (espera o Shell aparecer quando o app acabou de abrir).</summary>
+    static async Task OpenRouteAsync(string route)
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            if (Shell.Current is { } shell && shell.CurrentPage != null)
+            {
+                try { await shell.GoToAsync(route); } catch { }
+                return;
+            }
+            await Task.Delay(250);
+        }
     }
 }

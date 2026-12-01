@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Atalho fixo no ícone do app (segurar o ícone): comando de voz. Os perfis entram como atalhos dinâmicos. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+	<shortcut android:shortcutId="voz" android:enabled="true" android:icon="@mipmap/appicon"
+	          android:shortcutShortLabel="@string/atalho_voz" android:shortcutLongLabel="@string/atalho_voz_longo">
+		<intent android:action="android.intent.action.VIEW" android:data="cventoinhas://comando"
+		        android:targetPackage="com.juliofreitas.controleventoinhas"
+		        android:targetClass="com.juliofreitas.controleventoinhas.VoiceActivity" />
+	</shortcut>
+</shortcuts>

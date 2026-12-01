@@ -2,4 +2,6 @@
 <resources>
     <string name="widget_description">Temperaturas, uso e perfil do PC</string>
     <string name="widget_chart_description">Gráfico da temperatura de CPU e GPU na última hora</string>
+    <string name="atalho_voz">Comando de voz</string>
+    <string name="atalho_voz_longo">Falar com a Central do PC</string>
 </resources>
