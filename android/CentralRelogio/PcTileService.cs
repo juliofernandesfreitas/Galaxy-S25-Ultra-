@@ -83,24 +83,23 @@ public class PcTileService : TileService
         bool fresh = s.Online && s.AgeMs < 5 * 60_000;
         var col = new Layout.Column.Builder().SetHorizontalAlignment(Layout.HorizontalAlignCenter);
 
-        col.AddContent(Label(s.Name.ToUpperInvariant(), 12, Cyan, true));
+        col.AddContent(Label(s.Name, 12, Sub));
         if (!paired)
         {
-            col.AddContent(Label("Abra o app para parear", 13, Sub));
+            col.AddContent(Label("Abra o app para conectar", 13, Sub));
         }
         else if (!fresh)
         {
-            col.AddContent(Label("PC desligado", 18, Text, true));
-            col.AddContent(Label("ou fora da rede", 12, Sub));
+            col.AddContent(Label("PC fora da rede", 17, Red, true));
         }
         else
         {
+            // Dois blocos iguais lado a lado: o número em cima, o nome do componente embaixo, na cor dele.
             var row = new Layout.Row.Builder().SetVerticalAlignment(Layout.VerticalAlignCenter);
-            row.AddContent(Label(s.Cpu is float c ? $"{c:0}°" : "--", 30, Cyan, true));
-            row.AddContent(Spacer(10, true));
-            row.AddContent(Label(s.Gpu is float g ? $"{g:0}°" : "--", 30, Orange, true));
+            row.AddContent(Metric(s.Cpu, "CPU", Cyan));
+            row.AddContent(Spacer(22, true));
+            row.AddContent(Metric(s.Gpu, "GPU", Orange));
             col.AddContent(row.Build());
-            col.AddContent(Label("CPU        GPU", 11, Sub));
             string status = s.Alert ? "⚠ Alerta no PC" : s.Paused ? "Automático da placa" : s.Profile;
             col.AddContent(Label(status, 13, s.Alert ? Red : s.Paused ? Amber : Green, true));
         }
@@ -166,6 +165,14 @@ public class PcTileService : TileService
         font.SetWeight(bold ? Layout.FontWeightBold : Layout.FontWeightNormal);
         Dim.Set(font, "setSize", Dim.SpProp, Dim.Sp(sp));
         return new Layout.Text.Builder().SetText(text).SetMaxLines(2).SetFontStyle(font.Build().JavaCast<Layout.FontStyle>()).Build();
+    }
+
+    static Layout.ILayoutElement Metric(float? v, string name, int color)
+    {
+        var c = new Layout.Column.Builder().SetHorizontalAlignment(Layout.HorizontalAlignCenter);
+        c.AddContent(Label(v is float f ? $"{f:0}°" : "--", 30, color == Cyan && v >= 85 || color == Orange && v >= 85 ? Red : Text, true));
+        c.AddContent(Label(name, 11, color));
+        return c.Build();
     }
 
     static Layout.ILayoutElement Spacer(float dp, bool width)
