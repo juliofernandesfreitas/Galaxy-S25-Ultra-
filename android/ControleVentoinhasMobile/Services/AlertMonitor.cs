@@ -100,7 +100,14 @@ public static partial class AlertMonitor
                 {
                     if (n.Id <= last) continue;
                     newest = Math.Max(newest, n.Id);
-                    if (n.AgeSec <= 15 * 60) Add(0, n.Title, n.Text, "pc");
+                    if (n.AgeSec > 15 * 60) continue;
+                    if (n.Kind == "paired")
+                    {
+                        // Segurança: outro aparelho foi pareado com o PC (o próprio pareamento deste celular não avisa)
+                        if (ConnectionStore.AlertPaired && !n.Text.StartsWith(ConnectionStore.DeviceName + " às", StringComparison.Ordinal))
+                            Add(1, n.Title, n.Text + ". Se não foi você, desconecte o aparelho no PC (Configurações › Celular).", "pair");
+                    }
+                    else Add(0, n.Title, n.Text, "pc");
                 }
                 if (newest != last) Preferences.Set(KNoticeLast, newest);
             }

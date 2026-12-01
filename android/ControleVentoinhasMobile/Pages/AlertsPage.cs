@@ -10,7 +10,7 @@ public sealed class AlertsPage : LivePage
     readonly Switch _bg = NewSwitch(ConnectionStore.AlertsBackground);
     readonly Button _temp = PickButton($"{ConnectionStore.AlertTemp:0} °C");
     readonly Switch _fan = NewSwitch(ConnectionStore.AlertFanStop), _disk = NewSwitch(ConnectionStore.AlertDisk),
-        _off = NewSwitch(ConnectionStore.AlertOffline), _ses = NewSwitch(ConnectionStore.AlertSessionEnd), _game = NewSwitch(ConnectionStore.AlertGameEnd), _fixed = NewSwitch(ConnectionStore.PersistentTemps);
+        _off = NewSwitch(ConnectionStore.AlertOffline), _ses = NewSwitch(ConnectionStore.AlertSessionEnd), _game = NewSwitch(ConnectionStore.AlertGameEnd), _pairSw = NewSwitch(ConnectionStore.AlertPaired), _fixed = NewSwitch(ConnectionStore.PersistentTemps);
     readonly VerticalStackLayout _history = new();
     readonly Switch _nDownload = NewSwitch(true, Ui.Teal), _nRender = NewSwitch(true, Ui.Teal), _nGame = NewSwitch(true, Ui.Teal);
     readonly Label _nHint = Ui.Sub("", 12);
@@ -36,6 +36,8 @@ public sealed class AlertsPage : LivePage
                 RowOf("Fim da sessão de jogo", "Resumo: temperatura máxima, duração, custo", _ses),
                 Line(),
                 RowOf("Jogo fechado", "Quando o jogo fecha (3 min ou mais): tempo, temperatura máxima, FPS médio e energia, mesmo sem gravar sessão", _game),
+                Line(),
+                RowOf("Novo aparelho pareado", "Avisa quando outro celular for pareado com o PC (Central do PC 3.25 ou mais nova)", _pairSw),
             }
         }, 14, Ui.Danger));
         Body.Add(Ui.Section("Avisos do PC", Ui.Teal));
@@ -63,7 +65,7 @@ public sealed class AlertsPage : LivePage
         _nGame.Toggled += async (_, e) => await SetNoticeAsync("gameUpdate", e.Value);
         Body.Add(new ContentView { HeightRequest = 6 });
 
-        Body.Add(Ui.Sub("Cada tipo vibra de um jeito: temperatura = 3 longas, ventoinha parada = 4 curtinhas, PC desconectado = 2 longas e lentas, disco = curta e longa, fim de sessão = 1 toque leve, avisos do PC = 2 toques leves.", 12));
+        Body.Add(Ui.Sub("Cada tipo vibra de um jeito: temperatura = 3 longas, ventoinha parada = 4 curtinhas, PC desconectado = 2 longas e lentas, disco = curta e longa, fim de sessão = 1 toque leve, avisos do PC = 2 toques leves, aparelho pareado = 3 médias.", 12));
         Body.Add(new ContentView { HeightRequest = 6 });
         Body.Add(Ui.Sub("Com o app aberto os avisos sempre chegam. Com ele fechado, o Android mostra uma notificação fixa enquanto vigia o PC.", 12));
 
@@ -93,6 +95,7 @@ public sealed class AlertsPage : LivePage
         _off.Toggled += (_, e) => ConnectionStore.AlertOffline = e.Value;
         _ses.Toggled += (_, e) => ConnectionStore.AlertSessionEnd = e.Value;
         _game.Toggled += (_, e) => ConnectionStore.AlertGameEnd = e.Value;
+        _pairSw.Toggled += (_, e) => ConnectionStore.AlertPaired = e.Value;
         _temp.Clicked += async (_, _) =>
         {
             var options = new[] { 70, 75, 80, 85, 90, 95 }.Select(t => $"{t} °C").ToArray();
