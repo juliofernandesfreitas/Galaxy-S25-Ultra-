@@ -1,0 +1,247 @@
+using Android.Content;
+using Android.Net;
+using ControleVentoinhasMobile.Services;
+
+namespace CentralRelogio;
+
+/// <summary>
+/// O que o app, o bloco (Tile), a complicação e o monitor em segundo plano dividem: o PC pareado, a última
+/// leitura guardada (para mostrar algo na hora, mesmo sem rede) e o Wi‑Fi do próprio relógio.
+/// </summary>
+static class PcStore
+{
+    public const string Prefs = "relogio";
+
+    public static ISharedPreferences P(Context ctx) => ctx.GetSharedPreferences(Prefs, FileCreationMode.Private)!;
+
+    public static ApiClient? Api(Context ctx)
+    {
+        var p = P(ctx);
+        var host = p.GetString("host", null);
+        var token = p.GetString("token", null);
+        return host != null && token != null ? new ApiClient(host, p.GetInt("port", Discovery.DefaultPort), token) : null;
+    }
+
+    public static bool Paired(Context ctx) => P(ctx).GetString("token", null) != null;
+
+    // ---------- Última leitura ----------
+
+    public sealed class Snapshot
+    {
+        public bool Online;
+        public float? Cpu, Gpu;
+        public string Profile = "", Name = "PC";
+        public bool Alert, Paused;
+        /// <summary>Quando foi lida (ms desde 1970).</summary>
+        public long At;
+        /// <summary>Desligamento marcado: tipo (pending, timer, schedule, download), texto e quando acaba (ms desde 1970, 0 = sem hora).</summary>
+        public string? ShutdownKind, ShutdownText, ShutdownAction;
+        public long ShutdownUntil;
+
+        public long AgeMs => Math.Max(0, Java.Lang.JavaSystem.CurrentTimeMillis() - At);
+        /// <summary>Segundos que faltam para o desligamento (null = sem hora certa ou sem desligamento).</summary>
+        public int? ShutdownLeft => ShutdownKind != null && ShutdownUntil > 0
+            ? (int)Math.Max(0, (ShutdownUntil - Java.Lang.JavaSystem.CurrentTimeMillis()) / 1000) : null;
+    }
+
+    public static Snapshot Load(Context ctx)
+    {
+        var p = P(ctx);
+        return new Snapshot
+        {
+            Online = p.GetBoolean("s_on", false),
+            Cpu = p.Contains("s_cpu") ? p.GetFloat("s_cpu", 0) : null,
+            Gpu = p.Contains("s_gpu") ? p.GetFloat("s_gpu", 0) : null,
+            Profile = p.GetString("s_prof", "") ?? "",
+            Name = p.GetString("name", "PC") ?? "PC",
+            Alert = p.GetBoolean("s_alert", false),
+            Paused = p.GetBoolean("s_paused", false),
+            At = p.GetLong("s_at", 0),
+            ShutdownKind = p.GetString("s_sd_kind", null),
+            ShutdownText = p.GetString("s_sd_text", null),
+            ShutdownAction = p.GetString("s_sd_action", null),
+            ShutdownUntil = p.GetLong("s_sd_until", 0),
+        };
+    }
+
+    /// <summary>Guarda a leitura. s == null = PC fora da rede.</summary>
+    public static Snapshot Save(Context ctx, StatusDto? s)
+    {
+        var e = P(ctx).Edit()!;
+        long now = Java.Lang.JavaSystem.CurrentTimeMillis();
+        e.PutLong("s_at", now);
+        e.PutBoolean("s_on", s != null);
+        if (s != null)
+        {
+            Put(e, "s_cpu", s.Temp("virtual:cpu")?.Value);
+            Put(e, "s_gpu", s.Temp("virtual:gpu")?.Value);
+            e.PutString("s_prof", s.ActiveProfile);
+            e.PutBoolean("s_alert", s.SafetyActive || s.Fans.Any(f => f.Alert));
+            e.PutBoolean("s_paused", s.Paused);
+            if (!string.IsNullOrEmpty(s.Name)) e.PutString("name", s.Name);
+            if (s.Shutdown is { } sd)
+            {
+                e.PutString("s_sd_kind", sd.Kind);
+                e.PutString("s_sd_text", sd.Text);
+                e.PutString("s_sd_action", sd.Action);
+                e.PutLong("s_sd_until", sd.SecondsLeft is int left ? now + left * 1000L : 0);
+            }
+            else e.Remove("s_sd_kind")!.Remove("s_sd_text")!.Remove("s_sd_action")!.Remove("s_sd_until");
+        }
+        else e.Remove("s_sd_kind")!.Remove("s_sd_text")!.Remove("s_sd_action")!.Remove("s_sd_until");
+        e.Commit();
+        return Load(ctx);
+    }
+
+    static void Put(ISharedPreferencesEditor e, string key, float? v)
+    {
+        if (v is float f) e.PutFloat(key, f); else e.Remove(key);
+    }
+
+    /// <summary>Lê o PC uma vez (com tempo curto), guarda e avisa o bloco e a complicação.</summary>
+    public static async Task<(StatusDto? Status, bool Unauthorized)> RefreshAsync(Context ctx, int timeoutMs = 6000)
+    {
+        if (Api(ctx) is not { } api) return (null, false);
+        StatusDto? s = null;
+        bool unauth = false;
+        using var cts = new CancellationTokenSource(timeoutMs);
+        try { s = await api.GetStatusAsync(cts.Token); }
+        catch (ApiException ex) when (ex.Unauthorized) { unauth = true; }
+        catch { }
+        if (!unauth)
+        {
+            Save(ctx, s);
+            NotifyViews(ctx);
+        }
+        return (s, unauth);
+    }
+
+    static string? _lastViewKey;
+    static long _lastViewAt;
+
+    /// <summary>
+    /// Pede ao relógio para redesenhar o bloco e a complicação com a leitura guardada. Só quando algo que eles
+    /// mostram mudou (ou a cada 5 min), para não gastar bateria redesenhando o mesmo número a cada 3 s.
+    /// </summary>
+    public static void NotifyViews(Context ctx, bool force = false)
+    {
+        var s = Load(ctx);
+        string key = $"{Paired(ctx)}|{s.Online}|{s.Cpu:0}|{s.Gpu:0}|{s.Profile}|{s.Alert}|{s.Paused}|{s.ShutdownKind}|{s.ShutdownUntil / 60_000}";
+        long now = Java.Lang.JavaSystem.CurrentTimeMillis();
+        if (!force && key == _lastViewKey && now - _lastViewAt < 300_000) return;
+        _lastViewKey = key;
+        _lastViewAt = now;
+        try { PcTileService.RequestUpdate(ctx); } catch { }
+        try { CpuComplicationService.RequestUpdate(ctx); } catch { }
+    }
+
+    /// <summary>Texto curto do desligamento: "Desliga em 12:30", "Desliga às 23:00", "Desliga ao fim do download".</summary>
+    public static string? ShutdownLine(Snapshot s)
+    {
+        if (s.ShutdownKind == null) return null;
+        string verb = s.ShutdownKind == "pending" && s.ShutdownAction == "restart" ? "Reinicia" : "Desliga";
+        if (s.ShutdownLeft is int left) return $"{verb} em {Clock(left)}";
+        return string.IsNullOrEmpty(s.ShutdownText) ? verb + " em breve" : s.ShutdownText;
+    }
+
+    /// <summary>
+    /// Desligar com contagem: t15, t30, t60 (timer), plus15 (mais 15 min) ou cancel (cancela o aviso de 30 s,
+    /// o timer ou o "desligar ao fim do download"). O horário de todo dia (schedule) só muda no PC ou no celular.
+    /// </summary>
+    public static async Task ShutdownAsync(Context ctx, string what)
+    {
+        if (Api(ctx) is not { } api) throw new InvalidOperationException("Relógio não pareado");
+        var sd = Load(ctx);
+        string path = "/api/power/schedule";
+        object body;
+        switch (what)
+        {
+            case "t15": body = new { timerMinutes = 15 }; break;
+            case "t30": body = new { timerMinutes = 30 }; break;
+            case "t60": body = new { timerMinutes = 60 }; break;
+            case "plus15":
+                int left = sd.ShutdownKind == "timer" && sd.ShutdownLeft is int l ? (l + 59) / 60 : 0;
+                body = new { timerMinutes = Math.Clamp(left + 15, 1, 1440) };
+                break;
+            case "cancel":
+                if (sd.ShutdownKind == "pending") { path = "/api/power"; body = new { action = "cancel" }; }
+                else if (sd.ShutdownKind == "download") body = new { afterIdleNetwork = false };
+                else body = new { timerMinutes = (int?)null };
+                break;
+            default: return;
+        }
+        using var cts = new CancellationTokenSource(8000);
+        await api.PostAsync(path, body, cts.Token);
+    }
+
+    public static string Clock(int sec) => sec >= 3600 ? $"{sec / 3600}h{sec % 3600 / 60:00}" : $"{sec / 60}:{sec % 60:00}";
+
+    // ---------- Wi‑Fi do relógio ----------
+
+    static ConnectivityManager? _cm;
+    static NetCallback? _net;
+    static int _users;
+    static Action? _onWifi;
+    static TaskCompletionSource<bool> _wifiUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Pega o Wi‑Fi e espera ele ficar pronto (até maxMs). Chame ReleaseWifi() depois.</summary>
+    public static async Task<bool> WifiReadyAsync(Context ctx, int maxMs = 3000)
+    {
+        UseWifi(ctx);
+        var t = _wifiUp.Task;
+        return await Task.WhenAny(t, Task.Delay(maxMs)) == t;
+    }
+
+    /// <summary>
+    /// O relógio normalmente sai para a internet pelo celular (Bluetooth), que não alcança o PC na rede de casa
+    /// nem manda o pacote de ligar. Pede o Wi‑Fi do próprio relógio e prende o app nele enquanto alguém usa.
+    /// </summary>
+    public static void UseWifi(Context ctx, Action? onAvailable = null)
+    {
+        lock (typeof(PcStore))
+        {
+            if (onAvailable != null) _onWifi = onAvailable;
+            if (_users++ > 0) return;
+            try
+            {
+                _cm = (ConnectivityManager?)ctx.ApplicationContext!.GetSystemService(Context.ConnectivityService);
+                if (_cm == null) return;
+                _net = new NetCallback();
+                var req = new NetworkRequest.Builder().AddTransportType(TransportType.Wifi)!.Build();
+                _cm.RequestNetwork(req!, _net);
+            }
+            catch { }
+        }
+    }
+
+    public static void ReleaseWifi(Action? onAvailable = null)
+    {
+        lock (typeof(PcStore))
+        {
+            if (onAvailable != null && _onWifi == onAvailable) _onWifi = null;
+            if (_users == 0 || --_users > 0) return;
+            try
+            {
+                if (_cm != null && _net != null) { _cm.UnregisterNetworkCallback(_net); _cm.BindProcessToNetwork(null); }
+            }
+            catch { }
+            _net = null;
+            if (_wifiUp.Task.IsCompleted) _wifiUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    sealed class NetCallback : ConnectivityManager.NetworkCallback
+    {
+        public override void OnAvailable(Network network)
+        {
+            try { _cm?.BindProcessToNetwork(network); } catch { }
+            _wifiUp.TrySetResult(true);
+            _onWifi?.Invoke();
+        }
+
+        public override void OnLost(Network network)
+        {
+            if (_wifiUp.Task.IsCompleted) _wifiUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+}

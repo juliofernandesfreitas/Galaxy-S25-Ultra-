@@ -440,6 +440,15 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.2.0", "data": "2026-12-01", "titulo": "Bloco, complicação e avisos no pulso",
+          "novo": [
+            "Bloco (Tile): deslize no mostrador e veja CPU, GPU, perfil e o desligamento marcado, com botões para desligar em 30 min ou cancelar.",
+            "Complicação \"CPU do PC\": a temperatura da CPU num cantinho do mostrador (texto, barra ou linha longa com a GPU).",
+            "Desligar o PC com contagem: 15, 30 ou 60 min, com +15 min e cancelar no pulso.",
+            "Avisos no pulso: o relógio vibra com alerta de temperatura ou ventoinha parada, e mostra download terminado, render pronto, jogo atualizado e o aviso de desligar (com Cancelar), mesmo com o app fechado."
+          ]
+        },
+        {
           "v": "1.0.0", "data": "2026-11-30", "titulo": "Primeira versão",
           "novo": ["Temperaturas, troca de perfis, ligar (pela rede), suspender, reiniciar e desligar o PC pelo relógio."]
         }

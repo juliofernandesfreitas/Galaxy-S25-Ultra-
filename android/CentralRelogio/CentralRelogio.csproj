@@ -6,8 +6,8 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<RootNamespace>CentralRelogio</RootNamespace>
 		<ApplicationId>com.juliofreitas.controleventoinhas.relogio</ApplicationId>
-		<ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
-		<ApplicationVersion>1</ApplicationVersion>
+		<ApplicationDisplayVersion>1.2.0</ApplicationDisplayVersion>
+		<ApplicationVersion>3</ApplicationVersion>
 		<SupportedOSPlatformVersion>30.0</SupportedOSPlatformVersion>
 		<AndroidPackageFormat>apk</AndroidPackageFormat>
 		<!-- Relógios Galaxy podem rodar 32 ou 64 bits -->
@@ -16,6 +16,11 @@
 	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
 		<TrimMode>partial</TrimMode>
 	</PropertyGroup>
+	<!-- Bloco (Tile) e complicação do mostrador -->
+	<ItemGroup>
+		<PackageReference Include="Xamarin.AndroidX.Wear.Tiles" Version="1.6.2" />
+		<PackageReference Include="Xamarin.AndroidX.Wear.WatchFace.Complications.Data.Source" Version="1.3.0.2" />
+	</ItemGroup>
 	<!-- Mesmo cliente do PC que o app do celular usa -->
 	<ItemGroup>
 		<Compile Include="../ControleVentoinhasMobile/Services/Models.cs" Link="Shared/Models.cs" />
