@@ -51,11 +51,7 @@ public sealed class Icone : Control
     public enum Tipo
     {
         Nenhum, Ventoinha, Grafico, Termo, Engrenagem, Faisca, Pausa, Play, Mais, Editar, Lixo, Lupa, Olho, OlhoFechado, Copiar,
-<<<<<<< HEAD
-        Varinha, Celular, Raio, Tomada, Gabinete, Sessao, Desligar, Disco, Alerta, Check, Download, Atualizar, Fechar, Relogio, Chip, Lampada, Etiqueta,
-=======
-        Varinha, Celular, Raio, Tomada, Gabinete, Sessao, Desligar, Disco, Alerta, Check, Download, Atualizar, Fechar, Relogio, Chip, Lampada, Coracao,
->>>>>>> origin/main
+        Varinha, Celular, Raio, Tomada, Gabinete, Sessao, Desligar, Disco, Alerta, Check, Download, Atualizar, Fechar, Relogio, Chip, Lampada, Coracao, Etiqueta,
     }
 
     Tipo _tipo;
