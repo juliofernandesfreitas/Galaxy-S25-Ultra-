@@ -126,7 +126,7 @@ public static class TimelineDraw
     public static void Badge(IHudCanvas c, string kind, float cx, float cy, float r, Rgba surface, bool glow = false)
     {
         var info = TimelineKinds.Of(kind);
-        if (glow) c.FillGlow(cx, cy, r * 1.9f, r * 1.9f, info.Color.Alpha(0.5f), info.Color.Alpha(0));
+        if (glow) c.FillGlow(cx, cy, r * 1.3f, r * 1.3f, info.Color.Alpha(0.5f), info.Color.Alpha(0));
         var fill = Rgba.Mix(surface, info.Color, 0.2f);
         c.FillCircle(cx, cy, r, fill);
         c.StrokeCircle(cx, cy, r, info.Color.Alpha(0.75f), Math.Max(1, r / 11));
@@ -141,7 +141,7 @@ public static class TimelineDraw
         c.FillRound(x, y, w, h, 8, p.Surface2);
         if (t == null || t.Cpu.Length < 2)
         {
-            c.Text(e.Open ? "O gráfico aparece quando o evento terminar." : "Sem gráfico para este evento.", x, y, w, h, p.SubText, font, HudFont.Body, 0);
+            c.Text(e.Open ? "O gráfico aparece quando o evento terminar." : (DateTime.Now - e.End).TotalSeconds < 35 ? "O gráfico aparece 30 s depois do evento." : "Sem gráfico para este evento.", x, y, w, h, p.SubText, font, HudFont.Body, 0);
             return;
         }
         int n = t.Cpu.Length;
@@ -524,7 +524,7 @@ public sealed class TimelineScene
         float tx = x + 58, tw = w - 58 - 92;
         c.Text(e.Title, tx, y + 8, tw, 22, p.Text, 13.5f, HudFont.Body);
         string sub = TimelineText.Sub(e);
-        c.Text(sub.Length > 0 ? sub : info.Name, tx, y + 31, tw, 20, e.Open ? info.Color : p.SubText, 11.5f, HudFont.Body);
+        c.Text(sub.Length > 0 ? sub : e.Detail ?? info.Name, tx, y + 31, tw, 20, e.Open ? info.Color : p.SubText, 11.5f, HudFont.Body);
         c.Text(TimelineText.Clock(e.At, true), x + w - 92, y + 8, 80, 22, p.SubText, 12, HudFont.Mono, 1);
         if (e.Open)
         {

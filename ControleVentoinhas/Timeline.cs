@@ -330,7 +330,7 @@ public sealed class EventTimeline : IDisposable
         public DateTime LastRise = DateTime.MinValue;
     }
 
-    readonly TempWatch _cpuWatch = new("CPU"), _gpuWatch = new("GPU");
+    readonly TempWatch _cpuWatch = new("Processador"), _gpuWatch = new("Placa de vídeo");
 
     void CheckTemp(TempWatch w, float? temp, float hot, float safety, DateTime now)
     {
@@ -368,7 +368,7 @@ public sealed class EventTimeline : IDisposable
         }
         // Subida rápida: muito calor de repente (um programa começou a pesar)
         if ((now - w.LastRise).TotalMinutes < 5) return;
-        bool cpu = w.Who == "CPU";
+        bool cpu = w.Who == "Processador";
         int window = cpu ? 6 : 12;
         float delta = cpu ? 20 : 15;
         float min = t; DateTime minAt = now;
@@ -396,8 +396,9 @@ public sealed class EventTimeline : IDisposable
         float cpu = F(s?.Cpu), gpu = F(s?.Gpu);
         string who = !float.IsFinite(gpu) || cpu >= gpu ? "CPU" : "GPU";
         float t = who == "CPU" ? cpu : gpu;
+        who = who == "CPU" ? "o processador" : "a placa de vídeo";
         _safetyEv = New(TimelineKinds.Safety, 2, "Modo de segurança: ventoinhas em 100%",
-            $"A {who} chegou a {t:0} °C (limite de segurança {_cfg.SafetyTemp:0} °C).", DateTime.Now, open: true);
+            $"{char.ToUpper(who[0])}{who[1..]} chegou a {t:0} °C (limite de segurança {_cfg.SafetyTemp:0} °C).", DateTime.Now, open: true);
     }
 
     void OnSensorAlert(string id, float t)

@@ -19,7 +19,7 @@ namespace CentralDoPC.Janela;
 public sealed class JanelaPrincipal : Window
 {
     public static JanelaPrincipal? Atual { get; private set; }
-    public static readonly string[] NomesPaginas = { "Ventoinhas", "Gabinete", "Gráficos", "Sensores", "Sessões", "Energia", "RGB", "Configurações" };
+    public static readonly string[] NomesPaginas = { "Ventoinhas", "Gabinete", "Gráficos", "Linha do tempo", "Sensores", "Sessões", "Energia", "RGB", "Configurações" };
 
     readonly Dictionary<string, Pagina> _paginas = new();
     readonly Dictionary<string, ItemDock> _dock = new();
@@ -56,7 +56,7 @@ public sealed class JanelaPrincipal : Window
         Background = Hud.B(Hud.Back);
         try { Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://centraldopc/Imagens/logo.png"))); } catch { }
 
-        foreach (var p in new Pagina[] { new PaginaVentoinhas(), new PaginaGabinete(), new PaginaGraficos(), new PaginaSensores(), new PaginaSessoes(), new PaginaEnergia(), new PaginaRgb(), new PaginaConfiguracoes() })
+        foreach (var p in new Pagina[] { new PaginaVentoinhas(), new PaginaGabinete(), new PaginaGraficos(), new PaginaLinhaDoTempo(), new PaginaSensores(), new PaginaSessoes(), new PaginaEnergia(), new PaginaRgb(), new PaginaConfiguracoes() })
         {
             _paginas[p.Nome] = p;
             p.IsVisible = false;
@@ -96,7 +96,7 @@ public sealed class JanelaPrincipal : Window
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.F12) { _ = SalvarFotos(); e.Handled = true; }
-            else if (e.KeyModifiers == KeyModifiers.Control && e.Key >= Key.D1 && e.Key <= Key.D8) { Mostrar(NomesPaginas[e.Key - Key.D1]); e.Handled = true; }
+            else if (e.KeyModifiers == KeyModifiers.Control && e.Key >= Key.D1 && e.Key <= Key.D9) { Mostrar(NomesPaginas[e.Key - Key.D1]); e.Handled = true; }
         };
 
         string inicial = Program.PaginaInicial is string pi && _paginas.Keys.FirstOrDefault(k => k.StartsWith(pi, StringComparison.OrdinalIgnoreCase)) is string k ? k : "Ventoinhas";
@@ -222,12 +222,12 @@ public sealed class JanelaPrincipal : Window
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         foreach (var (nome, icone) in new[]
         {
-            ("Ventoinhas", Icone.Tipo.Ventoinha), ("Gabinete", Icone.Tipo.Gabinete), ("Gráficos", Icone.Tipo.Grafico), ("Sensores", Icone.Tipo.Termo),
+            ("Ventoinhas", Icone.Tipo.Ventoinha), ("Gabinete", Icone.Tipo.Gabinete), ("Gráficos", Icone.Tipo.Grafico), ("Linha do tempo", Icone.Tipo.Relogio), ("Sensores", Icone.Tipo.Termo),
             ("Sessões", Icone.Tipo.Play), ("Energia", Icone.Tipo.Tomada), ("RGB", Icone.Tipo.Lampada), ("Configurações", Icone.Tipo.Engrenagem),
         })
         {
             var item = new ItemDock(nome, icone, Tinta(nome));
-            if (nome == "Configurações") item.MinWidth = 100;
+            if (nome is "Configurações" or "Linha do tempo") item.MinWidth = 104;
             item.Clicado += () => Mostrar(nome);
             _dock[nome] = item;
             row.Children.Add(item);
@@ -244,8 +244,15 @@ public sealed class JanelaPrincipal : Window
     public static Color Tinta(string pagina) => pagina switch
     {
         "Ventoinhas" => Hud.Sky, "Gabinete" => Hud.Red, "Gráficos" => Hud.Blue, "Sensores" => Hud.Orange,
-        "Sessões" => Hud.Lime, "Energia" => Hud.Teal, "RGB" => Hud.Lime, _ => Hud.Slate,
+        "Sessões" => Hud.Lime, "Energia" => Hud.Teal, "RGB" => Hud.Lime, "Linha do tempo" => Hud.Orange, _ => Hud.Slate,
     };
+
+    /// <summary>Abre a aba Linha do tempo no evento (clique numa marca do gráfico).</summary>
+    public void AbrirEvento(long id)
+    {
+        Mostrar("Linha do tempo");
+        if (_paginas.GetValueOrDefault("Linha do tempo") is PaginaLinhaDoTempo p) p.Abrir(id);
+    }
 
     public void Mostrar(string nome)
     {

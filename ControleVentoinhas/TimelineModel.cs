@@ -197,3 +197,59 @@ public static class TimelineText
 
     public static string Mem(float mb) => mb >= 1024 ? (mb / 1024).ToString("0.0", Br) + " GB" : $"{mb:0} MB";
 }
+
+/// <summary>Resposta de GET /api/timeline (a janela do Linux e o celular).</summary>
+public sealed class TimelineList
+{
+    public string Epoch { get; set; } = "";
+    public long Version { get; set; }
+    /// <summary>true = só os eventos que mudaram depois de "since" (juntar com os que já tem).</summary>
+    public bool Delta { get; set; }
+    public TimelineFps? Fps { get; set; }
+    public TimelineSettings? Settings { get; set; }
+    public List<TimelineEvent> Events { get; set; } = new();
+}
+
+public sealed class TimelineFps
+{
+    public bool Available { get; set; }
+    public string? Reason { get; set; }
+}
+
+public sealed class TimelineSettings
+{
+    public bool Enabled { get; set; } = true;
+    public bool MeasureFps { get; set; } = true;
+    public int KeepDays { get; set; } = 30;
+    public float? HotCpu { get; set; }
+    public float? HotGpu { get; set; }
+    public float AutoHot { get; set; }
+}
+
+/// <summary>Guarda a lista do PC e junta as mudanças (pede só o que mudou desde a última versão).</summary>
+public sealed class TimelineCache
+{
+    readonly Dictionary<long, TimelineEvent> _byId = new();
+    public string Epoch { get; private set; } = "";
+    public long Version { get; private set; }
+    public TimelineList? Last { get; private set; }
+    public List<TimelineEvent> Events { get; private set; } = new();
+
+    /// <summary>Caminho para a próxima consulta.</summary>
+    public string Query(int days = 30) => $"/api/timeline?days={days}&limit=2000" + (Version > 0 ? $"&since={Version}&epoch={Epoch}" : "");
+
+    /// <summary>Junta a resposta. Devolve true se algo mudou.</summary>
+    public bool Merge(TimelineList r)
+    {
+        Last = r;
+        bool changed = false;
+        if (!r.Delta || r.Epoch != Epoch) { _byId.Clear(); changed = true; }
+        foreach (var e in r.Events) { _byId[e.Id] = e; changed = true; }
+        if (r.Version < Version && r.Epoch == Epoch) { _byId.Clear(); foreach (var e in r.Events) _byId[e.Id] = e; changed = true; }
+        Epoch = r.Epoch; Version = r.Version;
+        if (changed) Events = _byId.Values.OrderBy(e => e.At).ToList();
+        return changed;
+    }
+
+    public void Reset() { _byId.Clear(); Version = 0; Epoch = ""; Events = new(); }
+}

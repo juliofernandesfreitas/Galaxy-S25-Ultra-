@@ -42,6 +42,8 @@
 	<ItemGroup>
 		<Compile Include="..\..\ControleVentoinhas\Airflow.cs" Link="Shared\Airflow.cs" />
 		<Compile Include="..\..\ControleVentoinhas\ChassisScene.cs" Link="Shared\ChassisScene.cs" />
+		<Compile Include="..\..\ControleVentoinhas\TimelineModel.cs" Link="Shared\TimelineModel.cs" />
+		<Compile Include="..\..\ControleVentoinhas\TimelineDraw.cs" Link="Shared\TimelineDraw.cs" />
 		<Compile Include="..\..\ControleVentoinhas\RgbLook.cs" Link="Shared\RgbLook.cs" />
 		<Compile Include="..\..\ControleVentoinhas\ChassisScene3D.cs" Link="Shared\ChassisScene3D.cs" />
 		<Compile Include="..\..\ControleVentoinhas\CaseFluid.cs" Link="Shared\CaseFluid.cs" />

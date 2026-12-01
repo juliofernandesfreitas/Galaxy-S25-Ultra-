@@ -604,11 +604,23 @@ public sealed class GraficoLinhas : Control
     public string Unit { get; set; } = "°C";
     public double? FixedMin { get; set; }
     public double? FixedMax { get; set; }
+    /// <summary>Eventos da linha do tempo (posição i..j nos valores).</summary>
+    public List<ControleVentoinhasMobile.Services.HistoryMarkDto>? Marks { get; set; }
+    /// <summary>Clicou numa marca: abre o evento na aba Linha do tempo.</summary>
+    public event Action<long>? MarkClicked;
+    readonly List<(Rect r, ControleVentoinhasMobile.Services.HistoryMarkDto m)> _markHits = new();
     Point? _mouse;
 
     public GraficoLinhas() { ClipToBounds = true; }
 
     public void Refresh() => InvalidateVisual();
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        var p = e.GetPosition(this);
+        foreach (var (r, m) in _markHits) if (r.Contains(p)) { MarkClicked?.Invoke(m.Id); return; }
+    }
 
     protected override void OnPointerMoved(PointerEventArgs e) { base.OnPointerMoved(e); _mouse = e.GetPosition(this); InvalidateVisual(); }
     protected override void OnPointerExited(PointerEventArgs e) { base.OnPointerExited(e); _mouse = null; InvalidateVisual(); }
@@ -683,6 +695,44 @@ public sealed class GraficoLinhas : Control
             }
             Flush();
         }
+
+        // Marcas da linha do tempo: faixa na cor do tipo e o selo em cima
+        _markHits.Clear();
+        ControleVentoinhasMobile.Services.HistoryMarkDto? hover = null;
+        if (Marks is { Count: > 0 })
+        {
+            var hc = new AvaloniaHud(g);
+            var surface = new ControleVentoinhas.Rgba(Hud.Surface.R, Hud.Surface.G, Hud.Surface.B);
+            double lastX = double.NegativeInfinity;
+            foreach (var mk in Marks.OrderBy(k => k.I))
+            {
+                var info = ControleVentoinhas.TimelineKinds.Of(mk.Kind);
+                var col = Color.FromRgb(info.Color.R, info.Color.G, info.Color.B);
+                double x1 = plot.Left + plot.Width * Math.Clamp(mk.I, 0, n - 1) / (n - 1), x2 = plot.Left + plot.Width * Math.Clamp(mk.J, 0, n - 1) / (n - 1);
+                if (x2 - x1 >= 2) g.DrawRectangle(Hud.B(Hud.Alpha(col, mk.Level >= 2 ? .16 : .11)), null, new Rect(x1, plot.Top, x2 - x1, plot.Height));
+                g.DrawLine(new Pen(Hud.B(Hud.Alpha(col, .8)), 1.2, new DashStyle(new double[] { 3, 3 }, 0)), new Point(x1, plot.Top + 16), new Point(x1, plot.Bottom));
+                double by = plot.Top + 8 + (x1 - lastX < 16 ? 14 : 0);
+                lastX = x1;
+                ControleVentoinhas.TimelineDraw.Badge(hc, mk.Kind, (float)x1, (float)by, mk.Level >= 2 ? 8.5f : 7.5f, surface);
+                var hit = new Rect(x1 - 10, by - 10, 20, 20);
+                _markHits.Add((hit, mk));
+                if (_mouse is Point mp && hit.Contains(mp)) hover = mk;
+            }
+        }
+        if (hover != null)
+        {
+            var info = ControleVentoinhas.TimelineKinds.Of(hover.Kind);
+            var col = Color.FromRgb(info.Color.R, info.Color.G, info.Color.B);
+            var fts = new[] { Draw.Text(hover.Title, 11.5, Hud.Text, Hud.Mono), Draw.Text(info.Name, 10.5, col, Hud.Mono), Draw.Text("Clique para ver na linha do tempo", 10.5, Hud.Accent, Hud.Mono) };
+            double bw = fts.Max(f => f.Width) + 16, bh = fts.Sum(f => f.Height) + 10;
+            double bx = Math.Min(_mouse!.Value.X + 12, plot.Right - bw);
+            g.DrawRectangle(Hud.B(Hud.Alpha(Hud.Surface, .96)), new Pen(Hud.B(col), 1), new Rect(bx, plot.Top + 26, bw, bh), 6, 6);
+            double yy = plot.Top + 31;
+            foreach (var f in fts) { g.DrawText(f, new Point(bx + 8, yy)); yy += f.Height; }
+            Cursor = new Cursor(StandardCursorType.Hand);
+            return;
+        }
+        Cursor = Cursor.Default;
 
         // Linha do mouse com os valores daquele instante
         if (_mouse is Point m && plot.Contains(m))
@@ -933,5 +983,28 @@ public sealed class EditorCurva : Control
             var t = Draw.Text($"agora {ct:0}°", 10, Hud.Heat(ct), Hud.Mono);
             g.DrawText(t, new Point(Math.Min(x + 4, r.Right - t.Width), r.Top + 2));
         }
+    }
+}
+
+/// <summary>O desenho comum (selos da linha do tempo) direto no DrawingContext do Avalonia.</summary>
+public sealed class AvaloniaHud(DrawingContext g) : ControleVentoinhas.IHudCanvas
+{
+    static Color C(ControleVentoinhas.Rgba c) => Color.FromArgb(c.A, c.R, c.G, c.B);
+    static IBrush B(ControleVentoinhas.Rgba c) => new SolidColorBrush(C(c));
+    static Pen P(ControleVentoinhas.Rgba c, float w) => new(B(c), w) { LineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+    static List<Point> Pts(float[] xy) { var l = new List<Point>(xy.Length / 2); for (int i = 0; i + 1 < xy.Length; i += 2) l.Add(new Point(xy[i], xy[i + 1])); return l; }
+    public void FillRect(float x, float y, float w, float h, ControleVentoinhas.Rgba c) => g.DrawRectangle(B(c), null, new Rect(x, y, w, h));
+    public void FillRound(float x, float y, float w, float h, float r, ControleVentoinhas.Rgba c) => g.DrawRectangle(B(c), null, new Rect(x, y, w, h), r, r);
+    public void StrokeRound(float x, float y, float w, float h, float r, ControleVentoinhas.Rgba c, float width, float[]? dash = null) => g.DrawRectangle(null, P(c, width), new Rect(x, y, w, h), r, r);
+    public void Line(float x1, float y1, float x2, float y2, ControleVentoinhas.Rgba c, float width, float[]? dash = null, float dashOffset = 0) => g.DrawLine(P(c, width), new Point(x1, y1), new Point(x2, y2));
+    public void FillCircle(float cx, float cy, float r, ControleVentoinhas.Rgba c) => g.DrawEllipse(B(c), null, new Point(cx, cy), r, r);
+    public void StrokeCircle(float cx, float cy, float r, ControleVentoinhas.Rgba c, float width, float[]? dash = null) => g.DrawEllipse(null, P(c, width), new Point(cx, cy), r, r);
+    public void FillPolygon(float[] xy, ControleVentoinhas.Rgba c) => g.DrawGeometry(B(c), null, Draw.Poly(Pts(xy), true, true));
+    public void StrokePolyline(float[] xy, ControleVentoinhas.Rgba c, float width) => g.DrawGeometry(null, P(c, width), Draw.Poly(Pts(xy), false, false));
+    public void Text(string s, float x, float y, float w, float h, ControleVentoinhas.Rgba c, float size, ControleVentoinhas.HudFont font, int align = -1, bool wrap = false)
+    {
+        var t = Draw.Text(s, size, C(c), Hud.Mono);
+        double tx = align < 0 ? x : align == 0 ? x + (w - t.Width) / 2 : x + w - t.Width;
+        g.DrawText(t, new Point(tx, y + (h - t.Height) / 2));
     }
 }

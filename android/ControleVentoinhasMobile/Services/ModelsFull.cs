@@ -52,6 +52,18 @@ public class HistoryDto
     public int StepMs { get; set; } = 1000;
     public DateTime? End { get; set; }
     public List<SeriesDto> Series { get; set; } = new();
+    /// <summary>Eventos da linha do tempo no período (PC 3.13+): posição i..j nos valores.</summary>
+    public List<HistoryMarkDto>? Events { get; set; }
+}
+
+public class HistoryMarkDto
+{
+    public long Id { get; set; }
+    public string Kind { get; set; } = "";
+    public int Level { get; set; }
+    public string Title { get; set; } = "";
+    public int I { get; set; }
+    public int J { get; set; }
 }
 
 // ---------- Ventoinhas ----------

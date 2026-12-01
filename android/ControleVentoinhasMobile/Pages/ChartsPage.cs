@@ -67,6 +67,11 @@ public sealed class ChartsPage : LivePage
             {
                 var card = new ChartCard(GroupInfo(g.Key, g.First().Unit).Title, 210);
                 card.Margin = new Thickness(0, 10, 0, 0);
+                card.Chart.MarkTapped += async id =>
+                {
+                    var ev = await Call(a => a.GetAsync<ControleVentoinhas.TimelineEvent>($"/api/timeline/{id}"));
+                    if (ev != null) await Shell.Current.Navigation.PushAsync(new TimelineDetailPage(ev));
+                };
                 _byGroup[g.Key] = card;
                 _cards.Add(card);
             }
@@ -80,6 +85,7 @@ public sealed class ChartsPage : LivePage
             card.Chart.AxisSuffix = suffix;
             card.Chart.LeftLabel = _minutes == 60 ? "-1 h" : $"-{_minutes} min";
             card.Chart.FixedMin = g.Key is "rpm" or "power" ? 0 : null;
+            card.Chart.Marks = h.Events;
             int i = 0;
             var list = g.Select(s => new ChartSeries
             {
