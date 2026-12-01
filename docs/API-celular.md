@@ -155,6 +155,23 @@ ignorado, porque a tarifa é calculada); `flag` só vale com `flagAuto: false`. 
 `POST /api/energy/flag/check` devolve `409` sem estado escolhido. Os `202` já trazem a Energia (com `flagBusy`/`aiBusy`).
 Tudo é estimativa (só CPU e GPU vêm de sensores).
 
+#### Windows + Linux no mesmo PC (3.12+)
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/energy/export` | | `{"id","os","updated","since","machine":["mac",…],"days":[EnergyDay],"games":[…]}`: só os dias DESTE sistema (até 120) |
+| `POST /api/energy/import` | o `export` do outro sistema | Energia; `409` se for o mesmo sistema, o mesmo tipo (Linux com Linux) ou outro PC (`machine` sem nenhum MAC em comum) |
+
+No dual boot cada sistema só mede o tempo em que está ligado. O app guarda o `export` de cada sistema e, ao conectar
+num deles (no máximo a cada 5 min), manda as cópias dos outros sistemas do mesmo PC para `import`. O PC substitui a cópia
+anterior daquele sistema (nunca soma em cima; cópia com `updated` mais velho é ignorada) e soma os dias dela em
+`today`, `month`, `last30`, `days` e `games`. `systems` diz quanto foi em cada um:
+
+```json
+"systems": [{ "os": "Linux", "self": true, "monthKwh": 1.54, "monthCost": 1.82, "todayKwh": 0.13, "last30Kwh": 1.54, "onHours30": 16.2, "updated": null },
+            { "os": "Windows", "self": false, "monthKwh": 3.24, "monthCost": 3.82, "todayKwh": 0.12, "last30Kwh": 3.24, "onHours30": 27, "updated": "2026-12-01T02:53:22" }]
+```
+
 ### Gráficos (histórico ao vivo)
 
 `GET /api/history?minutes=5&points=300` (minutos 1 a 60; pontos 30 a 600):

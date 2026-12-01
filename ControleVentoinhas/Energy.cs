@@ -402,6 +402,25 @@ public sealed class EnergyData
     public string? WarnedForecast { get; set; }
     public string? AiTips { get; set; }
     public DateTime? AiTipsAt { get; set; }
+    /// <summary>
+    /// O gasto do outro sistema do mesmo PC (Windows e Linux em dual boot), trazido pelo celular.
+    /// Cada sistema só mede o tempo em que ele mesmo está ligado, então somar nunca conta a mesma hora duas vezes.
+    /// </summary>
+    public List<EnergyOther> Others { get; set; } = new();
+}
+
+/// <summary>Cópia do histórico do outro sistema do mesmo PC (só os dias dele, nunca o que ele recebeu de outros).</summary>
+public sealed class EnergyOther
+{
+    /// <summary>Identidade do outro sistema (a mesma do pareamento com o celular).</summary>
+    public string Id { get; set; } = "";
+    /// <summary>"Windows" ou "Linux".</summary>
+    public string Os { get; set; } = "";
+    /// <summary>Quando o outro sistema gerou esta cópia (a mais nova vale).</summary>
+    public DateTime Updated { get; set; }
+    public DateTime? Since { get; set; }
+    public List<EnergyDay> Days { get; set; } = new();
+    public List<GameEnergy> Games { get; set; } = new();
 }
 
 /// <summary>Números prontos para a tela (calculados a partir dos dias guardados).</summary>
@@ -419,6 +438,17 @@ public sealed class EnergySummary
     /// <summary>Quantos dias dos últimos 30 foram acompanhados (para médias por dia), de 1 a 30.</summary>
     public double TrackedDays30;
     public double PerDay30Wh => Last30Wh / Math.Max(1, TrackedDays30);
+    /// <summary>Quanto cada sistema gastou neste mês da conta (este primeiro). Só tem um item sem dual boot.</summary>
+    public List<EnergySystemShare> Systems = new();
+}
+
+public sealed class EnergySystemShare
+{
+    public string Os = "";
+    public bool Self;
+    public double PeriodWh, TodayWh, Last30Wh, OnSec30;
+    /// <summary>Quando chegou a última cópia do outro sistema (null para este).</summary>
+    public DateTime? Updated;
 }
 
 /// <summary>Soma a energia a cada leitura e guarda por dia. Vive na thread da interface.</summary>
@@ -454,6 +484,9 @@ public sealed class EnergyTracker
         _data = Load() ?? new EnergyData();
         _data.Days ??= new();
         _data.Games ??= new();
+        _data.Others ??= new();
+        _data.Others.RemoveAll(o => o == null || string.IsNullOrEmpty(o.Id));
+        foreach (var o in _data.Others) { o.Days ??= new(); o.Games ??= new(); o.Days.RemoveAll(d => d == null || d.Day == DateTime.MinValue); }
         _data.Days.RemoveAll(d => d == null || d.Day == DateTime.MinValue);
         _data.Days.Sort((a, b) => string.CompareOrdinal(a.Date, b.Date));
         if (_data.Since == null) { _data.Since = DateTime.Now; _dirty = true; }
@@ -535,7 +568,7 @@ public sealed class EnergyTracker
     public List<(string Name, int Sessions, double Seconds, double Wh)> GamesSince(int days)
     {
         var since = DateTime.Now.AddDays(-days);
-        return _data.Games.Where(g => g.Start >= since)
+        return _data.Games.Concat(_data.Others.SelectMany(o => o.Games)).Where(g => g.Start >= since)
             .GroupBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
             .Select(g => (g.First().Name, g.Count(), g.Sum(x => x.Seconds), g.Sum(x => x.Wh)))
             .OrderByDescending(g => g.Item4).ToList();
@@ -555,7 +588,7 @@ public sealed class EnergyTracker
     {
         var today = DateTime.Today;
         var map = new Dictionary<DateTime, EnergyDay>();
-        foreach (var d in _data.Days) map[d.Day] = d;
+        foreach (var d in AllDays()) map[d.Day] = d;
         var list = new List<(DateTime, EnergyDay?)>(n);
         for (int i = n - 1; i >= 0; i--)
         {
@@ -572,7 +605,7 @@ public sealed class EnergyTracker
         var (ps, pe) = Period(now);
         var r = new EnergySummary { PeriodStart = ps, PeriodEnd = pe };
         var from30 = today.AddDays(-29);
-        foreach (var d in _data.Days)
+        foreach (var d in AllDays())
         {
             var day = d.Day;
             if (day == today) { r.TodayWh = d.Wh; r.TodayOnSec = d.OnSec; r.TodayLightSec = d.LightSec; r.TodayPeak = d.PeakW; }
@@ -585,7 +618,14 @@ public sealed class EnergyTracker
             }
         }
         var since = _data.Since ?? now;
+        foreach (var o in _data.Others)
+        {
+            // O outro sistema pode ter começado a medir antes deste
+            var os = o.Since ?? (o.Days.Count > 0 ? o.Days.Min(d => d.Day) : (DateTime?)null);
+            if (os is DateTime x && x < since) since = x;
+        }
         if (since > now) since = now;
+        r.Systems = Shares(today, ps, pe, from30);
         r.MeasuredSec = (now - since).TotalSeconds;
         r.TrackedDays30 = Math.Clamp((now - (since > from30 ? since : from30)).TotalDays, 1, 30);
 
@@ -604,6 +644,118 @@ public sealed class EnergyTracker
         double remaining = Math.Max(0, (pe - now).TotalDays);
         r.ForecastWh = r.PeriodWh + perDay * (remaining + untracked);
         return r;
+    }
+
+    // ---------------- Windows + Linux no mesmo PC ----------------
+
+    /// <summary>"Windows" ou "Linux": o sistema que está rodando agora.</summary>
+    public static string ThisOs => OperatingSystem.IsWindows() ? "Windows" : "Linux";
+
+    /// <summary>Os dias deste sistema somados com os do outro sistema do mesmo PC, do mais antigo ao mais novo.</summary>
+    public List<EnergyDay> AllDays()
+    {
+        if (_data.Others.Count == 0) return _data.Days;
+        var map = new SortedDictionary<string, EnergyDay>(StringComparer.Ordinal);
+        foreach (var d in _data.Days.Concat(_data.Others.SelectMany(o => o.Days)))
+        {
+            if (!map.TryGetValue(d.Date, out var t)) { map[d.Date] = t = new EnergyDay { Date = d.Date }; }
+            t.Wh += d.Wh; t.CpuWh += d.CpuWh; t.GpuWh += d.GpuWh; t.OnSec += d.OnSec;
+            t.LightSec += d.LightSec; t.LightWh += d.LightWh; t.LightCpuWh += d.LightCpuWh;
+            if (d.PeakW > t.PeakW) t.PeakW = d.PeakW;
+        }
+        return map.Values.ToList();
+    }
+
+    List<EnergySystemShare> Shares(DateTime today, DateTime ps, DateTime pe, DateTime from30)
+    {
+        EnergySystemShare Of(IEnumerable<EnergyDay> days, string os, bool self, DateTime? updated)
+        {
+            var s = new EnergySystemShare { Os = os, Self = self, Updated = updated };
+            foreach (var d in days)
+            {
+                var day = d.Day;
+                if (day == today) s.TodayWh += d.Wh;
+                if (day >= ps && day < pe) s.PeriodWh += d.Wh;
+                if (day >= from30 && day <= today) { s.Last30Wh += d.Wh; s.OnSec30 += d.OnSec; }
+            }
+            return s;
+        }
+        var list = new List<EnergySystemShare> { Of(_data.Days, ThisOs, true, null) };
+        foreach (var o in _data.Others) list.Add(Of(o.Days, o.Os, false, o.Updated));
+        return list;
+    }
+
+    /// <summary>Endereços físicos das placas de rede: o Windows e o Linux do mesmo PC enxergam as mesmas.</summary>
+    public static List<string> MachineKeys()
+    {
+        var list = new List<string>();
+        try
+        {
+            foreach (var n in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (n.NetworkInterfaceType is not (System.Net.NetworkInformation.NetworkInterfaceType.Ethernet
+                    or System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211
+                    or System.Net.NetworkInformation.NetworkInterfaceType.GigabitEthernet)) continue;
+                string name = (n.Name + " " + n.Description).ToLowerInvariant();
+                if (name.Contains("virtual") || name.Contains("vethernet") || name.Contains("hyper-v") || name.Contains("vmware")
+                    || name.Contains("docker") || name.StartsWith("veth") || name.StartsWith("virbr") || name.StartsWith("br-")
+                    || name.Contains("tap") || name.Contains("tun") || name.Contains("wsl") || name.Contains("bluetooth")) continue;
+                var b = n.GetPhysicalAddress().GetAddressBytes();
+                if (b.Length != 6 || b.All(x => x == 0) || (b[0] & 0x02) != 0) continue;   // vazio ou endereço inventado
+                string mac = Convert.ToHexString(b).ToLowerInvariant();
+                if (!list.Contains(mac)) list.Add(mac);
+            }
+        }
+        catch { }
+        list.Sort(StringComparer.Ordinal);
+        return list;
+    }
+
+    /// <summary>O histórico deste sistema para o celular levar ao outro sistema do PC (só os dias deste, até 120).</summary>
+    public object Export(string id) => new
+    {
+        id, os = ThisOs, updated = DateTime.Now, since = _data.Since, machine = MachineKeys(),
+        days = _data.Days.Where(d => d.Day >= DateTime.Today.AddDays(-120)).ToList(),
+        games = _data.Games.Where(g => g.Start >= DateTime.Today.AddDays(-120)).ToList(),
+    };
+
+    /// <summary>
+    /// Recebe o histórico do outro sistema do mesmo PC. Substitui a cópia anterior dele (nunca soma em cima),
+    /// então mandar a mesma coisa duas vezes não muda nada. Devolve o erro (ou null).
+    /// </summary>
+    public string? Import(string selfId, EnergyImport e)
+    {
+        if (string.IsNullOrEmpty(e.Id) || e.Id.Length is < 8 or > 40 || !e.Id.All(char.IsAsciiLetterOrDigit)) return "Identidade do outro sistema inválida.";
+        if (e.Id == selfId) return "Esse histórico é deste mesmo sistema.";
+        string os = e.Os is "Windows" or "Linux" ? e.Os : "";
+        if (os.Length == 0) return "O sistema precisa ser Windows ou Linux.";
+        if (os == ThisOs) return $"Os dois são {os}: só soma Windows com Linux do mesmo PC.";
+        var mine = MachineKeys();
+        if (e.Machine is { Count: > 0 } m && mine.Count > 0 && !m.Intersect(mine).Any())
+            return "Esse histórico é de outro PC (as placas de rede não batem).";
+        var days = (e.Days ?? new()).Where(d => d != null && d.Day != DateTime.MinValue && d.Day <= DateTime.Today.AddDays(1)).ToList();
+        if (days.Count > 400) return "Dias demais.";
+        foreach (var d in days)
+        {
+            // Um dia tem no máximo 24 h (25 no horário de verão) e o PC não passa de 3 kW na tomada
+            d.OnSec = Math.Clamp(d.OnSec, 0, 90000); d.LightSec = Math.Clamp(d.LightSec, 0, d.OnSec);
+            double max = d.OnSec / 3600 * 3000;
+            d.Wh = Math.Clamp(d.Wh, 0, max); d.CpuWh = Math.Clamp(d.CpuWh, 0, d.Wh); d.GpuWh = Math.Clamp(d.GpuWh, 0, d.Wh);
+            d.LightWh = Math.Clamp(d.LightWh, 0, d.Wh); d.LightCpuWh = Math.Clamp(d.LightCpuWh, 0, d.LightWh);
+            d.PeakW = Math.Clamp(d.PeakW, 0, 3000);
+        }
+        days = days.GroupBy(d => d.Date).Select(g => g.Last()).OrderBy(d => d.Date, StringComparer.Ordinal).ToList();
+        var games = (e.Games ?? new()).Where(g => g != null && g.Seconds >= 0 && g.Wh >= 0 && g.Wh < 1e6).Take(2000)
+            .Select(g => new GameEnergy { Name = (g.Name ?? "").Length > 80 ? g.Name![..80] : g.Name ?? "", Start = g.Start, Seconds = g.Seconds, Wh = g.Wh }).ToList();
+
+        var old = _data.Others.FirstOrDefault(o => o.Id == e.Id);
+        if (old != null && e.Updated < old.Updated) return null;   // cópia mais velha que a que já tem: ignora
+        // Outro sistema do mesmo tipo (reinstalou o Linux, por exemplo): o novo toma o lugar do antigo
+        _data.Others.RemoveAll(o => o.Id == e.Id || o.Os == os);
+        _data.Others.Add(new EnergyOther { Id = e.Id, Os = os, Updated = e.Updated, Since = e.Since, Days = days, Games = games });
+        _dirty = true;
+        SaveAsync();
+        return null;
     }
 
     void CheckGoal()
@@ -865,4 +1017,16 @@ public static class EnergyAdvisor
         "Dê de 3 a 5 dicas concretas em ordem de economia e diga quanto cada uma economiza por mês em reais quando der para estimar com os números do resumo. " +
         "Vale considerar: suspender o PC quando fica parado, o plano (ou modo) de energia do sistema, limitar o FPS nos jogos, limite de energia da placa de vídeo e desligar o monitor. " +
         "Seja honesto: ventoinhas gastam pouco (1 a 3 W cada) e mudar o perfil delas quase não muda a conta. Não invente dados que não estão no resumo.";
+}
+
+/// <summary>O que chega do outro sistema (o mesmo formato do Export).</summary>
+public sealed class EnergyImport
+{
+    public string? Id { get; set; }
+    public string? Os { get; set; }
+    public DateTime Updated { get; set; }
+    public DateTime? Since { get; set; }
+    public List<string>? Machine { get; set; }
+    public List<EnergyDay>? Days { get; set; }
+    public List<GameEnergy>? Games { get; set; }
 }

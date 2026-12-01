@@ -174,7 +174,8 @@ public sealed class PaginaEnergia : Pagina
         var fcColor = goal <= 0 ? Hud.Accent : fc > goal ? Hud.Danger : fc > goal * 0.9 ? Hud.Warn : Hud.Good;
         _mes.Children.Add(Cap($"GASTO DESDE {D(m.Start)}"));
         _mes.Children.Add(Hud.Num(R(m.Cost), 28, Hud.Text));
-        _mes.Children.Add(Hud.Sub($"{m.Kwh.ToString("0.0", Br)} kWh · tarifa {R(e.Tariff.Kwh)}/kWh", 11.5));
+        // Dual boot: o total já soma o Windows e o Linux; aqui mostra quanto foi em cada um
+        _mes.Children.Add(Hud.Sub($"{e.SplitText(Br) ?? m.Kwh.ToString("0.0", Br) + " kWh"} · tarifa {R(e.Tariff.Kwh)}/kWh", 11.5));
         _mes.Children.Add(Hud.Separator());
         _mes.Children.Add(Cap($"PREVISÃO ATÉ {D(m.End)}" + (m.ForecastRough ? " · INICIAL" : "")));
         _mes.Children.Add(Hud.Num(m.ForecastCost is float f ? R(f) : "—", 21, fcColor));

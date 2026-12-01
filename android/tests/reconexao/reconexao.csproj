@@ -11,6 +11,7 @@
     <Compile Include="../../ControleVentoinhasMobile/Services/QrPairing.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/PcFinder.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/ConnectionStore.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/EnergySync.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/LiveService.cs" />
   </ItemGroup>
 </Project>
