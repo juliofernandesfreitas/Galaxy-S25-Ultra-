@@ -244,6 +244,9 @@ public sealed partial class RemoteServer
 
         // ---------- Menu do celular: perfis e ligar/desligar (3.5.1) ----------
         MapMenuApi(app);
+
+        // ---------- Processos: o que pesa no PC e fechar de longe (3.12.0) ----------
+        MapProcessApi(app);
     }
 
     // ================= JSON: leitura do corpo =================
