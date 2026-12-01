@@ -57,6 +57,20 @@ public sealed partial class RemoteServer
             if (!_host.Energy.AiBusy) _ = _host.Energy.AskAiAsync(_hw);
             return EnergyJson();
         }))));
+        // Windows + Linux no mesmo PC: o celular leva o histórico de um sistema para o outro e os dois somam
+        app.MapGet("/api/energy/export", () => Api(async () => Ok(await OnUi(() => _host.Energy.Export(ServerId)))));
+        app.MapPost("/api/energy/import", (HttpRequest req) => Api(async () =>
+        {
+            var b = await Body(req);
+            EnergyImport e;
+            try { e = b.Deserialize<EnergyImport>(Json) ?? throw Bad("Mande o histórico do outro sistema."); }
+            catch (JsonException) { throw Bad("Histórico do outro sistema em formato errado."); }
+            return Ok(await OnUi(() =>
+            {
+                if (_host.Energy.Import(ServerId, e) is string err) throw Conflict(err);
+                return EnergyJson();
+            }));
+        }));
         app.MapGet("/api/energy/states", () => Ok(new
         {
             states = TariffTable.States.Select(s => new { uf = s.Uf, name = s.Name, company = s.Company, baseKwh = s.Base, taxesPercent = TariffTable.Taxes(s) }),
@@ -395,6 +409,11 @@ public sealed partial class RemoteServer
             {
                 name = g.Name, sessions = g.Sessions, hours = R(g.Seconds / 3600, 2), kwh = K(g.Wh), cost = C(g.Wh),
                 avgW = g.Seconds > 0 ? R(g.Wh * 3600 / g.Seconds, 0) : 0,
+            }),
+            systems = s.Systems.Select(x => new
+            {
+                os = x.Os, self = x.Self, monthKwh = K(x.PeriodWh), monthCost = C(x.PeriodWh), todayKwh = K(x.TodayWh),
+                last30Kwh = K(x.Last30Wh), onHours30 = R(x.OnSec30 / 3600, 1), updated = Iso(x.Updated),
             }),
             tips = EnergyAdvisor.LocalTips(s, p, now, t.HasGpu, _hw.GpuTemp?.Hardware.Name),
             aiTips = t.Data.AiTips, aiTipsAt = Iso(t.Data.AiTipsAt), aiBusy = t.AiBusy, aiError = t.AiError,

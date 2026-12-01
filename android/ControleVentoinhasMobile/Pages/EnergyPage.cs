@@ -140,6 +140,10 @@ public sealed class EnergyPage : LivePage
             days.Add(("Ontem", $"{Kwh(y.Kwh)} · {Money(y.Cost)}", null));
         }
         days.Add(("Últimos 30 dias", $"{Kwh(e.Last30.Kwh)} · {Money(e.Last30.Cost)}", null));
+        // Dual boot: o total já soma os dois sistemas do PC; aqui aparece quanto foi em cada um neste mês
+        if (e.Systems.Count > 1)
+            foreach (var x in e.Systems.OrderBy(x => x.Os))
+                days.Add(($"No {x.Os} (mês)", $"{Kwh(x.MonthKwh)} · {Money(x.MonthCost)}", x.Os == "Windows" ? Ui.Accent : Ui.Yellow));
         if (e.Month.ForecastCost is { } fc)
             days.Add(("Previsão do mês", $"{Kwh(e.Month.ForecastKwh ?? 0)} · {Money(fc)}", Ui.Teal));
         if (e.Today.OnHours is { } on)

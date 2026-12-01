@@ -253,6 +253,26 @@ public class EnergyDto
     public bool AiBusy { get; set; }
     public string? AiError { get; set; }
     public EnergyPrefsDto Prefs { get; set; } = new();
+    /// <summary>Quanto cada sistema do PC gastou (Windows e Linux em dual boot). O total já soma os dois.</summary>
+    public List<EnergySystemDto> Systems { get; set; } = new();
+
+    /// <summary>"Windows 12,3 kWh + Linux 4,1 kWh" quando os dois sistemas já foram somados; null se só tem um.</summary>
+    public string? SplitText(System.Globalization.CultureInfo c) => Systems.Count > 1
+        ? string.Join(" + ", Systems.OrderBy(x => x.Os).Select(x => $"{x.Os} {x.MonthKwh.ToString("0.0", c)} kWh"))
+        : null;
+}
+
+public class EnergySystemDto
+{
+    public string Os { get; set; } = "";
+    public bool Self { get; set; }
+    public float MonthKwh { get; set; }
+    public float MonthCost { get; set; }
+    public float TodayKwh { get; set; }
+    public float Last30Kwh { get; set; }
+    public float OnHours30 { get; set; }
+    /// <summary>Quando chegou a última cópia do outro sistema (null para o sistema conectado).</summary>
+    public DateTime? Updated { get; set; }
 }
 
 public class StateDto

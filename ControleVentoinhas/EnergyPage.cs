@@ -557,7 +557,12 @@ public class MonthView : Control
         TextRenderer.DrawText(g, $"GASTO DESDE {s.PeriodStart:dd/MM}", cap, new Point(0, 0), Theme.SubText, TextFormatFlags.NoPadding);
         using (var big = Ui.Hud(26))
             TextRenderer.DrawText(g, EnergyMath.Money(spent), big, new Point(-2, 14), Theme.Text, TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, $"{EnergyMath.Kwh(s.PeriodWh)} · tarifa {EnergyMath.Money(t)}/kWh", sub, new Point(0, 58), Theme.SubText, TextFormatFlags.NoPadding);
+        // Dual boot: mostra quanto foi no Windows e quanto foi no Linux (o total acima já soma os dois)
+        string kwhLine = s.Systems.Count > 1
+            ? string.Join(" + ", s.Systems.OrderBy(x => x.Os).Select(x => $"{x.Os} {EnergyMath.Kwh(x.PeriodWh)}"))
+            : EnergyMath.Kwh(s.PeriodWh);
+        TextRenderer.DrawText(g, $"{kwhLine} · tarifa {EnergyMath.Money(t)}/kWh", sub, new Rectangle(0, 58, Width, 16), Theme.SubText,
+            TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
 
         using (var lp = new Pen(Theme.HudBorder)) g.DrawLine(lp, 0, 84, Width, 84);
 

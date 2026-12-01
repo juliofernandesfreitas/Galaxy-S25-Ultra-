@@ -449,6 +449,8 @@ public sealed class LiveService
             await TidyLegacyAsync(api, id);
         }
         catch { }
+        // Windows + Linux no mesmo PC: leva o gasto de energia de um sistema para o outro (no máximo a cada 5 min)
+        _ = Task.Run(() => EnergySync.RunAsync(api, id));
     }
 
     /// <summary>
