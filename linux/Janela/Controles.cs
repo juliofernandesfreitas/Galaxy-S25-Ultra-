@@ -219,12 +219,6 @@ public sealed class Icone : Control
                 g.DrawEllipse(null, pen, new Point(cx, cy), w * .42, h * .42);
                 L(.5, .5, .5, .24); L(.5, .5, .68, .6);
                 break;
-<<<<<<< HEAD
-            case Tipo.Etiqueta:
-                // Versões: etiqueta com o furo
-                Lines(.1, .1, .52, .1, .92, .5, .52, .9, .1, .48, .1, .1);
-                g.DrawEllipse(null, pen, new Point(w * .3, h * .3), w * .07, h * .07);
-=======
             case Tipo.Coracao:
                 // Saúde: coração com o pulso no meio
                 {
@@ -233,7 +227,11 @@ public sealed class Icone : Control
                     for (int i = 1; i < hx.Length; i++) L(hx[i - 1], hy[i - 1], hx[i], hy[i]);
                     L(.22, .5, .38, .5); L(.38, .5, .45, .34); L(.45, .34, .55, .66); L(.55, .66, .62, .5); L(.62, .5, .78, .5);
                 }
->>>>>>> origin/main
+            case Tipo.Etiqueta:
+                // Versões: etiqueta com o furo
+                Lines(.1, .1, .52, .1, .92, .5, .52, .9, .1, .48, .1, .1);
+                g.DrawEllipse(null, pen, new Point(w * .3, h * .3), w * .07, h * .07);
+                break;
                 break;
             case Tipo.Lampada:
                 // Lâmpada: bulbo aberto embaixo, rosca e três raios de luz
