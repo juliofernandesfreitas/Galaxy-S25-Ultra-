@@ -135,6 +135,7 @@ public partial class MainForm : Form, IRemoteHost
         // Antes de qualquer jogo abrir: se o PC travou com overclock da última vez, volta ao padrão e registra.
         string? ocMsg = _ocPage.CheckLastRun();
         BuildSettingsPage();
+        AddPage("Versões", new VersionsPage());
         ShowPage(startPage != null && _pages.ContainsKey(startPage) ? startPage : "Ventoinhas");
         Shown += (_, _) =>
         {
@@ -375,7 +376,7 @@ public partial class MainForm : Form, IRemoteHost
             using (var pen = new Pen(Theme.Alpha(Theme.Accent, 80))) g.DrawPath(pen, path);
         };
         int nx = 10;
-        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gabinete", Icon2.Eye), ("Gráficos", Icon2.Chart), ("Linha do tempo", Icon2.Clock), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Saúde", Icon2.Heart), ("Overclock", Icon2.Bolt), ("RGB", Icon2.Bulb), ("Configurações", Icon2.Gear) })
+        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gabinete", Icon2.Eye), ("Gráficos", Icon2.Chart), ("Linha do tempo", Icon2.Clock), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Saúde", Icon2.Heart), ("Overclock", Icon2.Bolt), ("RGB", Icon2.Bulb), ("Configurações", Icon2.Gear), ("Versões", Icon2.Tag) })
         {
             var b = new NavItem(name, icon) { Tint = NavTint(name), Location = new Point(nx, 6) };
             if (name is "Configurações" or "Linha do tempo") b.Width = 104;
@@ -514,7 +515,7 @@ public partial class MainForm : Form, IRemoteHost
     static Color NavTint(string page) => page switch
     {
         "Ventoinhas" => Theme.Sky, "Gabinete" => Theme.Red, "Gráficos" => Theme.Blue, "Sensores" => Theme.Orange,
-        "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, "RGB" => Theme.Lime, "Linha do tempo" => Theme.Orange, "Saúde" => Theme.Red, _ => Theme.Slate
+        "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, "RGB" => Theme.Lime, "Linha do tempo" => Theme.Orange, "Saúde" => Theme.Red, "Versões" => Theme.Teal, _ => Theme.Slate
     };
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)

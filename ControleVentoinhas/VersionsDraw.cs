@@ -61,7 +61,7 @@ public sealed class VersionsScene
     // Medidas da lista
     const float Gap = 14;
     float Pad(bool compact) => compact ? 14 : 18;
-    float TagW(bool compact) => compact ? 82 : 92;
+    float TagW(bool compact) => compact ? 72 : 92;
     float BodySize(bool compact) => compact ? 14.5f : 14f;
     float LineH(bool compact) => BodySize(compact) * 1.42f;
     float TitleSize(bool compact) => compact ? 18 : 18;

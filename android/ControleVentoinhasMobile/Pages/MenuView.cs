@@ -39,6 +39,7 @@ public sealed class MenuView : ContentView
         ("Sistema", "🖥", "PCs pareados", Ui.Slate, "//mais/pcs", false),
         ("Sistema", "🌐", "Fora de casa", Ui.Teal, "//mais/fora", true),
         ("Sistema", "⛁", "Backup", Ui.Good, "//mais/backup", true),
+        ("Sistema", "🏷", "Versões", Ui.Teal, "//mais/versoes", true),
         ("Sistema", "⚙", "Configurações", Ui.Slate, "//mais/config", false),
     };
 
