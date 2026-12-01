@@ -258,6 +258,12 @@
       "sub": "Central do PC no celular",
       "versoes": [
         {
+          "v": "2.26.0", "data": "2026-12-01", "titulo": "Aviso de aparelho pareado",
+          "novo": [
+            "Aviso com vibração própria quando outro celular for pareado com o PC, para saber na hora se não foi você (precisa da Central do PC 3.25 ou mais nova). Chave em Alertas."
+          ]
+        },
+        {
           "v": "2.25.0", "data": "2026-12-01", "titulo": "Digital, cortina e fim de jogo",
           "novo": [
             "Digital, rosto ou PIN do celular antes de desligar, reiniciar ou aplicar overclock no PC (também pela voz). Dá para desligar em Configurações › Este celular.",
