@@ -22,6 +22,8 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("ligar", typeof(PowerPage));
         Routing.RegisterRoute("pcs", typeof(PcsPage));
         Routing.RegisterRoute("gabinete", typeof(GabinetePage));
+        Routing.RegisterRoute("processos", typeof(ProcessesPage));
+        Routing.RegisterRoute("voz", typeof(VoicePage));
         Routing.RegisterRoute("rgb", typeof(RgbPage));
     }
 

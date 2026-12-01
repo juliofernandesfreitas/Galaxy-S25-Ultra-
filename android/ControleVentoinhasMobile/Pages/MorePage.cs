@@ -28,6 +28,8 @@ public sealed class MorePage : LivePage
             ("✦", "Assistente de IA", "Monta perfis e analisa sessões", Ui.Teal, "ia"),
             ("⚙", "Desempenho", "Uso de CPU, GPU, RAM e FPS", Ui.Accent, "desempenho"),
             ("💾", "Discos", "Saúde e vida útil dos SSDs", Ui.Blue, "discos"),
+            ("▤", "Processos", "O que pesa no PC, fechar programas", Ui.Orange, "processos"),
+            ("🎤", "Comandos de voz", "Bixby, Gemini e “Central, modo jogo”", Ui.Accent, "voz"),
             ("☰", "Perfis", "Criar, renomear, troca automática", Ui.Accent, "perfis"),
             ("🔔", "Alertas", "Avisos com o app fechado", Ui.Warn, "alertas"),
             ("⏼", "Ligar e desligar", "Suspender, desligar, ligar pela rede", Ui.Danger, "ligar"),

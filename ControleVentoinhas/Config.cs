@@ -249,6 +249,8 @@ public class AppConfig
     public AutoProfilePrefs AutoProfile { get; set; } = new();
     /// <summary>Desligar sozinho num horário.</summary>
     public PowerPrefs Power { get; set; } = new();
+    /// <summary>Clima lá fora e reforço das curvas nos dias quentes.</summary>
+    public ClimaPrefs Clima { get; set; } = new();
     /// <summary>Luzes RGB da placa-mãe pelo OpenRGB.</summary>
     public RgbPrefs Rgb { get; set; } = new();
 
@@ -311,6 +313,8 @@ public class AppConfig
         Update ??= new();
         AutoProfile ??= new();
         Power ??= new();
+        Clima ??= new();
+        Clima.EnsureDefaults();
         Rgb ??= new();
         Rgb.EnsureDefaults();
         if (!PowerPrefs.TryTime(Power.ShutdownAt, out _)) Power.ShutdownAt = null;
