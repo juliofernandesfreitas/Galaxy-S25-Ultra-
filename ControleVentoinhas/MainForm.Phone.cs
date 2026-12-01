@@ -16,6 +16,7 @@ public partial class MainForm
     void InitPhoneMenu()
     {
         _power ??= new PowerControl(_cfg, () => _sessions.GameRunning);
+        _sessions.GameChanged += RememberGame;
         _sessions.GameChanged += EvaluateAutoProfile;
         _clockTimer.Tick += (_, _) =>
         {
@@ -57,11 +58,7 @@ public partial class MainForm
         string old = profile.Name;
         profile.Name = newName;
         if (_cfg.ActiveProfile == old) _cfg.ActiveProfile = newName;
-        var a = _cfg.AutoProfile;
-        if (a.Game == old) a.Game = newName;
-        if (a.Night != null && a.Night.Profile == old) a.Night.Profile = newName;
-        if (a.Applied == old) a.Applied = newName;
-        if (a.ReturnTo == old) a.ReturnTo = newName;
+        _cfg.AutoProfile.ProfileRenamed(old, newName);
         ConfigChanged();
         RefreshProfiles();
     }
@@ -70,11 +67,7 @@ public partial class MainForm
     {
         string name = profile.Name;
         _cfg.Profiles.Remove(profile);
-        var a = _cfg.AutoProfile;
-        if (a.Game == name) a.Game = null;
-        if (a.Night != null && a.Night.Profile == name) a.Night = null;
-        if (a.Applied == name) a.Applied = null;
-        if (a.ReturnTo == name) a.ReturnTo = null;
+        _cfg.AutoProfile.ProfileRemoved(name);
         if (_cfg.ActiveProfile == name) SwitchProfile(_cfg.Profiles[0].Name);
         else { ConfigChanged(); RefreshProfiles(); }
     }
@@ -83,6 +76,7 @@ public partial class MainForm
     {
         _saver.Request();
         EvaluateAutoProfile();
+        _gamesReload?.Invoke();
     }
 
     (string? Profile, string? Reason) IRemoteHost.AutoProfileNow
@@ -96,6 +90,12 @@ public partial class MainForm
 
     // ---------- Troca automática ----------
 
+    /// <summary>Guarda o jogo que abriu na lista dos vistos (para escolher o perfil dele sem digitar).</summary>
+    void RememberGame()
+    {
+        if (_sessions.Game is { } g && _cfg.AutoProfile.Remember(g.Exe, g.Name)) _saver.Request();
+    }
+
     bool ProfileExists(string? name) => name != null && _cfg.Profiles.Any(p => p.Name == name);
 
     /// <summary>O perfil que a troca automática quer agora (jogo vence a noite), ou null.</summary>
@@ -104,7 +104,12 @@ public partial class MainForm
         reason = null;
         var a = _cfg.AutoProfile;
         if (!a.Enabled) return null;
-        if (ProfileExists(a.Game) && _sessions.GameRunning) { reason = "game"; return a.Game; }
+        if (_sessions.GameRunning)
+        {
+            // Perfil do próprio jogo (3.25) vence o perfil geral de jogo
+            if (a.For(_sessions.Game?.Exe) is { } gp && ProfileExists(gp.Profile)) { reason = "game"; return gp.Profile; }
+            if (ProfileExists(a.Game)) { reason = "game"; return a.Game; }
+        }
         if (a.Night is { } n && ProfileExists(n.Profile) && InWindow(DateTime.Now.TimeOfDay, n.From, n.To)) { reason = "night"; return n.Profile; }
         return null;
     }

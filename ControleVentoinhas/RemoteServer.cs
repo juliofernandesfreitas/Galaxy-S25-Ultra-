@@ -160,7 +160,7 @@ public sealed partial class RemoteServer : IDisposable
     WebApplication? _app;
     CancellationTokenSource? _stopping;
     Task? _discovery;
-    volatile HashSet<string> _tokenHashes = new();
+    volatile Dictionary<string, RemoteDevice> _tokenHashes = new();
     volatile StatusDto? _last;
     volatile string? _lastMessage;
     volatile string _code = "";
@@ -334,8 +334,56 @@ public sealed partial class RemoteServer : IDisposable
         RaiseChanged();
     }
 
-    void ReloadTokens() =>
-        _tokenHashes = _cfg.RemoteDevices.Select(d => d.TokenHash).ToHashSet(StringComparer.Ordinal);
+    /// <summary>Esquece um aparelho só (os outros continuam pareados). Chamar na thread da interface.</summary>
+    public bool ForgetDevice(string id)
+    {
+        var d = _cfg.RemoteDevices.FirstOrDefault(x => x.Id == id);
+        if (d == null) return false;
+        _cfg.RemoteDevices.Remove(d);
+        _saveNow();
+        ReloadTokens();
+        foreach (var c in _clients.Keys) if (c.DeviceId == id) c.Abort();
+        RaiseChanged();
+        return true;
+    }
+
+    /// <summary>Aparelhos com o WebSocket aberto agora (pelo id).</summary>
+    public bool DeviceOnline(string id) => _clients.Keys.Any(c => c.DeviceId == id);
+
+    void ReloadTokens()
+    {
+        var map = new Dictionary<string, RemoteDevice>(StringComparer.Ordinal);
+        foreach (var d in _cfg.RemoteDevices) map.TryAdd(d.TokenHash, d);
+        _tokenHashes = map;
+    }
+
+    const string CallerKey = "cv.device";
+    readonly ConcurrentDictionary<string, long> _touched = new();
+
+    /// <summary>O aparelho pareado que fez este pedido (null = a janela do próprio PC no Linux).</summary>
+    static RemoteDevice? Caller(HttpContext ctx) => ctx.Items.TryGetValue(CallerKey, out var d) ? d as RemoteDevice : null;
+
+    /// <summary>Nome do aparelho que fez o pedido, para a linha do tempo ("Galaxy S25 Ultra" ou "a janela do PC").</summary>
+    static string CallerName(HttpContext ctx) => Caller(ctx)?.Name is { Length: > 0 } n ? n : "a janela do PC";
+
+    /// <summary>Guarda o último acesso (no máximo 1 vez por minuto, na thread da interface, gravação com atraso).</summary>
+    void Touch(RemoteDevice d, HttpContext ctx)
+    {
+        long tick = Environment.TickCount64;
+        if (_touched.TryGetValue(d.Id, out var last) && tick - last < 60_000) return;
+        _touched[d.Id] = tick;   // marca já para não postar de novo no mesmo minuto
+        var now = DateTime.Now;
+        var ip = ctx.Connection.RemoteIpAddress;
+        string? ipText = ip == null ? null : (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+        bool away = Tailnet.InRange(ip);
+        _ui.Post(_ =>
+        {
+            d.LastSeen = now;
+            d.LastIp = ipText;
+            d.LastAway = away;
+            _save();
+        }, null);
+    }
 
     static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
@@ -345,7 +393,12 @@ public sealed partial class RemoteServer : IDisposable
         if (string.IsNullOrEmpty(token)) token = ctx.Request.Query["token"].FirstOrDefault();
         if (string.IsNullOrEmpty(token) || token.Length > 200) return false;
         string hash = Hash(token);
-        if (_tokenHashes.Contains(hash)) return true;
+        if (_tokenHashes.TryGetValue(hash, out var dev))
+        {
+            ctx.Items[CallerKey] = dev;
+            Touch(dev, ctx);
+            return true;
+        }
         bool other = false;
         PlatformAuthorized(ctx, hash, ref other);
         return other;
@@ -371,7 +424,11 @@ public sealed partial class RemoteServer : IDisposable
             if (!CryptographicOperations.FixedTimeEquals(given, expected)) return null;
 
             string t = Base64Url(RandomNumberGenerator.GetBytes(32));
-            _cfg.RemoteDevices.Add(new RemoteDevice { Name = device, TokenHash = Hash(t), PairedAt = DateTime.Now });
+            _cfg.RemoteDevices.Add(new RemoteDevice
+            {
+                Name = device, TokenHash = Hash(t), PairedAt = DateTime.Now, LastSeen = DateTime.Now,
+                Id = Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant(),
+            });
             // Grava já: antes esperava 1,5 s, e reiniciar no outro sistema logo depois de parear perdia o pareamento
             _saveNow();
             ReloadTokens();
@@ -389,6 +446,9 @@ public sealed partial class RemoteServer : IDisposable
             return Error(401, "Código de pareamento errado.");
         }
         _failures.TryRemove(ip, out _);
+        // Os outros celulares pareados recebem o aviso (campo "notices" do status) e a linha do tempo registra
+        Notices.Add("paired", "Novo celular pareado", $"{device} às {DateTime.Now:HH:mm}");
+        _ui.Post(_ => { try { Timeline?.RemoteCommand("Novo aparelho pareado: " + device, $"Pareado pelo código, do endereço {ip}.", 1); } catch { } }, null);
         return Results.Json(new { token, name = PcName, id = ServerId, os = OsFamily }, Json);
     }
 
@@ -601,6 +661,7 @@ public sealed partial class RemoteServer : IDisposable
         {
             Local = remoteIp != null && System.Net.IPAddress.IsLoopback(remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp),
             ViaTailscale = Tailnet.InRange(remoteIp),
+            DeviceId = Caller(ctx)?.Id,
         };
         _clients[client] = 0;
         _fps.Acquire();
@@ -691,6 +752,8 @@ public sealed partial class RemoteServer : IDisposable
         public bool Local { get; init; }
         /// <summary>Celular fora de casa, pelo Tailscale (cai se o "fora de casa" for desligado).</summary>
         public bool ViaTailscale { get; init; }
+        /// <summary>Aparelho pareado desta conexão (null = janela do próprio PC). Desconectar o aparelho derruba a conexão.</summary>
+        public string? DeviceId { get; init; }
         /// <summary>Intervalo mínimo entre status (setRate); 0 = a cada leitura do PC.</summary>
         public volatile int MinMs;
         public long LastSent;

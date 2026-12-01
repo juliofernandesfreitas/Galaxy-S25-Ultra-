@@ -459,6 +459,7 @@ public partial class MainForm : Form, IRemoteHost
         _profile.SelectedItem = _cfg.ActiveProfile;
         _profile.EndUpdate();
         RefreshProfileChips();
+        _gamesReload?.Invoke();
     }
 
     /// <summary>Botões dos perfis acima das ventoinhas (atalho para trocar de perfil).</summary>
@@ -1097,6 +1098,7 @@ public partial class MainForm : Form, IRemoteHost
         var remote = new RemotePanel(_cfg, _remote, () => _saver.Request());
         t6.Controls.Add(remote); t6.SetColumnSpan(remote, 2);
 
+        BuildGameProfilesSection(Section("Perfil por jogo", "Cada jogo pode ter o próprio perfil de ventoinhas. Quando ele abre, a Central troca sozinha.", labelW: 170), RowOf, Check);
         BuildClimaSection(Section("Clima lá fora", "A temperatura de Santa Luzia/MG (Open-Meteo, grátis). Nos dias quentes o ar do quarto já entra quente: as curvas sobem um pouco.", labelW: 190), RowOf, Num, Check);
 
         var t7 = Section($"Sobre · Central do PC · versão {AppInfo.Version}", "Backup dos perfis e ajustes, informações do PC e imagens para enviar.", full: true);

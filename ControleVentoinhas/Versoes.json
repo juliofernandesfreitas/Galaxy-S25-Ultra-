@@ -7,6 +7,15 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.25.0", "data": "2026-12-01", "titulo": "Perfil por jogo e aparelhos pareados",
+          "novo": [
+            "Perfil por jogo: cada jogo pode ter o próprio perfil de ventoinhas (Configurações › Perfil por jogo). Quando o jogo fecha, volta o perfil de antes.",
+            "Lista dos celulares pareados com o último acesso, e o botão para desconectar só um deles.",
+            "Desligar, reiniciar, overclock, fechar programa, restaurar backup e parear pedidos de outro aparelho entram na Linha do tempo com o nome de quem pediu.",
+            "Quando um celular novo é pareado, os outros celulares recebem um aviso."
+          ]
+        },
+        {
           "v": "3.24.0", "data": "2026-12-01", "titulo": "Histórico de versões",
           "novo": [
             "Aba Versões: todas as versões do programa, do aplicativo e do relógio, com o que entrou, o que mudou e o que foi corrigido em cada uma.",

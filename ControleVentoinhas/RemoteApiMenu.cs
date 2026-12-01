@@ -56,6 +56,7 @@ public sealed partial class RemoteServer
             if (!PowerControl.Actions.Contains(action))
                 throw Bad("\"action\" precisa ser sleep, lock, restart, shutdown ou cancel.");
             await OnUi(() => { _host.Power.Request(action); return 0; });
+            Audit(ctx, PowerTitle(action), action == "cancel" ? null : "O PC mostra um aviso de 30 s antes.", action is "restart" or "shutdown" ? 2 : action == "cancel" ? 0 : 1);
             return Accepted(await PowerJson(ctx));
         }));
         app.MapPost("/api/power/schedule", (HttpRequest req) => Api(async () =>
@@ -116,7 +117,26 @@ public sealed partial class RemoteServer
     {
         // Valida tudo antes de mudar qualquer coisa
         bool? enabled = Bool(b, "enabled");
-        bool hasGame = Has(b, "game", out var g), hasNight = Has(b, "night", out var n);
+        bool hasGame = Has(b, "game", out var g), hasNight = Has(b, "night", out var n), hasGames = Has(b, "games", out var gl);
+        List<GameProfile>? games = null;
+        if (hasGames)
+        {
+            if (gl.ValueKind != JsonValueKind.Array) throw Bad("\"games\" precisa ser uma lista [{\"exe\",\"name\",\"profile\"}].");
+            games = new();
+            foreach (var it in gl.EnumerateArray())
+            {
+                string exe = (StrOf(it, "exe") ?? "").Trim();
+                if (exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) exe = exe[..^4];
+                if (exe.Length is 0 or > 80 || exe.Any(c => char.IsControl(c) || c is '/' or '\\')) throw Bad("Cada jogo precisa do \"exe\" (nome do programa, sem pasta).");
+                var prof = FindProfile(StrOf(it, "profile")) ?? throw Bad($"O perfil do jogo \"{exe}\" não existe.");
+                string name = (StrOf(it, "name") ?? "").Trim();
+                if (name.Length == 0) name = _cfg.AutoProfile.Seen.FirstOrDefault(x => x.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase))?.Name ?? exe;
+                if (name.Length > 60) name = name[..60];
+                games.RemoveAll(x => x.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase));
+                games.Add(new GameProfile { Exe = exe, Name = name, Profile = prof.Name });
+            }
+            if (games.Count > AutoProfilePrefs.MaxGames) throw Bad($"No máximo {AutoProfilePrefs.MaxGames} jogos com perfil próprio.");
+        }
         string? game = null;
         NightProfile? night = null;
         if (hasGame && g.ValueKind != JsonValueKind.Null)
@@ -137,6 +157,7 @@ public sealed partial class RemoteServer
         if (enabled is bool e) a.Enabled = e;
         if (hasGame) a.Game = game;
         if (hasNight) a.Night = night;
+        if (games != null) a.Games = games;
         _host.AutoProfileChanged();
     }
 
@@ -164,6 +185,9 @@ public sealed partial class RemoteServer
                 night = a.Night == null ? null : new { profile = a.Night.Profile, from = a.Night.From, to = a.Night.To },
                 applied = now.Profile,
                 reason = now.Reason,
+                // 3.25: perfil de cada jogo e os jogos que o PC já viu abrir (para escolher sem digitar)
+                games = a.Games.Select(x => new { exe = x.Exe, name = x.Name, profile = x.Profile }),
+                seen = a.Seen.Select(x => new { exe = x.Exe, name = x.Name, profile = a.For(x.Exe)?.Profile }),
             },
         };
     }

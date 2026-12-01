@@ -49,3 +49,37 @@ a cada versão nova, ponha a entrada no topo do produto `relogio` em `ControleVe
 - Sem SDK Android aqui? `android-apk.yml` também compila o relógio. O APK do relógio só vai para
   `/mnt/project-files/app-android/relogio/` (não para `ControleVentoinhas/`), e só quando o usuário pedir.
 - Nunca foi testado num Galaxy Watch real: ao mexer no bloco ou na complicação, mantenha o código defensivo.
+
+## Programa do PC (Windows e Linux)
+
+Hardware do usuário: ROG STRIX B550-F GAMING WIFI II (Nuvoton NCT6798D), Ryzen 7 5700X, GTX 1050 Ti, monitor de 75 Hz.
+
+- Uma versão só para os dois sistemas: `<Version>` de `ControleVentoinhas/ControleVentoinhas.csproj`. A cada versão
+  nova, ponha a entrada no topo do produto `pc` em `ControleVentoinhas/Versoes.json`. Mudar a versão na main
+  publica o release `vX.Y.Z` (Windows) e depois o `.deb`/AppImage do Linux no mesmo release.
+- Windows (`ControleVentoinhas/`): WinForms + LibreHardwareMonitor. `MainForm.cs` (abas e Configurações; seções em
+  `Section(...)`), `MainForm.*.cs` (partes: celular/perfis automáticos em `MainForm.Phone.cs`, perfil por jogo em
+  `MainForm.GameProfiles.cs`, clima), `HardwareService.cs` (leitura numa thread própria, snapshot `Latest`,
+  segurança de 85 °C), `Config.cs` (`config.json` em %AppData%; `EnsureDefaults` normaliza tudo que vem do disco).
+- Servidor do celular (comum aos dois sistemas): `RemoteServer.cs` (Kestrel, pareamento, token, WebSocket) e as rotas
+  em `RemoteApi*.cs` (partial). Comandos rodam na thread da interface por `OnUi(...)`. Comando perigoso que vem de
+  fora chama `Audit(ctx, ...)` (vai para a Linha do tempo com o nome do aparelho). Toda rota nova vai em `docs/API-celular.md`.
+- Linux (`linux/`): `Servico/` é o serviço root do systemd que reaproveita os arquivos do Windows por links no
+  `.csproj` (arquivo novo comum ao servidor precisa de um `<Compile Include=... Link=...>` lá), com `Lhm/` imitando a
+  LibreHardwareMonitor sobre o sysfs e `ServiceHost.cs` no papel do `MainForm`. `Janela/` é a janela Avalonia (só
+  código, sem XAML), que fala com o serviço pela mesma API (+ `/api/local/*`). O que muda em `MainForm.Phone.cs`
+  quase sempre precisa do mesmo em `ServiceHost.cs`.
+- No Linux não há FPS de jogos nem a aba Overclock.
+
+Compilar e testar aqui (sem Windows): `apt-get install -y dotnet-sdk-10.0`; Windows com
+`dotnet build -p:EnableWindowsTargeting=true` em `ControleVentoinhas/` (só compila, não roda). Linux de verdade:
+
+```sh
+python3 linux/teste/pc-simulado.py /tmp/sim &          # sysfs falso igual ao PC do usuário
+CENTRALDOPC_SYSFS=/tmp/sim CENTRALDOPC_RUN=/tmp/sim/run XDG_CONFIG_HOME=/tmp/sim/config \
+  linux/Servico/bin/Debug/net10.0/centraldopc-servico &
+cd linux/teste/cliente && dotnet run -- /tmp/sim/run     # testa as rotas com o ApiClient do celular
+```
+
+A janela tira fotos sem tela: `centraldopc --prints PASTA --abas Config` (com as mesmas variáveis do serviço).
+O usuário pediu para não gerar prévias (fotos/vídeos) antes de juntar: só aplicar.

@@ -425,6 +425,16 @@ public sealed class EventTimeline : IDisposable
         New(TimelineKinds.FanStop, 2, $"Ventoinha parada: {f.Info.Name}", "Deveria estar girando, mas marcou 0 RPM por 6 segundos.", DateTime.Now);
     }
 
+    /// <summary>
+    /// Comando que veio de fora (celular, relógio ou a janela do Linux): desligar, overclock, fechar programa, pareamento.
+    /// Fica registrado com o nome do aparelho que mandou. Chamar na thread da interface.
+    /// </summary>
+    public void RemoteCommand(string title, string? detail, int level = 1)
+    {
+        if (!On) return;
+        New(TimelineKinds.Remote, Math.Clamp(level, 0, 2), title, detail, DateTime.Now, trace: false);
+    }
+
     string? _profile;
 
     void CheckProfile(HardwareSnapshot s)
@@ -827,7 +837,7 @@ public sealed class EventTimeline : IDisposable
         {
             var e = _events[i];
             if (e.End < from && !e.Open) { if (e.At < from.AddHours(-2)) break; continue; }
-            if (e.Kind is TimelineKinds.Profile or TimelineKinds.Boot) continue;
+            if (e.Kind is TimelineKinds.Profile or TimelineKinds.Boot or TimelineKinds.Remote) continue;
             yield return e;
         }
     }

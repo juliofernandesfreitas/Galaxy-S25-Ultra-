@@ -14,6 +14,9 @@ public class RemotePanel : FlowLayoutPanel
     readonly Label _code = new() { AutoSize = true, Font = new Font("Consolas", 22f, FontStyle.Bold), Margin = new Padding(0, 2, 12, 0) };
     readonly Label _devices = new() { AutoSize = true, Margin = new Padding(0, 9, 8, 0) };
     readonly FlowLayoutPanel _pairRow = Row(), _devRow = Row();
+    /// <summary>Um aparelho por linha: nome, último acesso e "Desconectar" (3.25).</summary>
+    readonly FlowLayoutPanel _devList = new() { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 2) };
+    string _devKey = "";
     readonly PictureBox _qr = new() { Size = new Size(184, 184), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, Margin = new Padding(0, 6, 16, 0) };
     readonly Label _qrHint = new()
     {
@@ -85,11 +88,11 @@ public class RemotePanel : FlowLayoutPanel
             RefreshAway();
         };
         // O Tailscale liga e desliga por fora do programa: confere de tempos em tempos com a tela aberta
-        _awayTimer.Tick += (_, _) => { if (Visible) RefreshAway(); };
+        _awayTimer.Tick += (_, _) => { if (Visible) { RefreshAway(); RefreshDevices(); } };
         _awayTimer.Start();
         Disposed += (_, _) => _awayTimer.Dispose();
 
-        Controls.AddRange(new Control[] { _enabled, portRow, _status, _qrRow, _pairRow, _devRow, _away, _awayStatus, _awayGet, hint });
+        Controls.AddRange(new Control[] { _enabled, portRow, _status, _qrRow, _pairRow, _devRow, _devList, _away, _awayStatus, _awayGet, hint });
 
         _enabled.CheckedChanged += async (_, _) =>
         {
@@ -157,6 +160,50 @@ public class RemotePanel : FlowLayoutPanel
             1 => $"1 celular pareado ({_cfg.RemoteDevices[0].Name}).",
             _ => $"{n} celulares pareados."
         };
+        RefreshDevices();
+    }
+
+    /// <summary>Lista dos aparelhos (refeita só quando algo que aparece mudou, para não piscar).</summary>
+    void RefreshDevices()
+    {
+        var devs = _cfg.RemoteDevices.OrderByDescending(d => d.LastSeen ?? d.PairedAt).ToList();
+        string key = string.Join("|", devs.Select(d => $"{d.Id}:{d.Name}:{RemoteServer.SeenText(d.LastSeen)}:{d.LastAway}:{_server.DeviceOnline(d.Id)}"));
+        if (key == _devKey) return;
+        _devKey = key;
+        _devList.SuspendLayout();
+        foreach (Control c in _devList.Controls.Cast<Control>().ToList()) c.Dispose();
+        _devList.Controls.Clear();
+        foreach (var d in devs)
+        {
+            var row = Row();
+            row.Margin = new Padding(12, 0, 0, 0);
+            bool online = _server.DeviceOnline(d.Id);
+            row.Controls.Add(new Label
+            {
+                AutoSize = true, Margin = new Padding(0, 9, 8, 0), Font = new Font(Font, FontStyle.Bold),
+                Text = (online ? "● " : "○ ") + d.Name,
+                ForeColor = online ? Theme.Good : Theme.Text,
+            });
+            string seen = online ? "conectado agora" : "último acesso: " + RemoteServer.SeenText(d.LastSeen);
+            if (d.LastAway) seen += " (fora de casa)";
+            row.Controls.Add(new Label
+            {
+                AutoSize = true, Margin = new Padding(0, 9, 8, 0), ForeColor = Theme.SubText,
+                Text = $"pareado em {d.PairedAt:dd/MM/yyyy}  ·  {seen}",
+            });
+            var off = Theme.FlatButton("Desconectar");
+            off.Margin = new Padding(0, 4, 0, 0);
+            string id = d.Id, name = d.Name;
+            off.Click += (_, _) =>
+            {
+                if (MessageBox.Show(FindForm(), $"Desconectar \"{name}\"? Ele vai precisar do código de novo. Os outros continuam pareados.",
+                        "Central do PC", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    _server.ForgetDevice(id);
+            };
+            row.Controls.Add(off);
+            _devList.Controls.Add(row);
+        }
+        _devList.ResumeLayout();
     }
 
     /// <summary>Linha "fora de casa": o que falta para o celular conectar pelos dados móveis.</summary>

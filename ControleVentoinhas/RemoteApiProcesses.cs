@@ -27,6 +27,7 @@ public sealed partial class RemoteServer
                 if (g.Protect != null) throw Conflict($"{g.Name} não pode ser fechado pelo celular. {g.Protect}");
                 var (asked, remaining, error) = w.Close(g, force);
                 if (error != null) throw Conflict(error);
+                Audit(req.HttpContext, (force ? "Programa fechado à força: " : "Programa fechado: ") + g.Name, null, force ? 1 : 0);
                 string msg = remaining == 0 ? $"{g.Name} foi fechado."
                     : force ? $"{g.Name}: {remaining} de {g.Count} processos ainda não fecharam."
                     : $"Pedi para {g.Name} fechar. Se ele perguntar se quer salvar, responda no PC (ou use Forçar).";

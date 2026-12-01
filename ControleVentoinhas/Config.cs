@@ -151,6 +151,56 @@ public class AutoProfilePrefs
     public string? Applied { get; set; }
     /// <summary>Perfil para onde voltar quando a troca automática terminar.</summary>
     public string? ReturnTo { get; set; }
+    /// <summary>Perfil de cada jogo (3.25). Vence o perfil geral de jogo ("Game").</summary>
+    public List<GameProfile> Games { get; set; } = new();
+    /// <summary>Últimos jogos que o PC viu abrir (para escolher na lista sem digitar). Profile fica vazio.</summary>
+    public List<GameProfile> Seen { get; set; } = new();
+
+    public const int MaxGames = 40, MaxSeen = 20;
+
+    /// <summary>O perfil escolhido para este jogo (null = usa o perfil geral de jogo).</summary>
+    public GameProfile? For(string? exe) =>
+        string.IsNullOrEmpty(exe) ? null : Games.FirstOrDefault(g => g.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Guarda o jogo na lista dos vistos (o mais recente em cima). Devolve true se mudou algo.</summary>
+    public bool Remember(string exe, string name)
+    {
+        if (string.IsNullOrWhiteSpace(exe) || exe == "manual") return false;
+        int i = Seen.FindIndex(g => g.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase));
+        if (i == 0 && Seen[0].Name == name) return false;
+        if (i >= 0) Seen.RemoveAt(i);
+        Seen.Insert(0, new GameProfile { Exe = exe, Name = name });
+        if (Seen.Count > MaxSeen) Seen.RemoveRange(MaxSeen, Seen.Count - MaxSeen);
+        return true;
+    }
+
+    /// <summary>Um perfil mudou de nome: os jogos que usavam ele seguem junto.</summary>
+    public void ProfileRenamed(string old, string now)
+    {
+        if (Game == old) Game = now;
+        if (Night != null && Night.Profile == old) Night.Profile = now;
+        if (Applied == old) Applied = now;
+        if (ReturnTo == old) ReturnTo = now;
+        foreach (var g in Games) if (g.Profile == old) g.Profile = now;
+    }
+
+    /// <summary>Um perfil foi apagado: tira ele de todas as trocas automáticas.</summary>
+    public void ProfileRemoved(string name)
+    {
+        if (Game == name) Game = null;
+        if (Night != null && Night.Profile == name) Night = null;
+        if (Applied == name) Applied = null;
+        if (ReturnTo == name) ReturnTo = null;
+        Games.RemoveAll(g => g.Profile == name);
+    }
+}
+
+/// <summary>Um jogo e o perfil dele. Exe é o nome do processo sem ".exe" (igual à gravação das sessões).</summary>
+public class GameProfile
+{
+    public string Exe { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Profile { get; set; } = "";
 }
 
 public class NightProfile
@@ -190,6 +240,13 @@ public class RemoteDevice
     public string Name { get; set; } = "";
     public string TokenHash { get; set; } = "";
     public DateTime PairedAt { get; set; }
+    /// <summary>Identificador curto (vai na lista de aparelhos e em DELETE /api/devices/{id}). Nunca o token.</summary>
+    public string Id { get; set; } = "";
+    /// <summary>Último pedido deste aparelho (null = nunca usou depois da 3.25.0).</summary>
+    public DateTime? LastSeen { get; set; }
+    public string? LastIp { get; set; }
+    /// <summary>Último acesso veio pelo Tailscale (fora de casa).</summary>
+    public bool LastAway { get; set; }
 }
 
 public class AppConfig
@@ -321,6 +378,10 @@ public class AppConfig
         DiskWarned ??= new();
         Update ??= new();
         AutoProfile ??= new();
+        AutoProfile.Games ??= new();
+        AutoProfile.Seen ??= new();
+        AutoProfile.Games.RemoveAll(g => g == null || string.IsNullOrWhiteSpace(g.Exe) || !Profiles.Any(p => p.Name == g.Profile));
+        AutoProfile.Seen.RemoveAll(g => g == null || string.IsNullOrWhiteSpace(g.Exe));
         Power ??= new();
         Clima ??= new();
         Saude ??= new();
@@ -360,6 +421,10 @@ public class AppConfig
         IntervalMs = Math.Clamp(IntervalMs, 250, 5000);
         RemotePort = Math.Clamp(RemotePort, 1024, 65534);
         RemoteDevices ??= new();
+        RemoteDevices.RemoveAll(d => d == null || string.IsNullOrEmpty(d.TokenHash));
+        foreach (var d in RemoteDevices)
+            if (string.IsNullOrEmpty(d.Id) || d.Id.Length > 40 || !d.Id.All(char.IsAsciiLetterOrDigit))
+                d.Id = d.TokenHash.Length >= 12 ? d.TokenHash[..12].ToLowerInvariant() : Guid.NewGuid().ToString("N")[..12];
         Notices ??= new();
         Notices.ExtraRenderApps ??= new();
         RemoteId ??= "";
