@@ -56,7 +56,7 @@ public record StatusDto(string App, string Version, string Name, bool SafetyActi
     string ActiveProfile, List<string> Profiles, List<TempDto> Temps, List<FanDto> Fans,
     int? IntervalMs = null, PerfDto? Perf = null, List<DiskDto>? Disks = null,
     RecordingDto? Recording = null, HardwareDto? Hardware = null, long? UptimeSec = null,
-    CaseSetup? Case = null, RgbLookDto? Rgb = null);
+    CaseSetup? Case = null, RgbLookDto? Rgb = null, ClimaDto? Clima = null);
 
 record PairRequest(string? Code, string? Device);
 record NameRequest(string? Name);
@@ -110,6 +110,11 @@ public interface IRemoteHost
     RgbService? Rgb { get; }
     /// <summary>As preferências de RGB (cfg.Rgb) mudaram: salva, aplica nas luzes e atualiza a tela.</summary>
     void RgbChanged();
+
+    // ---- Clima lá fora (versão 3.14.0) ----
+    ClimaService Clima { get; }
+    /// <summary>As preferências do clima mudaram (já validadas): salva, recalcula o reforço e atualiza a janela.</summary>
+    void ClimaChanged();
 }
 
 /// <summary>Configurações gerais pedidas pelo celular; null = não muda.</summary>
@@ -417,7 +422,8 @@ public sealed partial class RemoteServer : IDisposable
             _hardware ??= HardwareInfo(),
             Environment.TickCount64 / 1000,
             _cfg.Case ?? DefaultCase,
-            RgbLookDto.From(_host.Rgb?.CaseLook));
+            RgbLookDto.From(_host.Rgb?.CaseLook),
+            _host.Clima.ToDto());
     }
 
     HardwareDto? _hardware;

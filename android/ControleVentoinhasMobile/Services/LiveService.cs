@@ -324,7 +324,7 @@ public sealed class LiveService
         }
         catch (ApiException ex) when (ex.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
-            AwayInfo = null;   // programa do PC antigo (antes da 3.13)
+            AwayInfo = null;   // programa do PC antigo (antes da 3.17)
             ConnectionStore.SetAway(key, Array.Empty<string>(), null);
         }
         catch { _awayAt = default; }   // falhou agora: tenta na próxima conexão

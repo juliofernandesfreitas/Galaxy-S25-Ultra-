@@ -13,12 +13,28 @@ public sealed class SettingsPage : LivePage
     readonly Label _updateInfo = Ui.Sub("", 13);
     PcSettingsDto? _settings;
     bool _sync;
+    // Clima lá fora (PC 3.12.0+)
+    readonly View _climaSection = Ui.Section("Clima lá fora", Ui.Orange);
+    readonly VerticalStackLayout _clima = new();
+    readonly View _climaCard;
+    readonly Switch _climaOn = new() { VerticalOptions = LayoutOptions.Center, OnColor = Ui.Accent, ThumbColor = Ui.Text };
+    readonly Switch _climaCurvas = new() { VerticalOptions = LayoutOptions.Center, OnColor = Ui.Orange, ThumbColor = Ui.Text };
+    readonly Label _climaLimite = new() { FontFamily = Ui.FontMono, FontSize = 15, TextColor = Ui.Text, VerticalOptions = LayoutOptions.Center };
+    readonly Label _climaMax = new() { FontFamily = Ui.FontMono, FontSize = 15, TextColor = Ui.Text, VerticalOptions = LayoutOptions.Center };
+    readonly Label _climaAgora = Ui.Sub("", 13);
+    ClimaDto? _climaDto;
 
     public SettingsPage() : base("Configurações", "Mais")
     {
         Body.Add(_update);
         Body.Add(Ui.Section("Programa do PC"));
         Body.Add(Ui.Card(_pc, 14));
+
+        _climaCard = Ui.Card(_clima, 14, Ui.Orange);
+        BuildClima();
+        _climaSection.IsVisible = _climaCard.IsVisible = false;
+        Body.Add(_climaSection);
+        Body.Add(_climaCard);
 
         Body.Add(Ui.Section("PC conectado", Ui.Teal));
         Body.Add(Ui.Card(new VerticalStackLayout { Spacing = 2, Children = { _pcName, _pcInfo } }, 14, Ui.Teal));
@@ -117,8 +133,72 @@ public sealed class SettingsPage : LivePage
         return g;
     }
 
+    void BuildClima()
+    {
+        static Grid Line(string title, string? hint, View right)
+        {
+            var g = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 10, Padding = new Thickness(0, 5) };
+            var left = new VerticalStackLayout { Children = { Ui.Bold(title, 16) } };
+            if (hint != null) left.Add(Ui.Sub(hint, 13));
+            g.Add(left, 0, 0);
+            g.Add(right, 1, 0);
+            return g;
+        }
+        _clima.Add(Line("Mostrar a temperatura de fora", "Santa Luzia/MG, pelo PC (Open-Meteo).", _climaOn));
+        _clima.Add(Line("Subir as curvas nos dias quentes", "As ventoinhas no modo Curva giram um pouco mais quando o ar já entra quente.", _climaCurvas));
+        var limite = Line("Começar a subir acima de", null, _climaLimite);
+        limite.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () =>
+            await AskClima("Começar a subir acima de (°C lá fora, 18 a 40)", _climaDto?.Threshold ?? 28, 18, 40, v => new { threshold = v })) });
+        _clima.Add(limite);
+        var max = Line("Subir no máximo", "Chega ao máximo 8 °C acima do limite. Segurança e máximo de cada ventoinha continuam valendo.", _climaMax);
+        max.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () =>
+            await AskClima("Subir no máximo (%, 0 a 30)", _climaDto?.MaxBoost ?? 15, 0, 30, v => new { maxBoost = v })) });
+        _clima.Add(max);
+        _clima.Add(Divider());
+        _clima.Add(_climaAgora);
+        _climaOn.Toggled += async (_, e) => { if (!_sync) await SaveClima(new { enabled = e.Value }); };
+        _climaCurvas.Toggled += async (_, e) => { if (!_sync) await SaveClima(new { adjustCurves = e.Value }); };
+    }
+
+    void ShowClima(ClimaDto c)
+    {
+        _climaDto = c;
+        _climaSection.IsVisible = _climaCard.IsVisible = true;
+        _sync = true;
+        if (_climaOn.IsToggled != c.Enabled) _climaOn.IsToggled = c.Enabled;
+        if (_climaCurvas.IsToggled != c.AdjustCurves) _climaCurvas.IsToggled = c.AdjustCurves;
+        _sync = false;
+        _climaCurvas.IsEnabled = c.Enabled;
+        _climaLimite.Text = $"{c.Threshold:0} °C ✎";
+        _climaMax.Text = $"+{c.MaxBoost:0}% ✎";
+        string agora;
+        if (!c.Enabled) agora = "Desligado.";
+        else if (c.Temp is not float t) agora = c.Error ?? "Buscando o clima…";
+        else
+        {
+            agora = $"Agora: {t:0.#} °C, {c.Description?.ToLowerInvariant()}" + (c.TodayMax is float mx ? $", máxima de hoje {mx:0} °C." : ".");
+            agora += c.Boost > 0 ? $" Curvas {c.Boost:0}% mais altas." : c.AdjustCurves ? " Curvas normais." : "";
+        }
+        if (_climaAgora.Text != agora) _climaAgora.Text = agora;
+    }
+
+    async Task SaveClima(object body)
+    {
+        var c = await Call(a => a.PostAsync<ClimaDto>("/api/clima", body));
+        if (c != null) ShowClima(c);
+        else if (_climaDto != null) ShowClima(_climaDto);
+    }
+
+    async Task AskClima(string title, float current, float min, float max, Func<float, object> body)
+    {
+        var txt = await DisplayPromptAsync("Clima lá fora", title, "Salvar", "Cancelar", initialValue: current.ToString("0"), keyboard: Keyboard.Numeric);
+        if (txt == null || !float.TryParse(txt.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v)) return;
+        await SaveClima(body(Math.Clamp(v, min, max)));
+    }
+
     protected override void Render(StatusDto s)
     {
+        if (s.Clima is { } clima) ShowClima(clima);
         _pcName.Text = ConnectionStore.CurrentOs is { } os ? $"{s.Name} · {os}" : s.Name;
         _pcInfo.Text = $"{ConnectionStore.Host}:{ConnectionStore.Port} · programa versão {s.Version}\n" +
                        (s.Hardware?.Cpu is { } cpu ? $"{cpu}\n" : "") +

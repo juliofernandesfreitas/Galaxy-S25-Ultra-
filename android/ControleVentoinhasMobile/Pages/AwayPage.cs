@@ -148,7 +148,7 @@ public sealed class AwayPage : LivePage
         {
             bool old = online && saved?.AwayAllowed == null;
             SetBadge(_pcBadge, "?", Ui.Slate);
-            _pc.Text = old ? "O programa do PC precisa ser atualizado (Central do PC 3.13 ou mais nova)." : "Conecte ao PC para ver.";
+            _pc.Text = old ? "O programa do PC precisa ser atualizado (Central do PC 3.17 ou mais nova)." : "Conecte ao PC para ver.";
         }
         else if (ts?.Running == true)
         {

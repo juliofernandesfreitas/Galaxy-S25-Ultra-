@@ -574,7 +574,7 @@ public class RgbStateDto
     public bool Connected => State == "connected";
 }
 
-// ---------- Fora de casa pelo Tailscale (programa 3.13+, GET/POST /api/remote) ----------
+// ---------- Fora de casa pelo Tailscale (programa 3.17+, GET/POST /api/remote) ----------
 
 public class RemoteAccessDto
 {

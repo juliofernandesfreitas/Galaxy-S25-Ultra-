@@ -385,6 +385,24 @@ Para ativar um perfil continua `POST /api/profile {"name":"..."}`.
   Vale uma vez só e não fica salvo (desliga sozinho depois de disparar ou se o programa reiniciar). Enquanto está
   ligado, `network` traz `{"downKBps":12.3,"idleSec":300}` (`downKBps` é `null` até a primeira medida, uns 20 s).
 
+## Clima lá fora (versão 3.14.0)
+
+O PC busca a temperatura de fora no Open-Meteo (grátis, sem chave) a cada 15 min (5 min depois de um erro),
+para a cidade em `Clima` do config.json (padrão Santa Luzia/MG). Nos dias quentes as curvas sobem: reforço =
+`maxBoost × (temp − threshold) / 8`, de 0 até o máximo, arredondado, só no modo Curva, sem passar de 100% nem do
+máximo de cada ventoinha. Leitura com mais de 3 h não conta. O status traz `clima` (mesmo formato abaixo; null em PC antigo)
+e o `status` de cada ventoinha ganha `· clima +N%`.
+
+| Método | Rota | Corpo | Resposta |
+|---|---|---|---|
+| GET | `/api/clima` | — | `ClimaDto` |
+| POST | `/api/clima` | `{"enabled"?, "adjustCurves"?, "threshold"? (18–40), "maxBoost"? (0–30)}` | `ClimaDto` (400 fora da faixa) |
+| POST | `/api/clima/refresh` | — | 202 `ClimaDto` (409 com o clima desligado) |
+
+`ClimaDto`: `{enabled, adjustCurves, threshold, maxBoost, city, temp?, apparent?, humidity?, code? (WMO), description?,
+isDay?, todayMax?, todayMin?, when?, boost, hot, error?}`. `boost` = pontos de % somados agora; `hot` = a máxima de hoje
+passa do limite.
+
 ## Luzes RGB (versão 3.12.0)
 
 As luzes da placa-mãe (ASUS Aura) e o que estiver no conector ARGB, pelo **OpenRGB** com o servidor SDK
@@ -448,7 +466,7 @@ O celular calcula as mesmas cores com `ControleVentoinhas/RgbLook.cs` (`CaseLigh
 `brightness`/`speed` vão de 0 a 1; `alert` = piscando no aviso; `dark` = apagado à noite. `clock` é o relógio do PC
 em segundos: o celular acerta o seu por ele, e o Respirar e a Onda do desenho ficam no mesmo passo dos LEDs.
 
-## Fora de casa pelo Tailscale (versão 3.13.0)
+## Fora de casa pelo Tailscale (versão 3.17.0)
 
 O celular usa o app pelos dados móveis (ou o Wi‑Fi de outro lugar) pelo Tailscale, sem porta aberta no roteador.
 
@@ -462,7 +480,7 @@ O celular usa o app pelos dados móveis (ou o Wi‑Fi de outro lugar) pelo Tails
 - `POST /api/remote {"away":true|false}` → mesmo formato.
 - O celular aprende `ip`/`ipv6` no Wi‑Fi de casa (a cada 10 min) e só tenta endereços 100.x com o Tailscale ligado
   no celular (VPN com endereço do Tailscale). Volta sozinho para o endereço de casa quando o Wi‑Fi aparece.
-- Compressão (3.13): respostas HTTP JSON/CSV em gzip (`Accept-Encoding: gzip`) e WebSocket com permessage-deflate
+- Compressão (3.17): respostas HTTP JSON/CSV em gzip (`Accept-Encoding: gzip`) e WebSocket com permessage-deflate
   (status de ~3,3 KB vira ~100 B). Com o app aberto, ~0,6 MB por hora.
 
 ## WebSocket `GET /ws?token=...`
