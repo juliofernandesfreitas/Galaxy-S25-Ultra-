@@ -123,6 +123,8 @@ public sealed record SettingsChange(int? IntervalMs, float? SafetyTemp, float? S
 public sealed partial class RemoteServer : IDisposable
 {
     public const string AppId = "ControleVentoinhas";
+    /// <summary>Porta UDP da descoberta: sempre a mesma (o app pergunta nela), mesmo se a porta TCP mudar.</summary>
+    public const int DiscoveryPort = 5578;
     const string FirewallRule = "Controle de Ventoinhas (celular)";
     const int MaxFailures = 5;
     static readonly TimeSpan LockTime = TimeSpan.FromSeconds(60);
@@ -138,6 +140,7 @@ public sealed partial class RemoteServer : IDisposable
     readonly HardwareService _hw;
     readonly IRemoteHost _host;
     readonly Action _save;
+    readonly Action _saveNow;
     readonly SynchronizationContext _ui;
     readonly SemaphoreSlim _gate = new(1, 1);
     readonly ConcurrentDictionary<WsClient, byte> _clients = new();
@@ -160,6 +163,11 @@ public sealed partial class RemoteServer : IDisposable
         (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(RemoteServer).Assembly)
             ?.InformationalVersion ?? "0").Split('+')[0];
     public static string PcName => Environment.MachineName;
+    /// <summary>Sistema, para o celular separar o Windows e o Linux do mesmo PC.</summary>
+    public static string OsFamily => OperatingSystem.IsWindows() ? "Windows" : "Linux";
+
+    /// <summary>Identidade fixa deste sistema (vai no QR, na descoberta e no cabeçalho X-CV-Id de toda resposta).</summary>
+    public string ServerId { get; }
 
     public bool IsRunning => _app != null;
     /// <summary>Só aceita conexões do próprio PC (Linux: a janela fala com o serviço mesmo com o celular desligado).</summary>
@@ -174,15 +182,23 @@ public sealed partial class RemoteServer : IDisposable
     public event Action? StateChanged;
 
     /// <param name="save">Agenda a gravação do config.json (chamado na thread da interface).</param>
-    public RemoteServer(AppConfig cfg, HardwareService hw, IRemoteHost host, Action save)
+    /// <param name="saveNow">Grava o config.json já (pareamento e identidade: desligar o PC logo depois não pode perder).</param>
+    public RemoteServer(AppConfig cfg, HardwareService hw, IRemoteHost host, Action save, Action? saveNow = null)
     {
-        _cfg = cfg; _hw = hw; _host = host; _save = save;
+        _cfg = cfg; _hw = hw; _host = host; _save = save; _saveNow = saveNow ?? save;
         // Criado na thread da interface: os comandos do celular são executados nela.
 #if WINDOWS
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
 #else
         _ui = SynchronizationContext.Current ?? throw new InvalidOperationException("Crie o servidor na thread do serviço.");
 #endif
+        if (string.IsNullOrEmpty(_cfg.RemoteId))
+        {
+            // Uma vez só: a partir daqui o celular reconhece este sistema mesmo se o IP mudar.
+            _cfg.RemoteId = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
+            _saveNow();
+        }
+        ServerId = _cfg.RemoteId;
         NewPairingCode();
         ReloadTokens();
     }
@@ -205,23 +221,54 @@ public sealed partial class RemoteServer : IDisposable
                 _app = app; _stopping = stopping; Port = port;
                 if (!LoopbackOnly)
                 {
-                    _discovery = Task.Run(() => DiscoveryLoop(port + 1, stopping.Token));
+                    _discovery = Task.Run(() => DiscoveryLoop(stopping.Token));
                     _ = Task.Run(() => OpenFirewall(port));
                 }
             }
             catch (Exception ex)
             {
                 stopping.Dispose();
-                LastError = ex is IOException || ex.InnerException is SocketException
-                    ? $"A porta {port} já está em uso por outro programa. Escolha outra."
-                    : ex.Message;
+                LastError = BindError(ex, port);
             }
         }
         finally { _gate.Release(); RaiseChanged(); }
     }
 
+    /// <summary>Mensagem para a tela quando a porta não abre.</summary>
+    static string BindError(Exception ex, int port)
+    {
+        for (var e = ex; e != null; e = e.InnerException)
+        {
+            if (e is SocketException { SocketErrorCode: SocketError.AccessDenied })
+                return $"O Windows reservou a porta {port} para outro recurso (Hyper-V, WSL ou Docker). Escolha outra porta, por exemplo 5590.";
+            if (e is SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } || e.GetType().Name == "AddressInUseException")
+                return $"A porta {port} está em uso por outro programa. Tentando de novo sozinho; se continuar, escolha outra porta.";
+        }
+        return ex is IOException ? $"A porta {port} não abriu ({ex.Message})." : ex.Message;
+    }
+
+    int _retryGen;
+
+    /// <summary>
+    /// Liga o servidor e, se a porta não abrir (o programa anterior ainda fechando depois de atualizar ou reiniciar,
+    /// a rede ainda subindo no começo do Windows), tenta de novo sozinho: 2, 4, 8, 16, 32 s e depois a cada minuto.
+    /// Para quando ligar, ou quando o servidor for desligado ou reiniciado por outro caminho.
+    /// </summary>
+    public async Task StartWithRetryAsync()
+    {
+        int gen = Interlocked.Increment(ref _retryGen);
+        for (int attempt = 0; ; attempt++)
+        {
+            await StartAsync();
+            if (IsRunning || gen != Volatile.Read(ref _retryGen)) return;
+            await Task.Delay(TimeSpan.FromSeconds(Math.Min(60, 2 << Math.Min(attempt, 5))));
+            if (IsRunning || gen != Volatile.Read(ref _retryGen)) return;
+        }
+    }
+
     public async Task StopAsync()
     {
+        Interlocked.Increment(ref _retryGen);   // cancela as novas tentativas pendentes
         await _gate.WaitAsync();
         try
         {
@@ -243,6 +290,7 @@ public sealed partial class RemoteServer : IDisposable
     public void Dispose()
     {
         // Saída do programa: não espera os clientes (o processo vai acabar).
+        Interlocked.Increment(ref _retryGen);
         _stopping?.Cancel();
         var app = _app; _app = null;
         if (app != null) _ = app.StopAsync(new CancellationTokenSource(TimeSpan.FromSeconds(1)).Token);
@@ -262,7 +310,7 @@ public sealed partial class RemoteServer : IDisposable
     public void ForgetAllDevices()
     {
         _cfg.RemoteDevices.Clear();
-        _save();
+        _saveNow();
         ReloadTokens();
         foreach (var c in _clients.Keys) c.Abort();
         RaiseChanged();
@@ -306,7 +354,8 @@ public sealed partial class RemoteServer : IDisposable
 
             string t = Base64Url(RandomNumberGenerator.GetBytes(32));
             _cfg.RemoteDevices.Add(new RemoteDevice { Name = device, TokenHash = Hash(t), PairedAt = DateTime.Now });
-            _save();
+            // Grava já: antes esperava 1,5 s, e reiniciar no outro sistema logo depois de parear perdia o pareamento
+            _saveNow();
             ReloadTokens();
             NewPairingCode();
             return t;
@@ -322,7 +371,7 @@ public sealed partial class RemoteServer : IDisposable
             return Error(401, "Código de pareamento errado.");
         }
         _failures.TryRemove(ip, out _);
-        return Results.Json(new { token, name = PcName }, Json);
+        return Results.Json(new { token, name = PcName, id = ServerId, os = OsFamily }, Json);
     }
 
     static string Base64Url(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -447,6 +496,10 @@ public sealed partial class RemoteServer : IDisposable
                 ctx.Response.StatusCode = 403;
                 return;
             }
+            // Quem está respondendo neste endereço (vai também no 401 e no WebSocket): com o Windows e o Linux no mesmo PC,
+            // o celular vê que é o outro sistema e usa o pareamento dele, sem pedir o código de novo.
+            ctx.Response.Headers["X-CV-Id"] = ServerId;
+            ctx.Response.Headers["X-CV-Os"] = OsFamily;
             var path = ctx.Request.Path;
             bool open = path.Equals("/api/info", StringComparison.OrdinalIgnoreCase)
                         || path.Equals("/api/pair", StringComparison.OrdinalIgnoreCase);
@@ -459,7 +512,7 @@ public sealed partial class RemoteServer : IDisposable
         });
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 
-        app.MapGet("/api/info", () => Results.Json(new { app = AppId, version = Version, name = PcName, pairingRequired = true }, Json));
+        app.MapGet("/api/info", () => Results.Json(new { app = AppId, version = Version, name = PcName, pairingRequired = true, id = ServerId, os = OsFamily }, Json));
         app.MapPost("/api/pair", Pair);
         app.MapGet("/api/status", async () => Results.Json(_last ?? await OnUi(BuildStatus), Json));
 
@@ -616,24 +669,42 @@ public sealed partial class RemoteServer : IDisposable
 
     // ================= Descoberta (UDP) =================
 
-    async Task DiscoveryLoop(int port, CancellationToken ct)
+    async Task DiscoveryLoop(CancellationToken ct)
     {
-        try
+        // O celular também usa a resposta para achar este PC quando o IP muda (pela identidade, não pelo endereço).
+        for (int attempt = 0; !ct.IsCancellationRequested; attempt++)
         {
-            using var udp = new UdpClient(AddressFamily.InterNetwork);
-            udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            udp.Client.Bind(new IPEndPoint(IPAddress.Any, port));
-            byte[] reply = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
-                new { app = AppId, name = PcName, port = port - 1, version = Version }, Json));
-            while (!ct.IsCancellationRequested)
+            try
             {
-                var r = await udp.ReceiveAsync(ct);
-                if (r.Buffer.Length > 64 || !IsLocalNetwork(r.RemoteEndPoint.Address)) continue;
-                if (Encoding.ASCII.GetString(r.Buffer).Trim() == "CV_DISCOVER")
-                    await udp.SendAsync(reply, r.RemoteEndPoint, ct);
+                using var udp = new UdpClient(AddressFamily.InterNetwork);
+                udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                if (OperatingSystem.IsWindows())
+                {
+                    // Sem isto, o Windows faz o próximo Receive falhar quando o celular já fechou a porta da busca
+                    // (ICMP "porta inalcançável") e a descoberta parava de responder até reabrir o programa.
+                    const int SIO_UDP_CONNRESET = -1744830452;
+                    try { udp.Client.IOControl(SIO_UDP_CONNRESET, new byte[] { 0, 0, 0, 0 }, null); } catch { }
+                }
+                udp.Client.Bind(new IPEndPoint(IPAddress.Any, DiscoveryPort));
+                byte[] reply = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+                    new { app = AppId, name = PcName, port = Port, version = Version, id = ServerId, os = OsFamily }, Json));
+                attempt = 0;
+                int errors = 0;
+                while (!ct.IsCancellationRequested)
+                {
+                    UdpReceiveResult r;
+                    try { r = await udp.ReceiveAsync(ct); errors = 0; }
+                    catch (SocketException) when (++errors < 10) { continue; }   // erro solto (ICMP de uma resposta anterior)
+                    if (r.Buffer.Length > 64 || !IsLocalNetwork(r.RemoteEndPoint.Address)) continue;
+                    if (Encoding.ASCII.GetString(r.Buffer).Trim() == "CV_DISCOVER")
+                        try { await udp.SendAsync(reply, r.RemoteEndPoint, ct); } catch (SocketException) { }
+                }
             }
+            catch (OperationCanceledException) { return; }
+            catch { /* porta UDP presa: tenta de novo (a descoberta é opcional, o celular ainda acha pelo último endereço) */ }
+            try { await Task.Delay(TimeSpan.FromSeconds(Math.Min(60, 2 << Math.Min(attempt, 5))), ct); }
+            catch { return; }
         }
-        catch { /* Descoberta é opcional: o celular ainda pode digitar o IP. */ }
     }
 
     // ================= Rede =================
@@ -695,7 +766,7 @@ public sealed partial class RemoteServer : IDisposable
         CloseFirewall();
         string common = $"advfirewall firewall add rule name=\"{FirewallRule}\" dir=in action=allow profile=private,domain remoteip=localsubnet program=\"{Environment.ProcessPath}\"";
         Netsh($"{common} protocol=TCP localport={port}");
-        Netsh($"{common} protocol=UDP localport={port + 1}");
+        Netsh($"{common} protocol=UDP localport={DiscoveryPort}");
     }
 
     // ================= Utilitários =================

@@ -6,27 +6,43 @@ O app do PC liga um servidor HTTP + WebSocket na rede local quando o usuário ma
 | Item | Valor |
 |---|---|
 | Porta TCP (HTTP e WebSocket) | 5577 (configurável) |
-| Porta UDP de descoberta | porta TCP + 1 (5578) |
+| Porta UDP de descoberta | 5578 (fixa desde a 3.11; antes era a porta TCP + 1) |
 | Autenticação | header `X-Token: <token>` (no WebSocket também `?token=`) |
 | Quem pode conectar | só endereços de rede privada (10.x, 172.16–31.x, 192.168.x, link-local) |
+| Identidade (3.11+) | toda resposta traz `X-CV-Id` (identidade fixa deste sistema) e `X-CV-Os` (`Windows` ou `Linux`), inclusive o `401` e o WebSocket |
+
+## Identidade do sistema (3.11+)
+
+Cada instalação do programa cria uma vez uma identidade (16 letras/números, guardada no config.json como `RemoteId`).
+O Windows e o Linux do mesmo PC usam o mesmo endereço e a mesma porta, mas têm identidades e pareamentos
+diferentes. O celular guarda um pareamento por identidade:
+
+- `401` com `X-CV-Id` diferente do PC em uso = o outro sistema (ou outro PC) está respondendo no endereço.
+  Se o celular já pareou com ele, usa aquele token sem pedir código; se não, pede o código uma vez.
+- Se o PC não responde no endereço guardado, o celular procura pela identidade (`GET /api/info` nos endereços
+  conhecidos e `CV_DISCOVER`) e passa a usar o endereço novo (IP mudou, cabo ↔ Wi‑Fi).
+- Pareamento antigo (sem identidade): continua valendo pelo endereço; na primeira conexão aceita, o celular
+  passa a guardá-lo pela identidade que veio no cabeçalho.
+- O pareamento é gravado no config.json na hora (antes esperava 1,5 s: reiniciar logo depois perdia).
 
 ## Pareamento
 
 1. O PC mostra um código de 6 dígitos em Configurações → Celular.
 2. O app chama `POST /api/pair` com `{"code":"123456","device":"Galaxy S25 Ultra"}`.
-3. Resposta `200 {"token":"...","name":"<nome do PC>"}`. O app guarda o token.
+3. Resposta `200 {"token":"...","name":"<nome do PC>","id":"<identidade>","os":"Windows|Linux"}`. O app guarda o token (pela identidade).
 
 - Código errado: `401`. Após 5 erros seguidos do mesmo IP: `429` por 60 s.
 - Cada código vale para um celular: depois de um pareamento ele muda.
 - O PC guarda só o hash SHA-256 do token. "Desconectar todos os celulares" invalida todos.
-- Qualquer `401` em outra rota significa que o app precisa parear de novo.
+- `401` em outra rota: veja o `X-CV-Id`. Se for a identidade do PC em uso, o PC esqueceu o celular (pareie de novo);
+  se for outra, é o outro sistema do PC ou outro PC no mesmo endereço (veja "Identidade do sistema").
 
 ## Rotas HTTP
 
 | Método e rota | Corpo | Resposta |
 |---|---|---|
-| `GET /api/info` (sem token) | | `{"app":"ControleVentoinhas","version","name","pairingRequired":true}` |
-| `POST /api/pair` (sem token) | `{"code","device"}` | `{"token","name"}` |
+| `GET /api/info` (sem token) | | `{"app":"ControleVentoinhas","version","name","pairingRequired":true,"id","os"}` (`id`/`os` desde a 3.11) |
+| `POST /api/pair` (sem token) | `{"code","device"}` | `{"token","name","id","os"}` |
 | `GET /api/status` | | Status (abaixo) |
 | `POST /api/profile` | `{"name":"Silencioso"}` | Status; `404` se o perfil não existir |
 | `POST /api/pause` | `{"paused":true}` | Status |
@@ -448,15 +464,19 @@ em segundos: o celular acerta o seu por ele, e o Respirar e a Onda do desenho fi
 ## Descoberta (UDP)
 
 Envie o texto `CV_DISCOVER` em broadcast para a porta 5578. Cada PC responde
-`{"app":"ControleVentoinhas","name":"MEU-PC","port":5577,"version":"2.0.0"}` para o endereço de origem.
+`{"app":"ControleVentoinhas","name":"MEU-PC","port":5577,"version":"3.11.0","id":"9f2c...","os":"Windows"}` para o endereço de origem.
+`port` é a porta TCP de verdade (mesmo se o usuário trocou). No Windows a resposta não para mais depois que um
+celular fecha a busca (o erro "porta inalcançável" do Windows derrubava a descoberta até reabrir o programa).
 
 ## QR code de pareamento
 
 Com o servidor ligado, Configurações → Celular mostra um QR code com este link:
 
 ```
-cventoinhas://pair?hosts=192.168.0.15,10.0.0.5&port=5577&code=123456&name=MEU-PC
+cventoinhas://pair?hosts=192.168.0.15,10.0.0.5&port=5577&code=123456&name=MEU-PC&id=9f2c00aa11bb22cc&os=Windows
 ```
+
+- `id` e `os` (3.11+): identidade e sistema. Com `id`, o app só aceita um endereço da lista que responda com a mesma identidade.
 
 - `hosts`: endereços IPv4 de rede local do PC (vírgula; pode vir como `%2C`). O app testa todos em paralelo com `GET /api/info` e usa o primeiro que responde.
 - `code`: o código de pareamento atual. O QR muda junto com o código (depois de cada pareamento ou em "Gerar outro código").
@@ -466,8 +486,11 @@ cventoinhas://pair?hosts=192.168.0.15,10.0.0.5&port=5577&code=123456&name=MEU-PC
 
 Ao ligar, o programa (que já roda como administrador) cria a regra
 "Controle de Ventoinhas (celular)" liberando as duas portas só para a sub-rede local, nos perfis
-Privado e Domínio. Se a rede do Windows estiver marcada como **Pública**, o celular não conecta:
-mude para Privada em Configurações do Windows → Rede.
+Privado e Domínio (TCP da porta escolhida e UDP 5578). Se a rede do Windows estiver marcada como **Pública**,
+o celular não conecta: mude para Privada em Configurações do Windows → Rede.
+
+Se a porta não abrir (o programa anterior ainda fechando depois de atualizar, outro programa usando), o servidor
+tenta de novo sozinho: 2, 4, 8, 16, 32 s e depois a cada minuto (Windows e Linux).
 
 A conexão é HTTP sem criptografia (rede de casa). O token impede que outros aparelhos da rede
 controlem as ventoinhas, mas não esconde as leituras de quem estiver escutando a rede.

@@ -117,7 +117,7 @@ public sealed class QrScanPage : ContentPage
         try
         {
             var (host, r) = await QrPairing.PairAsync(qr, ConnectionStore.DeviceName);
-            await ConnectionStore.SaveAsync(host, qr.Port, string.IsNullOrEmpty(r.Name) ? qr.Name : r.Name, r.Token);
+            await ConnectionStore.SaveAsync(host, qr.Port, string.IsNullOrEmpty(r.Name) ? qr.Name : r.Name, r.Token, r.Id ?? qr.Id, r.Os ?? qr.Os);
             App.ShowMain();
         }
         catch (ApiException ex)

@@ -26,8 +26,7 @@ public class ProfileTileService : TileService
             try
             {
                 if (!ConnectionStore.HasPc) { Show("Sem PC", false); return; }
-                var api = LiveService.Instance.Api ?? new ApiClient(ConnectionStore.Host, ConnectionStore.Port, await ConnectionStore.GetTokenAsync());
-                var s = await api.NextProfileAsync();
+                var s = await LiveService.CallAnyAsync((api, ct) => api.NextProfileAsync(ct));
                 WidgetBridge.Save(s);
                 Show(s.ActiveProfile, true);
             }

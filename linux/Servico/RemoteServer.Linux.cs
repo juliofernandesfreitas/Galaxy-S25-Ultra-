@@ -217,7 +217,7 @@ public sealed partial class RemoteServer
             remote = new
             {
                 enabled = _cfg.RemoteEnabled, port = _cfg.RemotePort, running = IsRunning && !LoopbackOnly, error = host.RemoteError,
-                code = _cfg.RemoteEnabled ? PairingCode : null, clients = ClientCount,
+                code = _cfg.RemoteEnabled ? PairingCode : null, clients = ClientCount, id = ServerId,
                 addresses = _cfg.RemoteEnabled ? LocalAddresses() : new List<string>(), devices,
             },
             notes, drivers, lastEvent = Desktop.LastId,

@@ -11,12 +11,18 @@ public class PcInfo
     public string Version { get; set; } = "";
     public string Name { get; set; } = "";
     public bool PairingRequired { get; set; } = true;
+    /// <summary>Identidade fixa do sistema do PC (programa 3.10+). Windows e Linux do mesmo PC têm identidades diferentes.</summary>
+    public string? Id { get; set; }
+    /// <summary>"Windows" ou "Linux" (programa 3.10+).</summary>
+    public string? Os { get; set; }
 }
 
 public class PairResult
 {
     public string Token { get; set; } = "";
     public string Name { get; set; } = "";
+    public string? Id { get; set; }
+    public string? Os { get; set; }
 }
 
 public class TempDto
@@ -121,6 +127,8 @@ public class DiscoveredPc
     public string Name { get; set; } = "";
     public string Version { get; set; } = "";
     public int Port { get; set; } = 5577;
+    public string? Id { get; set; }
+    public string? Os { get; set; }
     [JsonIgnore] public string Host { get; set; } = "";
 }
 

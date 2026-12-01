@@ -86,7 +86,7 @@ sealed class ServiceHost : IRemoteHost
         _saver = new ConfigSaver(cfg);
         LocalToken = LoadLocalToken();
         RemoteServer.LocalTokenHash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(LocalToken)));
-        _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request()) { LoopbackOnly = !cfg.RemoteEnabled };
+        _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request(), () => _saver.Flush()) { LoopbackOnly = !cfg.RemoteEnabled };
         _sessions = new SessionController(_cfg, _hw);
         _remote.GamePid = () => _sessions.Current?.Pid;
         _energy = new EnergyTracker(_cfg, _hw);
@@ -157,15 +157,22 @@ sealed class ServiceHost : IRemoteHost
 
     async Task StartServerAsync()
     {
-        // Reiniciando o serviço: a porta pode ainda estar presa pelo processo anterior por alguns segundos
-        for (int attempt = 0; attempt < 4 && !_remote.IsRunning; attempt++)
-        {
-            if (attempt > 0) await Task.Delay(2000);
-            await _remote.StartAsync();
-        }
-        RemoteError = _remote.LastError;
+        // Reiniciando o serviço: a porta pode ainda estar presa pelo processo anterior por alguns segundos.
+        // Continua tentando sozinho (2, 4, 8 s... até 1 min entre tentativas): antes desistia depois de 8 s
+        // e o celular ficava sem PC até reiniciar o serviço. A janela recebe a chave logo, com o erro se houver.
+        var start = _remote.StartWithRetryAsync();
+        await Task.WhenAny(start, Task.Delay(TimeSpan.FromSeconds(8)));
+        RemoteError = _remote.IsRunning ? null : _remote.LastError;
         WriteTokenFile();
-        if (RemoteError is string err) Console.Error.WriteLine("[servidor] " + err);
+        if (RemoteError is string err) Console.Error.WriteLine("[servidor] " + err + " (tentando de novo sozinho)");
+        if (_remote.IsRunning) return;
+        await start;
+        if (_remote.IsRunning)
+        {
+            RemoteError = null;
+            WriteTokenFile();
+            Console.WriteLine($"[servidor] porta {_remote.Port} aberta.");
+        }
     }
 
     /// <summary>Último erro do servidor (porta ocupada...), para a janela mostrar.</summary>
