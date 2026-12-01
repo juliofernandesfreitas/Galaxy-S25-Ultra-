@@ -18,6 +18,13 @@ public sealed class SavedPc
     public string? Os { get; set; }
     /// <summary>Outros endereços em que este PC já respondeu (cabo e Wi‑Fi, IP antigo), o mais novo primeiro.</summary>
     public List<string>? Hosts { get; set; }
+    /// <summary>
+    /// Endereços do PC no Tailscale (fora de casa), aprendidos com o celular conectado (GET /api/remote).
+    /// Ficam à parte: o endereço de casa (Host) continua o principal.
+    /// </summary>
+    public List<string>? Away { get; set; }
+    /// <summary>O PC aceita o celular fora de casa (opção do programa). null = ainda não sabe ou programa antigo.</summary>
+    public bool? AwayAllowed { get; set; }
     public string? Mac { get; set; }
     public string? Broadcast { get; set; }
     public bool? Wired { get; set; }
@@ -29,7 +36,7 @@ public sealed class SavedPc
 
     public static string KeyOf(string? id, string host, int port) => id is { Length: > 0 } ? "id:" + id : $"{host}:{port}";
 
-    public PairedPc ToPaired() => new(Key, Id, Host, Port, Hosts ?? new List<string>(), LastSeen);
+    public PairedPc ToPaired() => new(Key, Id, Host, Port, Hosts ?? new List<string>(), LastSeen, Away ?? new List<string>());
 }
 
 /// <summary>Guarda os PCs pareados (endereços em Preferences, tokens em SecureStorage) e qual está em uso.</summary>
@@ -64,8 +71,18 @@ public static class ConnectionStore
                 pc = new SavedPc { Id = id, Host = host, Port = port };
                 list.Add(pc);
             }
-            RememberHost(pc, host);
-            pc.Host = host;
+            if (AwayRoute.IsTailnet(host) && pc.Host.Length > 0 && !AwayRoute.IsTailnet(pc.Host))
+            {
+                // Conectou fora de casa: o endereço de casa continua o principal (volta para ele no Wi‑Fi)
+                RememberAway(pc, host);
+                host = pc.Host;
+            }
+            else
+            {
+                RememberHost(pc, host);
+                pc.Host = host;
+                if (AwayRoute.IsTailnet(host)) RememberAway(pc, host);
+            }
             pc.Port = port;
             if (name.Length > 0) pc.Name = name;
             if (os != null) pc.Os = os;
@@ -114,9 +131,56 @@ public static class ConnectionStore
         finally { Gate.Release(); }
     }
 
+    static void RememberAway(SavedPc pc, string host)
+    {
+        var list = pc.Away ?? new List<string>();
+        list.Remove(host);
+        list.Insert(0, host);
+        if (list.Count > 3) list.RemoveRange(3, list.Count - 3);
+        pc.Away = list;
+    }
+
+    /// <summary>O celular está num Wi‑Fi (ou cabo). Não quer dizer que é o de casa.</summary>
+    public static bool PhoneOnWifi()
+    {
+        try
+        {
+            var p = Connectivity.Current.ConnectionProfiles;
+            return p.Contains(ConnectionProfile.WiFi) || p.Contains(ConnectionProfile.Ethernet)
+                   // Sem saber (alguns aparelhos não informam): deixa tentar
+                   || Connectivity.Current.NetworkAccess == NetworkAccess.Unknown;
+        }
+        catch { return true; }
+    }
+
+    /// <summary>
+    /// Por onde começar a conectar: o endereço de casa ou, com o celular fora do Wi‑Fi e o Tailscale ligado,
+    /// o endereço do PC no Tailscale.
+    /// </summary>
+    public static string StartHost()
+    {
+        var pc = Current;
+        if (pc?.Away is { Count: > 0 } away && !PhoneOnWifi() && AwayRoute.PhoneHasTailscale()) return away[0];
+        return Host;
+    }
+
+    /// <summary>Guarda o que o PC disse sobre o acesso fora de casa (endereços no Tailscale e se aceita).</summary>
+    public static void SetAway(string key, IReadOnlyList<string> hosts, bool? allowed)
+    {
+        var list = SavedPcs();
+        var pc = list.FirstOrDefault(p => p.Key == key);
+        if (pc == null) return;
+        // Com o Tailscale do PC desligado agora o endereço não vem: guarda o último (ele não muda)
+        if (hosts.Count > 0) pc.Away = hosts.ToList();
+        pc.AwayAllowed = allowed;
+        SaveList(list);
+    }
+
     static void RememberHost(SavedPc pc, string newHost)
     {
         if (pc.Host.Length == 0 || pc.Host == newHost) return;
+        // O endereço antigo era o do Tailscale (pareou fora de casa): vai para a lista dele, não para a de casa
+        if (AwayRoute.IsTailnet(pc.Host)) { RememberAway(pc, pc.Host); return; }
         var hosts = pc.Hosts ?? new List<string>();
         hosts.Remove(newHost);
         hosts.Remove(pc.Host);

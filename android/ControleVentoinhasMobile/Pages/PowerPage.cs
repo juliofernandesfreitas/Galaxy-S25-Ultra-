@@ -243,6 +243,11 @@ public sealed class PowerPage : LivePage
     {
         var pc = ConnectionStore.Current;
         if (pc?.Mac == null) return;
+        if (!ConnectionStore.PhoneOnWifi())
+        {
+            await Ui.Toast("Ligar o PC pela rede só funciona no Wi‑Fi de casa (o sinal não passa pelo Tailscale).");
+            return;
+        }
         _wake.IsEnabled = false;
         try
         {

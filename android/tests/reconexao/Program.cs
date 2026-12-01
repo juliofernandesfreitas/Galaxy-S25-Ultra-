@@ -86,6 +86,7 @@ void ResetPhone()
     lock (App.Pairings) App.Pairings.Clear();
 }
 
+AwayRoute.TestTailscale = () => false;   // sem Tailscale no celular (a máquina de teste pode ter uma placa tailscale0)
 var live = LiveService.Instance;
 var switched = new List<string>();
 live.Switched += m => { lock (switched) switched.Add(m); };
@@ -204,7 +205,7 @@ try
     Console.WriteLine("\n== 7) Celular fora do Wi‑Fi ==");
     await Stop("A");
     Connectivity.Current.ConnectionProfiles = new[] { ConnectionProfile.Cellular };
-    Check(await WaitFor(() => live.State == LinkState.Offline && live.LastError?.Contains("não está no Wi‑Fi") == true, 20), $"{T()} avisa: \"{live.LastError}\"");
+    Check(await WaitFor(() => live.State == LinkState.Offline && live.LastError?.Contains("Wi‑Fi de casa") == true, 20), $"{T()} avisa: \"{live.LastError}\"");
     Connectivity.Current.ConnectionProfiles = new[] { ConnectionProfile.WiFi };
     await Start("A");
     t0 = sw.Elapsed;

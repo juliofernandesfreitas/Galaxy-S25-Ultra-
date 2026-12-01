@@ -191,7 +191,9 @@ public sealed class PowerControl : IDisposable
                 n.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)).ToList();
             NetworkInterface? ni = null;
             UnicastIPAddressInformation? addr = null;
-            if (local != null && !IPAddress.IsLoopback(local))
+            // Pelo Tailscale (celular fora de casa) a placa do pedido é a virtual: usa a de casa, com gateway, para o
+            // celular guardar o endereço certo para ligar o PC quando voltar para o Wi‑Fi
+            if (local != null && !IPAddress.IsLoopback(local) && !Tailnet.InRange(local))
                 foreach (var n in all)
                     foreach (var ua in n.GetIPProperties().UnicastAddresses)
                         if (ni == null && ua.Address.Equals(local)) { ni = n; addr = ua; }
