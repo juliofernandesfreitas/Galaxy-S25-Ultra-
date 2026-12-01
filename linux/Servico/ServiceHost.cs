@@ -61,6 +61,7 @@ sealed class ServiceHost : IRemoteHost
     readonly EnergyTracker _energy;
     readonly PowerControl _power;
     readonly ClimaService _clima;
+    readonly RgbService _rgb;
     readonly ThemeMode _themeAtStart;
     readonly UiTimer _clock = new() { Interval = 20_000 };
     readonly UiTimer _keep = new() { Interval = 10 * 60_000 };
@@ -93,6 +94,7 @@ sealed class ServiceHost : IRemoteHost
         _power = new PowerControl(_cfg, () => _sessions.GameRunning);
         _clima = new ClimaService(_cfg, _hw);
         _power.Notify += (t, x) => Desktop.Notify(t, x, urgent: true, page: "power");
+        _rgb = new RgbService(_hw, _cfg.Rgb);
 
         _hw.SafetyTriggered += () => OnLoop(() =>
         {
@@ -187,6 +189,7 @@ sealed class ServiceHost : IRemoteHost
         _clock.Stop(); _keep.Stop();
         _power.Dispose();
         _clima.Dispose();
+        _rgb.Dispose();
         _sessions.Dispose();
         _energy.Save();
         _history.Save(_cfg.IntervalMs);
@@ -288,6 +291,13 @@ sealed class ServiceHost : IRemoteHost
     public GpuOcPage? GpuOc => null;
     public ThemeMode ThemeAtStart => _themeAtStart;
     public PowerControl Power => _power;
+    public RgbService? Rgb => _rgb;
+    /// <summary>Preferências de RGB mudaram (pela janela ou pelo celular): aplica nas luzes e grava.</summary>
+    public void RgbChanged()
+    {
+        _rgb.Apply(_cfg.Rgb);
+        _saver.Request();
+    }
     public bool Paused => _paused;
 
     public IEnumerable<(string Key, string Label, string Unit, string Group)> ChartSeries()

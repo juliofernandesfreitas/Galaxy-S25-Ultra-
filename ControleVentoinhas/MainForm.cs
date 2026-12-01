@@ -114,6 +114,7 @@ public partial class MainForm : Form, IRemoteHost
         AddPage("Energia", _energyPage);
         _ocPage = new GpuOcPage(_cfg, _hw, () => _saver.Request(), ApplyGpuFanCurve);
         AddPage("Overclock", _ocPage);
+        BuildRgbPage();
         // Antes de qualquer jogo abrir: se o PC travou com overclock da última vez, volta ao padrão e registra.
         string? ocMsg = _ocPage.CheckLastRun();
         BuildSettingsPage();
@@ -216,7 +217,7 @@ public partial class MainForm : Form, IRemoteHost
 
         if (ocMsg != null && _startHidden) _tray.ShowBalloonTip(8000, "Overclock desligado", ocMsg, ToolTipIcon.Warning);
         if (_ocPage != null) _ocPage.Notify += (title, text) => _tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
-        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); _sessions.Dispose(); _energy.Save(); SaveHistory(); _saver.Flush(); _hw.Shutdown(); };
+        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); StopRgb(); _sessions.Dispose(); _energy.Save(); SaveHistory(); _saver.Flush(); _hw.Shutdown(); };
         RefreshUi(_hw.Latest, pushHistory: false);
         _clima.Changed += () => { if (IsHandleCreated && !IsDisposed) BeginInvoke(ShowClima); };
         _clima.Start();
@@ -354,7 +355,7 @@ public partial class MainForm : Form, IRemoteHost
             using (var pen = new Pen(Theme.Alpha(Theme.Accent, 80))) g.DrawPath(pen, path);
         };
         int nx = 10;
-        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gabinete", Icon2.Eye), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Overclock", Icon2.Bolt), ("Configurações", Icon2.Gear) })
+        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gabinete", Icon2.Eye), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Overclock", Icon2.Bolt), ("RGB", Icon2.Bulb), ("Configurações", Icon2.Gear) })
         {
             var b = new NavItem(name, icon) { Tint = NavTint(name), Location = new Point(nx, 6) };
             if (name == "Configurações") b.Width = 100;
@@ -493,7 +494,7 @@ public partial class MainForm : Form, IRemoteHost
     static Color NavTint(string page) => page switch
     {
         "Ventoinhas" => Theme.Sky, "Gabinete" => Theme.Red, "Gráficos" => Theme.Blue, "Sensores" => Theme.Orange,
-        "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, _ => Theme.Slate
+        "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, "RGB" => Theme.Lime, _ => Theme.Slate
     };
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -1670,6 +1671,7 @@ public partial class MainForm : Form, IRemoteHost
         _exiting = true;
         _clima.Dispose();
         _sessions.Dispose();
+        StopRgb();
         _remote.Dispose();
         _hw.Shutdown();
         _tray.Visible = false;
@@ -1707,6 +1709,7 @@ public partial class MainForm : Form, IRemoteHost
         if (_noSave) _saver.Cancel(); else _saver.Flush();
         _clima.Dispose();
         _sessions.Dispose();
+        StopRgb();
         _energy.Save();
         SaveHistory();
         _remote.Dispose();

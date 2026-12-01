@@ -23,6 +23,7 @@ public sealed class MorePage : LivePage
             ("●", "Sessões", "Gravações de jogo, datalog e PDF", Ui.Good, "sessoes"),
             ("⚡", "Overclock", "Placa de vídeo, teste de estabilidade", Ui.Orange, "overclock"),
             ("🎮", "Modo jogo", "FPS e medidores em tela cheia", Ui.Warn, "jogo"),
+            ("💡", "Luzes RGB", "Placa-mãe e ventoinhas, pelo OpenRGB", Ui.Good, "rgb"),
             ("✦", "Assistente de IA", "Monta perfis e analisa sessões", Ui.Teal, "ia"),
             ("⚙", "Desempenho", "Uso de CPU, GPU, RAM e FPS", Ui.Accent, "desempenho"),
             ("💾", "Discos", "Saúde e vida útil dos SSDs", Ui.Blue, "discos"),

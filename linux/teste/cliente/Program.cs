@@ -104,6 +104,45 @@ Check(power.Os != null && power.Os.Length > 0 && power.UptimeSec > 0, $"celular:
 var states = await phone.GetAsync<EnergyStatesDto>("/api/energy/states");
 Check(states.States.Any(x => x.Uf == "MG"), "celular: tarifas por estado");
 
+// ---------- Luzes RGB (OpenRGB) ----------
+var rgb = await phone.GetAsync<RgbStateDto>("/api/rgb");
+Check(rgb.Effects.Count == 6 && rgb.Presets.Count >= 8 && rgb.TempSources.Count == 3 && !rgb.Effects.Any(e => e.Name.Contains("Arco")), "celular: RGB (efeitos, cores prontas)");
+try { await phone.PostAsync<RgbStateDto>("/api/rgb", new { effect = "Rainbow" }); Check(false, "efeito que não existe"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.BadRequest, "celular: RGB recusa efeito que não existe (400)"); }
+bool openRgb = false;
+try { using var tcp = new System.Net.Sockets.TcpClient(); openRgb = tcp.ConnectAsync("127.0.0.1", 6742).Wait(500) && tcp.Connected; } catch { }
+if (openRgb)
+{
+    // Um OpenRGB com o servidor SDK está aberto neste PC: liga de verdade
+    await phone.PostAsync<RgbStateDto>("/api/rgb", new { enabled = true, effect = "Static", color = "#009739", brightness = 100 });
+    for (int i = 0; i < 40 && !(rgb = await phone.GetAsync<RgbStateDto>("/api/rgb")).Connected; i++) await Task.Delay(250);
+    Check(rgb.Connected && rgb.Devices.Count > 0 && rgb.Controlling, $"celular: RGB conectado ao OpenRGB ({rgb.Devices.Count} aparelho(s))");
+    var argb = rgb.Devices.SelectMany(d => d.Zones.Where(z => z.Resizable).Select(z => (d, z))).FirstOrDefault();
+    if (argb.d != null)
+    {
+        rgb = await phone.PostAsync<RgbStateDto>("/api/rgb/zone", new { device = argb.d.Key, zone = argb.z.Index, leds = 30 });
+        Check(rgb.Devices.First(d => d.Key == argb.d.Key).Zones[argb.z.Index].Leds == 30, "celular: RGB muda os LEDs do conector ARGB");
+    }
+    // O status é montado a cada leitura dos sensores (~1 s): espera o próximo
+    async Task<RgbLookDto?> RgbInStatus(Func<RgbLookDto?, bool> ok)
+    {
+        RgbLookDto? r = null;
+        for (int i = 0; i < 16 && !ok(r = (await phone.GetStatusAsync()).Rgb); i++) await Task.Delay(250);
+        return r;
+    }
+    var look = await RgbInStatus(r => r?.Effect == "Static");
+    Check(look?.Effect == "Static" && look.Color == "#009739" && look.Clock > 0, "celular: status traz as luzes (gabinete acompanha)");
+    await phone.PostAsync<RgbStateDto>("/api/rgb", new { effect = "Wave", speed = 60 });
+    Check((await RgbInStatus(r => r?.Effect == "Wave"))?.Speed == 0.6f, "celular: RGB efeito Onda");
+    rgb = await phone.PostAsync<RgbStateDto>("/api/rgb", new { enabled = false });
+    Check(await RgbInStatus(r => r == null) == null, "celular: RGB desligado (gabinete volta às cores de sempre)");
+}
+else
+{
+    Check(rgb.State == "off" || rgb.State != "connected", "celular: RGB sem OpenRGB (não conecta)");
+    Console.WriteLine("      (sem OpenRGB na porta 6742: pulando o teste das luzes de verdade)");
+}
+
 // WebSocket (igual ao LiveService do app)
 using (var ws = new ClientWebSocket())
 {
