@@ -13,5 +13,6 @@
     <Compile Include="../../ControleVentoinhasMobile/Services/ConnectionStore.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/EnergySync.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/LiveService.cs" />
+    <Compile Include="../../../ControleVentoinhas/RgbLook.cs" />
   </ItemGroup>
 </Project>

@@ -229,7 +229,7 @@ public sealed class ChassisScene
         for (int k = 0; k < n; k++)
         {
             float a0 = k / (float)n, a1 = (k + 1) / (float)n;
-            var col = RgbAt(a0 + _t * 0.15f);
+            var col = RgbAt(a0, _t * 0.15f);
             float lx0 = sx0 + (sx1 - sx0) * a0, ly0 = sy0 + (sy1 - sy0) * a0, lx1 = sx0 + (sx1 - sx0) * a1, ly1 = sy0 + (sy1 - sy0) * a1;
             c.Line(lx0, ly0, lx1, ly1, col.Alpha(0.25f), 6);
             c.Line(lx0, ly0, lx1, ly1, col.Alpha(0.95f), 2.2f);
@@ -245,10 +245,15 @@ public sealed class ChassisScene
     static readonly float[] Feet = { 0.08f, 0.86f };
     static readonly Rgba[] RgbStops = { new(56, 189, 248), new(45, 212, 191), new(16, 185, 129), new(250, 204, 21), new(251, 146, 60), new(96, 165, 250) };
 
-    /// <summary>Cor "RGB" sem rosa nem roxo (gira pela paleta).</summary>
-    internal static Rgba RgbAt(float t)
+    /// <summary>
+    /// Cor "RGB" sem rosa nem roxo no ponto pos (0 a 1) da fita. drift = quanto o enfeite anda com o tempo.
+    /// Com a integração das luzes de verdade (OpenRGB) o desenho mostra a mesma cor das ventoinhas, no passo delas (sem o drift).
+    /// </summary>
+    internal static Rgba RgbAt(float pos, float drift = 0)
     {
+        if (CaseLights.At(pos) is RgbColor real) return new Rgba(real.R, real.G, real.B);
         var stops = RgbStops; // fixo: antes um vetor novo a cada chamada (dezenas por quadro)
+        float t = pos + drift;
         t = ((t % 1f) + 1f) % 1f * stops.Length;
         int i = (int)t;
         return Rgba.Mix(stops[i % stops.Length], stops[(i + 1) % stops.Length], t - i);
@@ -272,7 +277,7 @@ public sealed class ChassisScene
             int n = 6;
             for (int k = 0; k < n; k++)
             {
-                var col = RgbAt(k / (float)n + _t * 0.25f).Alpha(0.95f * a);
+                var col = RgbAt(k / (float)n, _t * 0.25f).Alpha(0.95f * a);
                 float s0 = len * k / n, s1 = len * (k + 1) / n;
                 var glow = col.Alpha(0.22f * a);
                 if (vertical)
@@ -342,7 +347,7 @@ public sealed class ChassisScene
         {
             var (mx, my, mw, mh) = R(0.50f + k * 0.035f, 0.10f, 0.52f + k * 0.035f, 0.38f);
             c.FillRect(mx, my, mw, mh, Rgba.Mix(p.Surface2, p.Slate, 0.2f).Alpha(a));
-            for (int q = 0; q < 6; q++) c.Line(mx + mw / 2, my + 3 + q * mh / 6, mx + mw / 2, my + 3 + q * mh / 6 + mh / 12, RgbAt(q / 6f + _t * 0.3f + k * 0.2f).Alpha(0.9f * a), 1.6f);
+            for (int q = 0; q < 6; q++) c.Line(mx + mw / 2, my + 3 + q * mh / 6, mx + mw / 2, my + 3 + q * mh / 6 + mh / 12, RgbAt(q / 6f + k * 0.2f, _t * 0.3f).Alpha(0.9f * a), 1.6f);
         }
 
         // Placa de vídeo na horizontal (cooler com 2 ventoinhas virado para baixo)
