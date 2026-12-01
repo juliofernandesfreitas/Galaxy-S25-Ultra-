@@ -578,7 +578,7 @@ O PC anota o que aconteceu de diferente: queda de FPS, engasgo e jogo parado (s�
 - `POST /api/timeline/settings` `{enabled?, measureFps?, keepDays?, hotCpu?, hotGpu?}` (`hotCpu`/`hotGpu` null = automático, segurança − 10 °C).
 - `GET /api/history` ganhou `events:[{id, kind, level, title, i, j}]`: posição do começo e do fim de cada evento nos `values` das séries (para marcar no gráfico).
 
-## Saúde do resfriamento (PC 3.21.0)
+## Saúde do resfriamento (PC 3.22.0)
 
 Desgaste das ventoinhas, teste "antes e depois", Silêncio (barulho medido pelo microfone do celular) e horas
 ligadas por mês. Modelo em `ControleVentoinhas/SaudeModel.cs` (comum ao PC, ao Linux e ao app).
