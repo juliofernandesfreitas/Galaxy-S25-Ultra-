@@ -65,6 +65,8 @@
 	<ItemGroup>
 		<PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
 		<PackageReference Include="ZXing.Net.Maui.Controls" Version="0.10.4" />
+		<!-- Ponte para o relógio (Wear Data Layer) -->
+		<PackageReference Include="Xamarin.GooglePlayServices.Wearable" Version="119.0.0.6" Condition="$(TargetFramework.Contains('-android'))" />
 	</ItemGroup>
 
 </Project>

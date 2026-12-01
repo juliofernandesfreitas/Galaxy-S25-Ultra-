@@ -7,7 +7,7 @@ using ControleVentoinhasMobile.Services;
 namespace CentralRelogio;
 
 /// <summary>
-/// "Avisos no pulso": em segundo plano, lê o PC pelo Wi‑Fi do relógio a cada 30 s (60 s com a tela apagada) e
+/// "Avisos no pulso": em segundo plano, lê o PC (pelo celular ou pelo Wi‑Fi do relógio) a cada 30 s (60 s com a tela apagada) e
 ///  - vibra forte quando aparece um alerta (temperatura no limite ou ventoinha parada);
 ///  - mostra os avisos do PC (download terminado, render pronto, jogo atualizado);
 ///  - avisa quando o PC vai desligar, com o botão Cancelar;
@@ -71,14 +71,12 @@ public class MonitorService : Service
             {
                 try
                 {
-                    await PcStore.WifiReadyAsync(this, 3000);
                     await PcStore.ShutdownAsync(this, "cancel");
                     Nm(this).Cancel(IdShutdown);
                     Vibrate(this, new long[] { 0, 60 });
                     await PcStore.RefreshAsync(this);
                 }
                 catch { }
-                finally { PcStore.ReleaseWifi(); }
             });
 
         if (_cts == null)
@@ -101,7 +99,6 @@ public class MonitorService : Service
 
     async Task Loop(CancellationToken ct)
     {
-        PcStore.UseWifi(this);
         try
         {
             while (!ct.IsCancellationRequested)
@@ -119,7 +116,7 @@ public class MonitorService : Service
                 try { await Task.Delay(screenOn ? 30_000 : 60_000, ct); } catch { return; }
             }
         }
-        finally { PcStore.ReleaseWifi(); }
+        finally { }
     }
 
     void Check(StatusDto s)

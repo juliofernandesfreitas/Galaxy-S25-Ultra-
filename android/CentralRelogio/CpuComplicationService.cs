@@ -36,13 +36,7 @@ public class CpuComplicationService : ComplicationDataSourceService
             // Leitura velha (mais de 2 min) e ninguém lendo agora: tenta o PC uma vez, bem rápido.
             if (PcStore.Paired(ctx) && s.AgeMs > 120_000)
             {
-                try
-                {
-                    await PcStore.WifiReadyAsync(ctx, 3000);
-                    await PcStore.RefreshAsync(ctx, 4000);
-                }
-                catch { }
-                finally { PcStore.ReleaseWifi(); }
+                try { await PcStore.RefreshAsync(ctx, 4000); } catch { }
                 s = PcStore.Load(ctx);
             }
             try { listener.OnComplicationData(Build(ctx, type, s)); } catch { }
