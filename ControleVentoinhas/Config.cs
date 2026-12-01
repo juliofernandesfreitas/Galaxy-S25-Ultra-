@@ -252,6 +252,11 @@ public class AppConfig
     public bool RemoteEnabled { get; set; }
     public int RemotePort { get; set; } = 5577;
     public List<RemoteDevice> RemoteDevices { get; set; } = new();
+    /// <summary>
+    /// Identidade fixa deste sistema para o celular (criada uma vez). Windows e Linux no mesmo PC têm o mesmo
+    /// endereço e a mesma porta, mas identidades diferentes: o celular guarda um pareamento para cada um.
+    /// </summary>
+    public string RemoteId { get; set; } = "";
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<LegacyFan>? Fans { get; set; }
@@ -333,6 +338,9 @@ public class AppConfig
         IntervalMs = Math.Clamp(IntervalMs, 250, 5000);
         RemotePort = Math.Clamp(RemotePort, 1024, 65534);
         RemoteDevices ??= new();
+        RemoteId ??= "";
+        // Só letras e números (vai em cabeçalho HTTP, no QR code e no nome das chaves do celular)
+        if (RemoteId.Length is < 8 or > 40 || !RemoteId.All(char.IsAsciiLetterOrDigit)) RemoteId = "";
         Sensors ??= new();
         foreach (var p in Profiles)
             foreach (var s in p.Fans.Values)

@@ -355,6 +355,9 @@ public abstract class LivePage : ContentPage
         return true;
     }
 
+    /// <summary>" · LINUX" quando o PC informa o sistema (Windows e Linux no mesmo PC).</summary>
+    static string OsTag => ConnectionStore.CurrentOs is { } os ? " · " + os.ToUpperInvariant() : "";
+
     void OnChanged()
     {
         var live = LiveService.Instance;
@@ -364,15 +367,15 @@ public abstract class LivePage : ContentPage
         {
             case LinkState.Online:
                 _dot.Fill = s?.Paused == true ? Ui.Warn : Ui.Good;
-                _link.Text = (s?.Paused == true ? "PAUSADO" : "ONLINE") + $" · {pc.ToUpperInvariant()} · {ConnectionStore.Host}";
+                _link.Text = (s?.Paused == true ? "PAUSADO" : "ONLINE") + $" · {pc.ToUpperInvariant()}{OsTag} · {ConnectionStore.Host}";
                 break;
             case LinkState.Connecting:
                 _dot.Fill = Ui.SubText;
-                _link.Text = $"CONECTANDO A {pc.ToUpperInvariant()}…";
+                _link.Text = $"CONECTANDO A {pc.ToUpperInvariant()}{OsTag}…";
                 break;
             default:
-                _dot.Fill = Ui.Danger;
-                _link.Text = $"SEM CONEXÃO · {pc.ToUpperInvariant()}";
+                _dot.Fill = live.Searching ? Ui.Warn : Ui.Danger;
+                _link.Text = (live.Searching ? "PROCURANDO" : "SEM CONEXÃO") + $" · {pc.ToUpperInvariant()}{OsTag}";
                 break;
         }
         _pill.Text = (s?.Paused == true || s?.ActiveProfile?.StartsWith("BIOS", StringComparison.OrdinalIgnoreCase) == true ? "BIOS"
@@ -387,13 +390,49 @@ public abstract class LivePage : ContentPage
             string text = $"⚠ Alerta em {stopped.Name}: {stopped.Status}";
             SetBanner("fan:" + text, () => Ui.Banner(text));
         }
-        else if (live.State == LinkState.Offline && live.LastError is { } err)
-            SetBanner("off:" + err, () => new ContentView { Margin = new Thickness(0, 0, 0, 8), Content = Ui.Card(Ui.Sub("Sem conexão com o PC. Tentando de novo… (" + err + ")"), padding: 12, accent: Ui.Danger) });
+        else if (live.State == LinkState.Offline)
+        {
+            string err = live.LastError ?? "O PC não respondeu.";
+            var found = live.Unpaired;
+            SetBanner($"off:{err}|{found?.Host}:{found?.Info.Id}", () => OfflineCard(err, found));
+            // Só a linha de baixo muda durante a busca (sem refazer o cartão)
+            if (_offLine != null)
+                _offLine.Text = live.Searching ? "Procurando o PC na rede…"
+                    : "O app tenta de novo sozinho e acha o PC se o IP mudar ou se ele estiver no outro sistema (Windows/Linux).";
+        }
         else
             SetBanner(null, null);
 
         if (MenuOpen) _menu?.Render();
         if (s != null) Render(s);
+    }
+
+    Label? _offLine;
+
+    /// <summary>Cartão "sem conexão": o porquê em português, a busca automática e os botões Tentar agora / Parear.</summary>
+    View OfflineCard(string error, FoundPc? unpaired)
+    {
+        _offLine = Ui.Sub("", 12.5);
+        var retry = Ui.Outline("Tentar agora");
+        retry.Clicked += (_, _) =>
+        {
+            var live = LiveService.Instance;
+            if (live.Running) live.RetryNow(); else _ = live.StartAsync();
+        };
+        var stack = new VerticalStackLayout { Spacing = 6, Children = { Ui.Sub(error, 14), _offLine } };
+        var buttons = new Grid { ColumnDefinitions = { new(GridLength.Star) }, ColumnSpacing = 10, Margin = new Thickness(0, 6, 0, 0) };
+        buttons.Add(retry, 0, 0);
+        if (unpaired != null)
+        {
+            var pair = Ui.Outline("Parear " + unpaired.Info.Name);
+            pair.TextColor = Ui.Accent;
+            pair.BorderColor = Ui.Accent;
+            pair.Clicked += (_, _) => App.ShowPairFor(unpaired);
+            buttons.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            buttons.Add(pair, 1, 0);
+        }
+        stack.Add(buttons);
+        return new ContentView { Margin = new Thickness(0, 0, 0, 8), Content = Ui.Card(stack, padding: 12, accent: Ui.Danger) };
     }
 
     protected virtual void Render(StatusDto s) { }

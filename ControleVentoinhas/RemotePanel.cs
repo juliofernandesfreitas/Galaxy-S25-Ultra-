@@ -62,7 +62,9 @@ public class RemotePanel : FlowLayoutPanel
         {
             AutoSize = true, ForeColor = Theme.SubText, MaximumSize = new Size(440, 0), Margin = new Padding(0, 6, 0, 0),
             Text = "No app do celular, leia o QR code ou escolha este PC (ou digite o endereço acima) e digite o código. " +
-                   "Cada código vale para um celular. Se não conectar, confira se a rede do Windows está marcada como Privada."
+                   "Cada código vale para um celular. O pareamento fica guardado: não precisa parear de novo ao religar o PC. " +
+                   "Usa Windows e Linux no mesmo PC? Pareie uma vez em cada um e o app troca sozinho. " +
+                   "Se não conectar, confira se a rede do Windows está marcada como Privada."
         };
 
         Controls.AddRange(new Control[] { _enabled, portRow, _status, _qrRow, _pairRow, _devRow, hint });
@@ -136,7 +138,8 @@ public class RemotePanel : FlowLayoutPanel
 
     /// <summary>
     /// QR code com tudo que o celular precisa para parear:
-    /// cventoinhas://pair?hosts=192.168.0.15,10.0.0.5&port=5577&code=123456&name=MEU-PC
+    /// cventoinhas://pair?hosts=192.168.0.15,10.0.0.5&port=5577&code=123456&name=MEU-PC&id=...&os=Windows
+    /// (id: identidade deste sistema; com ela o celular reconhece o PC mesmo se o IP mudar)
     /// </summary>
     void UpdateQr()
     {
@@ -144,7 +147,9 @@ public class RemotePanel : FlowLayoutPanel
         string payload = "cventoinhas://pair?hosts=" + Uri.EscapeDataString(string.Join(",", ips)) +
                          "&port=" + _server.Port +
                          "&code=" + Uri.EscapeDataString(_server.PairingCode) +
-                         "&name=" + Uri.EscapeDataString(RemoteServer.PcName);
+                         "&name=" + Uri.EscapeDataString(RemoteServer.PcName) +
+                         "&id=" + Uri.EscapeDataString(_server.ServerId) +
+                         "&os=" + RemoteServer.OsFamily;
         if (payload == _qrPayload) return;
         _qrPayload = payload;
         try

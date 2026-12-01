@@ -10,7 +10,8 @@ public sealed class PcsPage : LivePage
 
     public PcsPage() : base("PCs pareados", "Menu")
     {
-        Body.Add(Ui.Sub("O celular guarda o pareamento de cada PC. Toque em Usar para trocar sem digitar o código de novo.", 14));
+        Body.Add(Ui.Sub("O celular guarda o pareamento de cada PC, e do Windows e do Linux separados quando os dois estão no mesmo PC. " +
+                        "O app troca sozinho para o que estiver ligado, mesmo se o IP mudar. Toque em Usar para trocar na mão.", 14));
         Body.Add(new ContentView { HeightRequest = 10 });
         Body.Add(_list);
         var add = new Button
@@ -33,15 +34,15 @@ public sealed class PcsPage : LivePage
         _list.Clear();
         var pcs = ConnectionStore.SavedPcs();
         if (pcs.Count == 0) { _list.Add(Ui.Card(Ui.Sub("Nenhum PC pareado."))); return; }
-        foreach (var pc in pcs.OrderByDescending(p => p.Host == ConnectionStore.Host && p.Port == ConnectionStore.Port).ThenByDescending(p => p.LastSeen))
+        foreach (var pc in pcs.OrderByDescending(ConnectionStore.IsCurrent).ThenByDescending(p => p.LastSeen))
             _list.Add(Card(pc));
     }
 
     View Card(SavedPc pc)
     {
-        bool current = pc.Host == ConnectionStore.Host && pc.Port == ConnectionStore.Port;
+        bool current = ConnectionStore.IsCurrent(pc);
         var head = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 10 };
-        head.Add(new Label { Text = pc.Name, FontFamily = Ui.FontHudBold, FontSize = 19, TextColor = Ui.Text, MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation, VerticalOptions = LayoutOptions.Center }, 0, 0);
+        head.Add(new Label { Text = pc.Title, FontFamily = Ui.FontHudBold, FontSize = 19, TextColor = Ui.Text, MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation, VerticalOptions = LayoutOptions.Center }, 0, 0);
         if (current) head.Add(Badge("Em uso", Ui.Accent), 1, 0);
 
         string seen = pc.LastSeen == default ? "" : " · visto " + (pc.LastSeen.Date == DateTime.Today ? $"hoje {pc.LastSeen:HH:mm}" : pc.LastSeen.ToString("dd/MM HH:mm"));
@@ -70,7 +71,7 @@ public sealed class PcsPage : LivePage
         };
         forget.Clicked += async (_, _) =>
         {
-            if (!await DisplayAlertAsync($"Esquecer {pc.Name}?", current ? "É o PC em uso: o app volta para a tela de conectar." : "Para usar de novo, vai precisar parear com o código.", "Esquecer", "Cancelar"))
+            if (!await DisplayAlertAsync($"Esquecer {pc.Title}?", current ? "É o PC em uso: o app volta para a tela de conectar." : "Para usar de novo, vai precisar parear com o código.", "Esquecer", "Cancelar"))
                 return;
             ConnectionStore.Remove(pc);
             if (current) App.ShowConnect();

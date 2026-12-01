@@ -250,6 +250,15 @@ public static class Ui
 
     public static Task Toast(string message) =>
         CurrentPage?.DisplayAlertAsync("Central do PC", message, "OK") ?? Task.CompletedTask;
+
+    /// <summary>Aviso curto que some sozinho (não trava a tela como o <see cref="Toast"/>).</summary>
+    public static void Snack(string message) => MainThread.BeginInvokeOnMainThread(() =>
+    {
+#if ANDROID
+        try { Android.Widget.Toast.MakeText(Android.App.Application.Context, message, Android.Widget.ToastLength.Short)?.Show(); }
+        catch { }
+#endif
+    });
 }
 
 /// <summary>Cantoneiras em "L" nos quatro cantos de um cartão (traço de 2, ponta quadrada).</summary>

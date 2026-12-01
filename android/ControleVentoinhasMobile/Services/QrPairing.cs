@@ -1,8 +1,9 @@
 namespace ControleVentoinhasMobile.Services;
 
 // Dados do QR code mostrado no PC (Configurações → Celular).
-// Formato: cventoinhas://pair?hosts=192.168.0.15,10.0.0.5&port=5577&code=123456&name=MEU-PC
-public sealed record QrPayload(IReadOnlyList<string> Hosts, int Port, string Code, string Name);
+// Formato: cventoinhas://pair?hosts=192.168.0.15,10.0.0.5&port=5577&code=123456&name=MEU-PC&id=9f2c...&os=Windows
+// (id e os desde o programa 3.10: identidade do sistema, para achar o PC se o IP mudar e separar Windows e Linux)
+public sealed record QrPayload(IReadOnlyList<string> Hosts, int Port, string Code, string Name, string? Id = null, string? Os = null);
 
 public static class QrPairing
 {
@@ -24,7 +25,9 @@ public static class QrPairing
         string code = q.GetValueOrDefault("code") ?? "";
         string name = q.GetValueOrDefault("name") is { Length: > 0 } n ? n : "PC";
         if (hosts.Count == 0 || code.Length != 6 || !code.All(char.IsDigit)) return false;
-        payload = new QrPayload(hosts, port, code, name);
+        string? id = q.GetValueOrDefault("id") is { Length: >= 8 and <= 40 } i && i.All(char.IsAsciiLetterOrDigit) ? i : null;
+        string? os = q.GetValueOrDefault("os") is { Length: > 0 and <= 20 } o ? o : null;
+        payload = new QrPayload(hosts, port, code, name, id, os);
         return true;
     }
 
@@ -61,7 +64,8 @@ public static class QrPairing
             try
             {
                 var info = await new ApiClient(h, qr.Port).GetInfoAsync(cts.Token);
-                return info.App == "ControleVentoinhas" ? h : null;
+                // Com a identidade no QR: só aceita o mesmo sistema (outro PC da casa pode ter um endereço da lista)
+                return info.App == "ControleVentoinhas" && (qr.Id == null || info.Id == null || info.Id == qr.Id) ? h : null;
             }
             catch { return null; }
         }).ToList();

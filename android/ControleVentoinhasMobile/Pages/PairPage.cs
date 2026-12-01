@@ -77,7 +77,7 @@ public sealed class PairPage : ContentPage
         {
             var api = new ApiClient(_host, _port);
             var r = await api.PairAsync(code, ConnectionStore.DeviceName);
-            await ConnectionStore.SaveAsync(_host, _port, string.IsNullOrEmpty(r.Name) ? _name : r.Name, r.Token);
+            await ConnectionStore.SaveAsync(_host, _port, string.IsNullOrEmpty(r.Name) ? _name : r.Name, r.Token, r.Id, r.Os);
             App.ShowMain();
         }
         catch (ApiException ex)

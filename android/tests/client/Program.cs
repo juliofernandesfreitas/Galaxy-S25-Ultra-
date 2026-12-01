@@ -73,7 +73,22 @@ using (var ws = new ClientWebSocket())
     catch { Check(ws.HttpStatusCode == HttpStatusCode.Unauthorized, $"WebSocket com token errado -> {ws.HttpStatusCode}"); }
 }
 var off = new ApiClient("127.0.0.1", 5999);
-try { await off.GetInfoAsync(); } catch (ApiException e) { Check(e.Status == null && e.Message.StartsWith("Não foi possível"), "PC desligado -> mensagem amigável"); }
+try { await off.GetInfoAsync(); } catch (ApiException e) { Check(e.Status == null && e.Failure == NetFailure.Refused && e.Message.Contains("Central do PC"), $"PC sem o programa -> mensagem amigável ({e.Message})"); }
+
+// Identidade do sistema (programa 3.10): QR, regras de qual pareamento vale para quem respondeu
+Check(QrPairing.TryParse("cventoinhas://pair?hosts=192.168.0.15&port=5577&code=123456&name=PC&id=9f2c00aa11bb22cc&os=Linux", out var qrId)
+      && qrId.Id == "9f2c00aa11bb22cc" && qrId.Os == "Linux", "QR com identidade e sistema");
+Check(QrPairing.TryParse("cventoinhas://pair?hosts=192.168.0.15&port=5577&code=123456&name=PC&id=a%3Cb", out var qrBad) && qrBad.Id == null, "QR com identidade inválida: ignora só ela");
+var idPc = new PairedPc("id:aaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", "192.168.0.10", 5577, new[] { "192.168.0.30" });
+var oldPc = new PairedPc("192.168.0.10:5577", null, "192.168.0.10", 5577, Array.Empty<string>());
+var pairedList = new[] { idPc, oldPc };
+Check(PcFinder.Match(pairedList, "192.168.0.99", 5577, new PcInfo { App = "ControleVentoinhas", Id = "aaaaaaaaaaaaaaaa" }).Paired == idPc, "acha pela identidade em qualquer IP");
+var other = PcFinder.Match(pairedList, "192.168.0.10", 5577, new PcInfo { App = "ControleVentoinhas", Id = "bbbbbbbbbbbbbbbb" });
+Check(other.Paired == oldPc && other.Guess, "outro sistema no mesmo endereço: tenta o pareamento antigo dali");
+Check(PcFinder.Match(pairedList, "192.168.0.50", 5577, new PcInfo { App = "ControleVentoinhas", Id = "bbbbbbbbbbbbbbbb" }).Paired == null, "sistema desconhecido em outro endereço: sem pareamento");
+Check(PcFinder.Match(pairedList, "192.168.0.10", 5577, new PcInfo { App = "ControleVentoinhas" }) is { Paired: var poOld, Guess: false } && poOld == oldPc, "programa antigo: pelo endereço");
+Check(ApiClient.Classify(new HttpRequestException("x", new Exception("failed to connect to /192.168.0.10 (port 5577) after 6000ms: isConnected failed: EHOSTUNREACH (No route to host)"))) == NetFailure.Unreachable, "erro do Android: sem rota -> PC fora da rede");
+Check(ApiClient.Classify(new HttpRequestException("x", new Exception("java.net.SocketTimeoutException: failed to connect"))) == NetFailure.Timeout, "erro do Android: tempo esgotado");
 
 // QR code (formato gerado pelo RemotePanel do PC)
 Check(QrPairing.TryParse("cventoinhas://pair?hosts=192.168.0.15%2C10.0.0.5&port=5577&code=654321&name=MEU%20PC", out var qr)

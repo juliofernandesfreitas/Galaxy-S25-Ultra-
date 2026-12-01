@@ -86,7 +86,7 @@ public partial class MainForm : Form, IRemoteHost
         _history.Load(cfg.IntervalMs);   // a última hora dos gráficos, de antes de reabrir
         _themeAtStart = cfg.Theme;
         _saver = new ConfigSaver(cfg);
-        _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request());
+        _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request(), () => _saver.Flush());
         _remote.GamePid = () => _sessions?.Current?.Pid;
         _sessions = new SessionController(_cfg, _hw);
         _energy = new EnergyTracker(_cfg, _hw);
@@ -216,7 +216,8 @@ public partial class MainForm : Form, IRemoteHost
         if (_ocPage != null) _ocPage.Notify += (title, text) => _tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
         SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); _sessions.Dispose(); _energy.Save(); SaveHistory(); _saver.Flush(); _hw.Shutdown(); };
         RefreshUi(_hw.Latest, pushHistory: false);
-        if (_cfg.RemoteEnabled) _ = _remote.StartAsync();
+        // Com nova tentativa sozinha: logo depois de atualizar/reiniciar, a porta ainda pode estar presa pelo processo anterior
+        if (_cfg.RemoteEnabled) _ = _remote.StartWithRetryAsync();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -1076,10 +1077,14 @@ public partial class MainForm : Form, IRemoteHost
         {
             using var d = new OpenFileDialog { Filter = "Configuração (*.json)|*.json" };
             if (d.ShowDialog(this) != DialogResult.OK) return;
-            if (AppConfig.LoadFrom(d.FileName) == null) { Warn("Esse arquivo não é uma configuração válida."); return; }
+            if (AppConfig.LoadFrom(d.FileName) is not { } imported) { Warn("Esse arquivo não é uma configuração válida."); return; }
             // Sem gravar a config atual por cima do arquivo importado.
             _saver.Cancel();
-            File.Copy(d.FileName, AppConfig.FilePath, true);
+            // O pareamento dos celulares e a identidade deste sistema continuam os daqui (o arquivo pode ser de outro PC):
+            // senão os celulares pareados teriam de ler o QR code de novo.
+            imported.RemoteId = _cfg.RemoteId;
+            imported.RemoteDevices = _cfg.RemoteDevices.ToList();
+            imported.SaveTo(AppConfig.FilePath);
             Restart(skipSave: true);
         };
         folder.Click += (_, _) => Process.Start("explorer.exe", AppConfig.Folder);

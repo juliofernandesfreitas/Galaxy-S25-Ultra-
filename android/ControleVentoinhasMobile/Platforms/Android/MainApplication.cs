@@ -1,4 +1,4 @@
-﻿using Android.App;
+using Android.App;
 using Android.Runtime;
 
 namespace ControleVentoinhasMobile;
@@ -12,4 +12,11 @@ public class MainApplication : MauiApplication
 	}
 
 	protected override MauiApp CreateMauiApp() => MauiProgram.CreateMauiApp();
+
+	public override void OnCreate()
+	{
+		base.OnCreate();
+		// Antes de qualquer conexão (app, alertas em segundo plano, widget): Wi‑Fi sem internet não derruba o PC
+		LanNetwork.Start(this);
+	}
 }
