@@ -87,6 +87,12 @@ public sealed class JanelaPrincipal : Window
         _energia = new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) => TickDesligamento());
         _energia.Start();
 
+        // As animações andam nos quadros desta janela, no ritmo do monitor (75 Hz no monitor do Júlio). Mudou de
+        // monitor: confere a taxa do novo (meio segundo depois de parar de arrastar)
+        var taxa = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (s, _) => { ((DispatcherTimer)s!).Stop(); Tela.Ajustar(this); });
+        Opened += (_, _) => { Anim.Host = this; Tela.Ajustar(this); };
+        PositionChanged += (_, _) => { taxa.Stop(); taxa.Start(); };
+
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.F12) { _ = SalvarFotos(); e.Handled = true; }

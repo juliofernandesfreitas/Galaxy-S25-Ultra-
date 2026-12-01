@@ -616,6 +616,7 @@ public sealed class GraficoLinhas : Control
     public override void Render(DrawingContext g)
     {
         double W = Bounds.Width, H = Bounds.Height;
+        if (W < 120 || H < 60) return;   // ainda sem tamanho (troca de layout): nada a desenhar
         const double left = 44, right = 10, top = 18, bottom = 22;
         var plot = new Rect(left, top, Math.Max(10, W - left - right), Math.Max(10, H - top - bottom));
         var vis = Series.Where(s => s.Visible && s.Values.Length > 1).ToList();
@@ -651,7 +652,7 @@ public sealed class GraficoLinhas : Control
             string lab = frac == 1 || secAgo == 0 ? "agora" : secAgo >= 60 ? $"-{secAgo / 60}min{(secAgo % 60 > 0 ? $"{secAgo % 60}s" : "")}" : $"-{secAgo}s";
             var t = Draw.Text(lab, 9.5, Hud.SubText, Hud.Mono);
             double px = plot.Left + plot.Width * frac;
-            g.DrawText(t, new Point(Math.Clamp(px - t.Width / 2, plot.Left - 10, plot.Right - t.Width), plot.Bottom + 5));
+            g.DrawText(t, new Point(Math.Clamp(px - t.Width / 2, plot.Left - 10, Math.Max(plot.Left - 10, plot.Right - t.Width)), plot.Bottom + 5));
         }
 
         foreach (var s in vis)
@@ -913,7 +914,7 @@ public sealed class EditorCurva : Control
                 if (hot)
                 {
                     var t = Draw.Text($"{Points[i].T:0}° → {Points[i].P:0}%", 11, Hud.Text, Hud.Mono);
-                    double tx = Math.Clamp(p.X - t.Width / 2, r.Left, r.Right - t.Width);
+                    double tx = Math.Clamp(p.X - t.Width / 2, r.Left, Math.Max(r.Left, r.Right - t.Width));
                     g.DrawRectangle(Hud.B(Hud.Surface), new Pen(Hud.B(Color), 1), new Rect(tx - 6, p.Y - 30, t.Width + 12, t.Height + 6), 5, 5);
                     g.DrawText(t, new Point(tx, p.Y - 27));
                 }

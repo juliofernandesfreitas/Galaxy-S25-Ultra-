@@ -286,48 +286,6 @@ public static class Ui
     }
 }
 
-/// <summary>Botão arredondado com hover. Herda de Button (funciona com AcceptButton/DialogResult).</summary>
-/// <summary>
-/// Relógio único de animação (~60 quadros/s). Cada animação é uma função que recebe o tempo do quadro
-/// (segundos) e devolve se ainda precisa de mais quadros. O relógio para sozinho quando nada está animando.
-/// </summary>
-public static class Anim
-{
-    static System.Windows.Forms.Timer? _timer;
-    static readonly List<Func<float, bool>> Items = new();
-    static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
-    static long _last;
-
-    /// <summary>Segundos desde que o programa abriu (para animações contínuas).</summary>
-    public static double Now => Clock.Elapsed.TotalSeconds;
-
-    public static void Run(Func<float, bool> step)
-    {
-        if (Items.Contains(step)) return;
-        Items.Add(step);
-        if (_timer == null) { _timer = new System.Windows.Forms.Timer { Interval = 15 }; _timer.Tick += (_, _) => Tick(); }
-        if (!_timer.Enabled) { _last = Clock.ElapsedTicks; _timer.Start(); }
-    }
-
-    static void Tick()
-    {
-        long now = Clock.ElapsedTicks;
-        float dt = Math.Clamp((now - _last) / (float)System.Diagnostics.Stopwatch.Frequency, 0.001f, 0.1f);
-        _last = now;
-        for (int i = Items.Count - 1; i >= 0; i--)
-        {
-            bool keep;
-            try { keep = Items[i](dt); } catch { keep = false; }
-            if (!keep) Items.RemoveAt(i);
-        }
-        if (Items.Count == 0) _timer?.Stop();
-    }
-
-    /// <summary>Controle visível na tela agora (janela aberta e não minimizada)?</summary>
-    public static bool OnScreen(Control c) =>
-        !c.IsDisposed && c.Visible && c.FindForm() is { Visible: true } f && f.WindowState != FormWindowState.Minimized;
-}
-
 /// <summary>Valor que desliza suavemente até o alvo (a leitura nova), em vez de pular.</summary>
 public sealed class Smooth
 {
