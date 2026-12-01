@@ -5,7 +5,7 @@ using System.Drawing.Text;
 namespace ControleVentoinhas;
 
 /// <summary>Ícones desenhados à mão (não dependem de fonte de ícones instalada).</summary>
-public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone, Bolt, Plug, Bulb, Clock }
+public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone, Bolt, Plug, Bulb, Clock, Heart }
 
 public static class Ui
 {
@@ -288,6 +288,18 @@ public static class Ui
                 g.DrawLine(pen, cx, cy, cx + w * .18f, cy + h * .1f);
                 g.DrawLine(pen, x + w * .62f, y + h * .13f, x + w * .8f, y + h * .16f);
                 g.DrawLine(pen, x + w * .8f, y + h * .16f, x + w * .76f, y + h * .34f);
+                break;
+            case Icon2.Heart:
+                // Saúde: coração com o pulso no meio
+                {
+                    float[] hx = { .5f, .12f, .08f, .18f, .34f, .5f, .66f, .82f, .92f, .88f, .5f };
+                    float[] hy = { .9f, .52f, .32f, .16f, .13f, .27f, .13f, .16f, .32f, .52f, .9f };
+                    var pts = new PointF[hx.Length];
+                    for (int i = 0; i < hx.Length; i++) pts[i] = new PointF(x + w * hx[i], y + h * hy[i]);
+                    g.DrawLines(pen, pts);
+                    g.DrawLines(pen, new[] { new PointF(x + w * .22f, y + h * .5f), new PointF(x + w * .38f, y + h * .5f), new PointF(x + w * .45f, y + h * .34f),
+                        new PointF(x + w * .55f, y + h * .66f), new PointF(x + w * .62f, y + h * .5f), new PointF(x + w * .78f, y + h * .5f) });
+                }
                 break;
         }
         g.Restore(st);

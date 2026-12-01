@@ -577,3 +577,24 @@ O PC anota o que aconteceu de diferente: queda de FPS, engasgo e jogo parado (s�
 - `DELETE /api/timeline` → apaga tudo (responde a lista vazia).
 - `POST /api/timeline/settings` `{enabled?, measureFps?, keepDays?, hotCpu?, hotGpu?}` (`hotCpu`/`hotGpu` null = automático, segurança − 10 °C).
 - `GET /api/history` ganhou `events:[{id, kind, level, title, i, j}]`: posição do começo e do fim de cada evento nos `values` das séries (para marcar no gráfico).
+
+## Saúde do resfriamento (PC 3.21.0)
+
+Desgaste das ventoinhas, teste "antes e depois", Silêncio (barulho medido pelo microfone do celular) e horas
+ligadas por mês. Modelo em `ControleVentoinhas/SaudeModel.cs` (comum ao PC, ao Linux e ao app).
+
+- `GET /api/saude` → `{fans:[{id,name,isGpu,level(-1 aprendendo,0 boa,1 atenção,2 trocar),text,days,daysLeft,percent,baseRpm,nowRpm,dropPct,perMonthPct,weeksLeft,points:[{date,rpm}]}], running, tests:[...], compare, noise, months:[{month,os,self,hours,kwh,cost}], tariffKwh, thisOs}`.
+  O desgaste é medido sozinho: quando uma ventoinha fica 20 s parada num % (de 5 em 5%), a rotação entra na média do dia
+  (`saude.json`). Compara o % mais usado; o primeiro resultado sai com 10 dias medidos em 2 semanas.
+- `POST /api/saude/teste` `{label?, kind:"antes"|"depois"|"outro", room?:°C}` começa o teste (10 min: 120 s parado,
+  360 s com todos os núcleos em 100%, 120 s esfriando; ventoinhas presas em 60%). 409 se já tem um rodando ou se o PC
+  está quente. Para sozinho perto do limite de segurança. `DELETE /api/saude/teste` cancela; `DELETE /api/saude/teste/{id}` apaga.
+  `compare`: o último "depois" contra o "antes" mais recente (ou os dois últimos), descontando a diferença do ambiente
+  (`room` digitado, ou o clima lá fora).
+- `POST /api/saude/ruido` `{enabled?, limitDb?, releaseTemp?, points?:[{pct,db}]}` grava a medição e o limite. Com o limite
+  ligado, as curvas (só modo Curva) ficam no maior % cujo barulho medido não passa do limite. Acima de `releaseTemp`
+  (padrão 80 °C, processador ou placa de vídeo) o teto é liberado; segurança e avisos continuam em 100%.
+- `POST /api/saude/ruido/segurar` `{percent|null, seconds≤20}` prende todas as ventoinhas num % enquanto o celular mede
+  (expira sozinho). Devolve `noise`.
+- `POST /api/saude/ruido/ao-vivo` `{db}` barulho de agora (a cada 2 s com a tela aberta e "Ajustar ao vivo"): acima do
+  limite +1 dB o teto baixa 2%, abaixo do limite −2 dB sobe 1% (no máximo +15). Sem leituras por 5 min, volta 1% por minuto.
