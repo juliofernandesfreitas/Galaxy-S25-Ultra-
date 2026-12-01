@@ -25,16 +25,12 @@
 				<action android:name="android.service.quicksettings.action.QS_TILE" />
 			</intent-filter>
 		</service>
-		<!-- Comando de voz. Ícone "Central Voz" na lista de apps: o Bixby, o Gemini e o botão lateral abrem pelo nome. -->
+		<!-- Comando de voz (sem ícone próprio: abre pelos atalhos do ícone do app, pela cortina e pelo botão do app). -->
 		<activity android:name="com.juliofreitas.controleventoinhas.VoiceActivity" android:exported="true"
 		          android:label="Central Voz" android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round"
 		          android:theme="@android:style/Theme.Translucent.NoTitleBar" android:launchMode="singleTask"
 		          android:taskAffinity="com.juliofreitas.controleventoinhas.voz" android:excludeFromRecents="true"
 		          android:noHistory="false">
-			<intent-filter>
-				<action android:name="android.intent.action.MAIN" />
-				<category android:name="android.intent.category.LAUNCHER" />
-			</intent-filter>
 			<!-- Botão do fone de ouvido segurado -->
 			<intent-filter>
 				<action android:name="android.intent.action.VOICE_COMMAND" />
@@ -48,15 +44,6 @@
 				<data android:scheme="cventoinhas" android:host="comando" />
 			</intent-filter>
 		</activity>
-		<!-- Ícone "Central Modo Jogo": "Oi Bixby, abrir Central Modo Jogo" já liga o modo jogo. Dá para esconder no app. -->
-		<activity-alias android:name="com.juliofreitas.controleventoinhas.ModoJogo" android:exported="true"
-		                android:targetActivity="com.juliofreitas.controleventoinhas.VoiceActivity"
-		                android:label="Central Modo Jogo" android:icon="@mipmap/appicon" android:roundIcon="@mipmap/appicon_round">
-			<intent-filter>
-				<action android:name="android.intent.action.MAIN" />
-				<category android:name="android.intent.category.LAUNCHER" />
-			</intent-filter>
-		</activity-alias>
 	</application>
 	<uses-permission android:name="android.permission.INTERNET" />
 	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

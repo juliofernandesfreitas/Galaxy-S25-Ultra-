@@ -9,8 +9,8 @@ public static partial class ProfileShortcuts
     static partial void Publish(List<string> profiles)
     {
         var ctx = Android.App.Application.Context;
-        // Um lugar fica para o atalho fixo "Comando de voz"
-        int max = Math.Min(3, ShortcutManagerCompat.GetMaxShortcutCountPerActivity(ctx) - 1);
+        // Dois lugares ficam para os atalhos fixos "Comando de voz" e "Modo jogo"
+        int max = Math.Min(2, ShortcutManagerCompat.GetMaxShortcutCountPerActivity(ctx) - 2);
         var list = new List<ShortcutInfoCompat>();
         foreach (var name in profiles.Take(max))
         {

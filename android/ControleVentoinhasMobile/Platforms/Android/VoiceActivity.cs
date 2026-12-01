@@ -19,9 +19,8 @@ namespace ControleVentoinhasMobile;
 
 /// <summary>
 /// Comando de voz por cima de qualquer tela: ouve (reconhecimento de voz do próprio Android), faz no PC e
-/// responde falando. Abre pelo ícone "Central Voz" (o Bixby e o Gemini abrem pelo nome: "Oi Bixby, abrir
-/// Central Voz"), pelo ícone "Central Modo Jogo" (já faz o modo jogo), pelo atalho da cortina, pelo atalho do
-/// ícone do app e por cventoinhas://comando?texto=... (Modos e Rotinas, automatizadores).
+/// responde falando. Abre pelo botão do app, pelo atalho da cortina, pelos atalhos do ícone do app
+/// (segurar: "Comando de voz" e "Modo jogo") e por cventoinhas://comando?texto=... (Modos e Rotinas, automatizadores).
 /// Declarada no AndroidManifest.xml (com os apelidos), por isso o Register.
 /// </summary>
 [Register("com.juliofreitas.controleventoinhas.VoiceActivity")]
@@ -57,8 +56,6 @@ public class VoiceActivity : Activity, TextToSpeech.IOnInitListener
     void Start(Intent? intent)
     {
         string? text = intent?.GetStringExtra(ExtraText) ?? intent?.Data?.GetQueryParameter(ExtraText);
-        // Ícone "Central Modo Jogo": já sabe o comando
-        if (text == null && intent?.Component?.ClassName?.EndsWith(".ModoJogo", StringComparison.Ordinal) == true) text = "modo jogo";
         if (!string.IsNullOrWhiteSpace(text)) _ = RunAsync(text);
         else Listen();
     }

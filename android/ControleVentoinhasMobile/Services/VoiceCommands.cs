@@ -5,7 +5,7 @@ namespace ControleVentoinhasMobile.Services;
 
 /// <summary>
 /// Comandos de voz da Central ("Central, modo jogo"). O texto vem do reconhecimento de voz do Android
-/// (botão do app, ícone "Central Voz" que o Bixby e o Gemini abrem pelo nome, atalho rápido, Modos e Rotinas)
+/// (botão do app, atalhos do ícone, botão da cortina, Modos e Rotinas)
 /// e é entendido aqui mesmo, sem internet. Fechar programas e desligar sempre pedem confirmação.
 /// </summary>
 public static class VoiceCommands
