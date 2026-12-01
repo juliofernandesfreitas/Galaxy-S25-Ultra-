@@ -194,6 +194,30 @@ try { await phone.GetStatusAsync(); Check(false, "celular esquecido"); }
 catch (ApiException e) { Check(e.Unauthorized, "janela: esquecer celulares"); }
 await ui.SetProfileAsync("BIOS (automático)");
 
+// ---------- Linha do tempo (3.18) ----------
+var kmsg = Environment.GetEnvironmentVariable("CENTRALDOPC_KMSG");
+var tl = await ui.GetAsync<JsonElement>("/api/timeline?days=30");
+Check(tl.GetProperty("events").ValueKind == JsonValueKind.Array && !tl.GetProperty("fps").GetProperty("available").GetBoolean(), "linha do tempo: lista (sem FPS no Linux)");
+if (kmsg != null)
+{
+    await File.AppendAllTextAsync(kmsg, "3,9,9,-;Out of memory: Killed process 777 (jogo-teste) total-vm:1kB\n");
+    JsonElement tev = default;
+    for (int i = 0; i < 20 && tev.ValueKind != JsonValueKind.Object; i++)
+    {
+        await Task.Delay(300);
+        var l = await ui.GetAsync<JsonElement>("/api/timeline?filter=erro");
+        tev = l.GetProperty("events").EnumerateArray().FirstOrDefault(e => e.GetProperty("title").GetString()!.Contains("jogo-teste"));
+    }
+    Check(tev.ValueKind == JsonValueKind.Object && tev.GetProperty("kind").GetString() == "memory", "linha do tempo: mensagem do kernel vira evento");
+    if (tev.ValueKind == JsonValueKind.Object)
+    {
+        var full = await ui.GetAsync<JsonElement>($"/api/timeline/{tev.GetProperty("id").GetInt64()}");
+        Check(full.GetProperty("procs").GetArrayLength() > 0 && full.GetProperty("state").ValueKind == JsonValueKind.Object, "linha do tempo: evento com programas e leituras");
+    }
+}
+var histTl = await ui.GetAsync<JsonElement>("/api/history?minutes=5");
+Check(histTl.TryGetProperty("events", out var marks) && marks.ValueKind == JsonValueKind.Array, "linha do tempo: marcas no /api/history");
+
 Console.WriteLine(failures == 0 ? "\nTudo certo." : $"\n{failures} falha(s).");
 return failures == 0 ? 0 : 1;
 

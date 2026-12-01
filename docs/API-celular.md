@@ -549,3 +549,14 @@ O PC só lê os processos quando alguém pede (tela aberta no celular); duas lei
 - `force:false`: Windows manda WM_CLOSE para as janelas (como clicar no X; o programa pode perguntar se quer salvar); Linux manda SIGTERM. Sem janela: 409 pedindo "Forçar".
 - `force:true`: encerra na hora (TerminateProcess / SIGKILL).
 - 404 se o programa não está mais aberto, 409 se é protegido.
+
+## Linha do tempo de eventos (PC 3.18.0)
+
+O PC anota o que aconteceu de diferente: queda de FPS, engasgo e jogo parado (só no Windows, pelo FPS do jogo aberto), temperatura alta e subida rápida, modo de segurança, ventoinha parada, aviso de sensor, PC travado (relógio parado), PC dormiu, desligou sem avisar ou tela azul (na volta), driver de vídeo, erro de hardware, memória cheia, programa que não responde ou fechou com erro (Windows: Visualizador de Eventos; Linux: mensagens do kernel), jogo aberto/fechado e perfil trocado. Cada evento guarda as leituras naquele instante, os programas que mais usavam o processador e a memória, as janelas abertas (Windows) e um trecho do gráfico de 45 s antes a 30 s depois. Fica em `linha-do-tempo.jsonl` na pasta de configuração, por 30 dias.
+
+- `GET /api/timeline?days=7&limit=400&filter=all|problems|temp|fps|erro|sistema&since=<version>&epoch=<epoch>` → `{epoch, version, delta, fps:{available, reason}, settings:{enabled, measureFps, keepDays, hotCpu, hotGpu, autoHot}, counts:{all, problems, temp, fps, erro, sistema}, events:[...]}`. Com `since` e o mesmo `epoch`, `delta: true` e só vêm os eventos que mudaram (campo `rev` maior que `since`). Na lista o evento vem sem `trace` e `windows`, e só com os 3 primeiros `procs`.
+- Evento: `{id, at, seconds, kind, level (0 informação, 1 atenção, 2 grave), title, detail, count, open (ainda acontecendo), game, app, state:{cpu, gpu, cpuLoad, gpuLoad, ram, fps, watts, profile}, procs:[{name, cpu (% do processador inteiro), mem (MB), count}], windows:[nome], trace:{stepMs, at, end, cpu[], gpu[], fps[]}, rev}`. Tipos (`kind`): `temp_high, temp_rise, safety, sensor_alert, fan_stop, fps_drop, stutter, game_freeze, pc_freeze, crash, hang, app_crash, driver, hw_error, memory, game_start, game_end, profile, sleep, boot`.
+- `GET /api/timeline/{id}` → o evento completo.
+- `DELETE /api/timeline` → apaga tudo (responde a lista vazia).
+- `POST /api/timeline/settings` `{enabled?, measureFps?, keepDays?, hotCpu?, hotGpu?}` (`hotCpu`/`hotGpu` null = automático, segurança − 10 °C).
+- `GET /api/history` ganhou `events:[{id, kind, level, title, i, j}]`: posição do começo e do fim de cada evento nos `values` das séries (para marcar no gráfico).

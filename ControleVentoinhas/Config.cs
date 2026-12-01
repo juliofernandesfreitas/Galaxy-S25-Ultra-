@@ -237,6 +237,8 @@ public class AppConfig
     public DatalogPrefs Datalog { get; set; } = new();
     /// <summary>Overclock da placa de vídeo guiado por IA.</summary>
     public GpuOcPrefs GpuOc { get; set; } = new();
+    /// <summary>Linha do tempo de eventos (quedas de FPS, picos de temperatura, travamentos...).</summary>
+    public TimelinePrefs Timeline { get; set; } = new();
     /// <summary>Medidor de consumo de energia (tarifa, estimativa do resto do PC, meta do mês).</summary>
     public EnergyPrefs Energy { get; set; } = new();
     /// <summary>Saúde dos discos: o último nível já avisado de cada um (1 = atenção, 2 = crítica), para avisar uma vez só.</summary>
@@ -308,6 +310,7 @@ public class AppConfig
         Datalog.Apps ??= new();
         Datalog.Keep = Math.Clamp(Datalog.Keep, 5, 500);
         GpuOc ??= new();
+        Timeline ??= new();
         GpuOc.EnsureDefaults();
         Energy ??= new();
         Energy.EnsureDefaults();

@@ -5,7 +5,7 @@ using System.Drawing.Text;
 namespace ControleVentoinhas;
 
 /// <summary>Ícones desenhados à mão (não dependem de fonte de ícones instalada).</summary>
-public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone, Bolt, Plug, Bulb }
+public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone, Bolt, Plug, Bulb, Clock }
 
 public static class Ui
 {
@@ -280,6 +280,14 @@ public static class Ui
             case Icon2.Phone:
                 using (var p2 = Round(new RectangleF(x + w * .25f, y + 1, w * .5f, h - 2), 3)) g.DrawPath(pen, p2);
                 g.DrawLine(pen, cx - 1, y + h * .82f, cx + 1, y + h * .82f);
+                break;
+            case Icon2.Clock:
+                // Linha do tempo: relógio com os ponteiros e uma seta de volta
+                g.DrawArc(pen, x + w * .12f, y + h * .12f, w * .76f, h * .76f, -60, 300);
+                g.DrawLine(pen, cx, cy, cx, y + h * .3f);
+                g.DrawLine(pen, cx, cy, cx + w * .18f, cy + h * .1f);
+                g.DrawLine(pen, x + w * .62f, y + h * .13f, x + w * .8f, y + h * .16f);
+                g.DrawLine(pen, x + w * .8f, y + h * .16f, x + w * .76f, y + h * .34f);
                 break;
         }
         g.Restore(st);

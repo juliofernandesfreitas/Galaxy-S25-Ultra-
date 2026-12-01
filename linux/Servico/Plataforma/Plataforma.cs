@@ -78,6 +78,8 @@ public sealed class FpsMonitor : IDisposable
     public void Acquire() { }
     public void Release() { }
     public (float Fps, float FrameMs, string App)? Read(int? fallbackPid) => null;
+    public readonly record struct FrameTake(int Frames, double MaxGapMs, long SinceLastMs);
+    public FrameTake? Take(int pid) => null;
     public void Dispose() { }
 }
 

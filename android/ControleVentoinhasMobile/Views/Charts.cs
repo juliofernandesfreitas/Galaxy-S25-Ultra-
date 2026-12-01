@@ -1,3 +1,4 @@
+using ControleVentoinhasMobile.Services;
 using Microsoft.Maui.Graphics;
 
 namespace ControleVentoinhasMobile.Views;
@@ -29,6 +30,12 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
     public string RightLabel { get; set; } = "agora";
     public string AxisSuffix { get; set; } = "";
     int? _cursor;
+    /// <summary>Eventos da linha do tempo (posição i..j nos valores), desenhados como faixa e selo.</summary>
+    public List<HistoryMarkDto>? Marks { get; set; }
+    /// <summary>Tocou num selo: abre o evento.</summary>
+    public event Action<long>? MarkTapped;
+    readonly List<(float X, float Y, long Id)> _markHits = new();
+    float _downY;
 
     /// <summary>Índice sob o dedo (null quando solta).</summary>
     public event Action<int?>? Scrub;
@@ -43,7 +50,7 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
             HoldParent(true);
             _moved = false;
             if (e.Touches.Length >= 2) BeginPinch(e.Touches);
-            else { _downX = e.Touches.FirstOrDefault().X; MoveCursor(e.Touches.FirstOrDefault()); }
+            else { _downX = e.Touches.FirstOrDefault().X; _downY = e.Touches.FirstOrDefault().Y; MoveCursor(e.Touches.FirstOrDefault()); }
         };
         DragInteraction += (_, e) =>
         {
@@ -108,6 +115,8 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
         Scrub?.Invoke(null);
         if (!wasPinch && !_moved)
         {
+            foreach (var (mx, my, id) in _markHits)
+                if (Math.Abs(mx - _downX) <= 16 && Math.Abs(my - _downY) <= 16) { MarkTapped?.Invoke(id); Invalidate(); return; }
             long now = Environment.TickCount64;
             if (now - _lastTap < 350 && Zoomed) { _z0 = 0; _z1 = 1; _lastTap = 0; }   // dois toques: volta ao todo
             else _lastTap = now;
@@ -238,6 +247,25 @@ public sealed class LineChart : GraphicsView, IDrawable, IHudDrawable
                     c.FillPoly(_xy.AsSpan(0, k + 4), col.Alpha(0.14f));
                 }
                 c.Polyline(_xy.AsSpan(0, k), col, 2, false);
+            }
+        }
+
+        // Eventos da linha do tempo: faixa na cor do tipo e o selo em cima (toque para abrir)
+        _markHits.Clear();
+        if (Marks is { Count: > 0 } marks)
+        {
+            float lastX = float.NegativeInfinity;
+            foreach (var mk in marks)
+            {
+                if (mk.J < i0v || mk.I > i1v) continue;
+                var info = ControleVentoinhas.TimelineKinds.Of(mk.Kind);
+                float x1 = X(mk.I), x2 = X(mk.J);
+                if (x2 - x1 >= 2) c.FillRect(x1, _plot.Top, x2 - x1, _plot.Height, info.Color.Alpha(mk.Level >= 2 ? 0.16f : 0.11f));
+                c.Line(x1, _plot.Top + 16, x1, _plot.Bottom, info.Color.Alpha(0.8f), 1.2f, Dash);
+                float by = _plot.Top + 9 + (x1 - lastX < 18 ? 16 : 0);
+                lastX = x1;
+                ControleVentoinhas.TimelineDraw.Badge(c, mk.Kind, x1, by, mk.Level >= 2 ? 9 : 8, Hud.Back);
+                _markHits.Add((x1, by, mk.Id));
             }
         }
 

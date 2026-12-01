@@ -43,6 +43,7 @@ public sealed class PaginaGraficos : Pagina
             col.Children.Add(new Cartao(Hud.Col(8, Hud.CardTitle(c.title, c.sub, c.color), c.legend, c.chart, c.stats), c.color));
         }
         Content = Rolagem(col);
+        foreach (var c in _charts) c.chart.MarkClicked += id => JanelaPrincipal.Atual?.AbrirEvento(id);
         _periodo.Changed += i => { _ = Ler(); };
         _timer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) => _ = Ler());
     }
@@ -77,6 +78,7 @@ public sealed class PaginaGraficos : Pagina
                 var color = Cor(group, s.Key, i++);
                 chart.Series.Add(new Serie { Key = s.Key, Label = s.Label, Unit = s.Unit, Color = color, Values = s.Values.ToArray(), Visible = !_escondidas.Contains(s.Key) });
             }
+            chart.Marks = _h.Events;
             chart.Refresh();
             Legenda(legend, chart);
             var vis = chart.Series.Where(s => s.Visible).ToList();

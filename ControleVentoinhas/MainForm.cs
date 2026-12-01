@@ -56,6 +56,8 @@ public partial class MainForm : Form, IRemoteHost
     readonly HistoryChart _rpmChart = new() { Title = "2. Rotação das ventoinhas (RPM)", Unit = "", MinRange = 500, FixedMin = 0, Dock = DockStyle.Fill };
     SensorsPage? _sensors;
     readonly SessionController _sessions;
+    readonly EventTimeline _timeline;
+    TimelinePage? _timelinePage;
     SessionsPage? _sessionsPage;
     GpuOcPage? _ocPage;
     readonly EnergyTracker _energy;
@@ -90,6 +92,8 @@ public partial class MainForm : Form, IRemoteHost
         _remote = new RemoteServer(_cfg, _hw, this, () => _saver.Request(), () => _saver.Flush());
         _remote.GamePid = () => _sessions?.Current?.Pid;
         _sessions = new SessionController(_cfg, _hw);
+        _timeline = new EventTimeline(_cfg, _hw, _sessions, _remote.Fps);
+        _remote.Timeline = _timeline;
         _energy = new EnergyTracker(_cfg, _hw);
         _clima = new ClimaService(_cfg, _hw);
         Text = "Central do PC";
@@ -107,6 +111,13 @@ public partial class MainForm : Form, IRemoteHost
         _gabPage = new GabinetePage(_cfg, _hw, () => _saver.Request());
         AddPage("Gabinete", _gabPage);
         BuildChartsPage();
+        _timelinePage = new TimelinePage(_cfg, _timeline, () => _saver.Request());
+        AddPage("Linha do tempo", _timelinePage);
+        foreach (var chart in new[] { _tempChart, _rpmChart, _miniChart })
+        {
+            chart.Marks = from => _cfg.Timeline.Enabled ? _timeline.Marks(from) : Enumerable.Empty<TimelineEvent>();
+            chart.MarkClicked += OpenTimeline;
+        }
         BuildSensorsPage();
         _sessionsPage = new SessionsPage(_cfg, _hw, _sessions, () => _saver.Request());
         AddPage("Sessões", _sessionsPage);
@@ -217,7 +228,7 @@ public partial class MainForm : Form, IRemoteHost
 
         if (ocMsg != null && _startHidden) _tray.ShowBalloonTip(8000, "Overclock desligado", ocMsg, ToolTipIcon.Warning);
         if (_ocPage != null) _ocPage.Notify += (title, text) => _tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
-        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); StopRgb(); _sessions.Dispose(); _energy.Save(); SaveHistory(); _saver.Flush(); _hw.Shutdown(); };
+        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); StopRgb(); _timeline.Dispose(); _sessions.Dispose(); _energy.Save(); SaveHistory(); _saver.Flush(); _hw.Shutdown(); };
         RefreshUi(_hw.Latest, pushHistory: false);
         _clima.Changed += () => { if (IsHandleCreated && !IsDisposed) BeginInvoke(ShowClima); };
         _clima.Start();
@@ -355,10 +366,10 @@ public partial class MainForm : Form, IRemoteHost
             using (var pen = new Pen(Theme.Alpha(Theme.Accent, 80))) g.DrawPath(pen, path);
         };
         int nx = 10;
-        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gabinete", Icon2.Eye), ("Gráficos", Icon2.Chart), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Overclock", Icon2.Bolt), ("RGB", Icon2.Bulb), ("Configurações", Icon2.Gear) })
+        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gabinete", Icon2.Eye), ("Gráficos", Icon2.Chart), ("Linha do tempo", Icon2.Clock), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Overclock", Icon2.Bolt), ("RGB", Icon2.Bulb), ("Configurações", Icon2.Gear) })
         {
             var b = new NavItem(name, icon) { Tint = NavTint(name), Location = new Point(nx, 6) };
-            if (name == "Configurações") b.Width = 100;
+            if (name is "Configurações" or "Linha do tempo") b.Width = 104;
             b.Click += (_, _) => ShowPage(name);
             dockPill.Controls.Add(b);
             _pages[name] = (b, null!);
@@ -494,7 +505,7 @@ public partial class MainForm : Form, IRemoteHost
     static Color NavTint(string page) => page switch
     {
         "Ventoinhas" => Theme.Sky, "Gabinete" => Theme.Red, "Gráficos" => Theme.Blue, "Sensores" => Theme.Orange,
-        "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, "RGB" => Theme.Lime, _ => Theme.Slate
+        "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, "RGB" => Theme.Lime, "Linha do tempo" => Theme.Orange, _ => Theme.Slate
     };
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -543,6 +554,13 @@ public partial class MainForm : Form, IRemoteHost
         _hw.ReadAllSensors = name == "Sensores" || _sessions.Current != null;
         if (name == "Ventoinhas") FitPanels();
         if (name == "Sensores") _sensors?.RefreshValues(_hw.Latest);
+    }
+
+    /// <summary>Abre a aba Linha do tempo no evento (clique na marca de um gráfico ou no aviso).</summary>
+    void OpenTimeline(long id)
+    {
+        ShowPage("Linha do tempo");
+        _timelinePage?.Show(id);
     }
 
     void AddPage(string name, Control page)
@@ -1313,6 +1331,7 @@ public partial class MainForm : Form, IRemoteHost
             _sample["pw:gpu"] = _energy.HasGpu ? pw.Gpu : null;
             _history.Push(_sample);
             _sessions.OnSnapshot(snap, pw);
+            _timeline.OnSnapshot(snap, pw);
             if (!ReferenceEquals(_hw.Disks, _seenDisks)) { _seenDisks = _hw.Disks; CheckDiskHealth(_seenDisks); }
         }
 
@@ -1669,6 +1688,7 @@ public partial class MainForm : Form, IRemoteHost
     void ExitApp()
     {
         _exiting = true;
+        _timeline.Dispose();
         _clima.Dispose();
         _sessions.Dispose();
         StopRgb();
@@ -1707,6 +1727,7 @@ public partial class MainForm : Form, IRemoteHost
         _ocPage?.Shutdown();
         StopPhoneMenu();
         if (_noSave) _saver.Cancel(); else _saver.Flush();
+        _timeline.Dispose();
         _clima.Dispose();
         _sessions.Dispose();
         StopRgb();
