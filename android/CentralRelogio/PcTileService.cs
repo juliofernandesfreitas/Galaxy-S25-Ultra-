@@ -48,7 +48,6 @@ public class PcTileService : TileService
             {
                 if (PcStore.Paired(ctx))
                 {
-                    await PcStore.WifiReadyAsync(ctx, 3000);
                     if (click is "t30" or "cancel" or "plus15")
                     {
                         try
@@ -62,7 +61,6 @@ public class PcTileService : TileService
                 }
             }
             catch { }
-            finally { PcStore.ReleaseWifi(); }
             try { future.Set(BuildTile(ctx, note)); }
             catch (Exception ex) { future.SetException(new Java.Lang.Exception(ex.Message)); }
         });

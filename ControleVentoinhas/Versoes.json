@@ -449,6 +449,14 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.3.0", "data": "2026-12-01", "titulo": "Pelo celular de novo",
+          "novo": [
+            "O relógio volta a falar com o PC pelo celular (Bluetooth), usando o pareamento do celular, sem parear o relógio: funciona onde o celular alcança o PC, até fora de casa.",
+            "Modo de conexão: Celular + Wi‑Fi (padrão, vai direto pelo Wi‑Fi do relógio se o celular estiver longe), só celular ou só Wi‑Fi.",
+            "Exige o app do celular 2.26 ou mais novo (ponte do relógio). O pacote voltou a ser o mesmo do celular: desinstale a 1.0.0 antes de instalar."
+          ]
+        },
+        {
           "v": "1.2.0", "data": "2026-12-01", "titulo": "Bloco, complicação e avisos no pulso",
           "novo": [
             "Bloco (Tile): deslize no mostrador e veja CPU, GPU, perfil e o desligamento marcado, com botões para desligar em 30 min ou cancelar.",

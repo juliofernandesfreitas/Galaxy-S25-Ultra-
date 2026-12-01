@@ -56,17 +56,18 @@ public class MainActivity : Activity
         _root.SetPadding(padX, padY, padX, padY);
         _scroll.AddView(_root);
         SetContentView(_scroll);
-        PcStore.UseWifi(this, _onWifi = () => _ui.Post(() => { if (_resumed && Token != null) Poll(++_gen); }));
+        // O Wi‑Fi fica preso enquanto o app está aberto só no modo Wi‑Fi; nos outros, cada pedido direto pega e solta.
+        if (PcStore.Mode(this) == "wifi") { _heldWifi = true; PcStore.UseWifi(this, _onWifi = () => _ui.Post(() => { if (_resumed && Ready) Poll(++_gen); })); }
         MonitorService.Channels(this);
         AskNotifications();
-        if (Token == null) ShowPair(); else ShowMain();
+        if (!Ready) ShowPair(); else ShowMain();
     }
 
     protected override void OnResume()
     {
         base.OnResume();
         _resumed = true;
-        if (Token != null) { Poll(++_gen); Tick(++_tick); MonitorService.Sync(this); }
+        if (Ready) { Poll(++_gen); Tick(++_tick); MonitorService.Sync(this); }
     }
 
     protected override void OnPause()
@@ -78,10 +79,12 @@ public class MainActivity : Activity
     }
 
     Action? _onWifi;
+    bool _heldWifi;
+    bool Ready => PcStore.Paired(this);
 
     protected override void OnDestroy()
     {
-        PcStore.ReleaseWifi(_onWifi);
+        if (_heldWifi) PcStore.ReleaseWifi(_onWifi);
         base.OnDestroy();
     }
 
@@ -149,6 +152,7 @@ public class MainActivity : Activity
         var list = new LinearLayout(this) { Orientation = Orientation.Vertical };
         _root.AddView(list);
         AddButton("Procurar de novo", Accent, ShowPair);
+        AddButton("Usar pelo celular", Good, () => SetMode("auto"));
         int gen = ++_gen;
         Task.Run(async () =>
         {
@@ -255,13 +259,37 @@ public class MainActivity : Activity
         MonitorButton();
         Label("Vibra com alerta, mostra os avisos do PC e o desligamento, mesmo com o app fechado. Gasta um pouco mais de bateria.", 11, Sub);
         Space(10);
-        AddButton("Trocar de PC", Sub, () =>
+        Space(10);
+        Label("CONEXÃO", 11, Sub, true);
+        string mode = PcStore.Mode(this);
+        AddButton(mode switch { "phone" => "● Só pelo celular", "wifi" => "● Só pelo Wi‑Fi", _ => "● Celular + Wi‑Fi" }, Accent, () =>
+            SetMode(mode switch { "auto" => "phone", "phone" => "wifi", _ => "auto" }));
+        Label(mode switch
+        {
+            "phone" => "Fala com o PC pelo celular (Bluetooth). Funciona onde o celular alcança o PC, até fora de casa.",
+            "wifi" => "Fala direto com o PC pelo Wi‑Fi do relógio, sem o celular.",
+            _ => PcStore.HasDirect(this) ? "Pelo celular; se ele estiver longe, vai direto pelo Wi‑Fi do relógio."
+                                         : "Pelo celular. Pareie pelo Wi‑Fi também para usar quando o celular estiver longe.",
+        }, 11, Sub);
+        AddButton(PcStore.HasDirect(this) ? "Parear de novo pelo Wi‑Fi" : "Parear pelo Wi‑Fi", Sub, () =>
         {
             _prefs.Edit()!.Remove("token")!.Apply();
-            MonitorService.Sync(this);
-            PcStore.NotifyViews(this, force: true);
             ShowPair();
         });
+    }
+
+    void SetMode(string mode)
+    {
+        _prefs.Edit()!.PutString("mode", mode)!.Apply();
+        if (mode == "wifi" && !_heldWifi) { _heldWifi = true; PcStore.UseWifi(this, _onWifi = () => _ui.Post(() => { if (_resumed && Ready) Poll(++_gen); })); }
+        else if (mode != "wifi" && _heldWifi) { _heldWifi = false; PcStore.ReleaseWifi(_onWifi); }
+        PcStore.NotifyViews(this, force: true);
+        MonitorService.Sync(this);
+        Buzz();
+        if (!Ready) { ShowPair(); return; }
+        ShowMain();
+        Poll(++_gen);
+        Tick(++_tick);
     }
 
     void MonitorButton()
@@ -275,12 +303,12 @@ public class MainActivity : Activity
         bg.SetStroke((int)(1.5f * Resources!.DisplayMetrics!.Density), on ? Accent : Sub);
     }
 
-    ApiClient? Api => Host is { } h && Token is { } t ? new ApiClient(h, Port, t) : null;
+    IPcLink? Link => PcStore.Link(this);
 
     /// <summary>Lê o PC a cada 3 s enquanto o app está na tela.</summary>
     void Poll(int gen)
     {
-        if (gen != _gen || !_resumed || Api is not { } api) return;
+        if (gen != _gen || !_resumed || Link is not { } link) return;
         Task.Run(async () =>
         {
             StatusDto? s = null;
@@ -288,20 +316,25 @@ public class MainActivity : Activity
             string? err = null;
             try
             {
-                s = await api.GetStatusAsync();
-                try { p = await api.GetAsync<PowerDto>("/api/power"); } catch { }
+                s = PcStore.As<StatusDto>(await link.GetAsync("/api/status"));
+                // A placa de rede do PC (para ligar pela rede) muda pouco: lê de vez em quando.
+                if (++_powerTick % 10 == 1) try { p = PcStore.As<PowerDto>(await link.GetAsync("/api/power")); } catch { }
             }
-            catch (ApiException ex) when (ex.Unauthorized) { err = "unauth"; }
+            catch (UnauthorizedLinkException ex) { err = "unauth"; _err = ex.Message; }
             catch (Exception) { err = "off"; }
             _ui.Post(() =>
             {
                 if (gen != _gen) return;
                 if (err == "unauth")
                 {
-                    _prefs.Edit()!.Remove("token")!.Apply();
-                    Toast.MakeText(this, "O PC não reconhece mais o relógio. Pareie de novo.", ToastLength.Long)?.Show();
-                    ShowPair();
-                    return;
+                    if (link is DirectLink)
+                    {
+                        _prefs.Edit()!.Remove("token")!.Apply();
+                        Toast.MakeText(this, _err, ToastLength.Long)?.Show();
+                        ShowPair();
+                        return;
+                    }
+                    Toast.MakeText(this, _err, ToastLength.Long)?.Show();
                 }
                 PcStore.Save(this, s);
                 PcStore.NotifyViews(this);
@@ -310,6 +343,9 @@ public class MainActivity : Activity
             });
         });
     }
+
+    int _powerTick;
+    string? _err;
 
     void Render(StatusDto? s, PowerDto? p)
     {
@@ -406,12 +442,12 @@ public class MainActivity : Activity
 
     void SetProfile(string name)
     {
-        if (Api is not { } api) return;
+        if (Link is not { } link) return;
         Task.Run(async () =>
         {
             try
             {
-                var s = await api.SetProfileAsync(name);
+                var s = PcStore.As<StatusDto>(await link.PostAsync("/api/profile", new { name }));
                 _ui.Post(() => { Render(s, null); Buzz(); });
             }
             catch (Exception ex) { _ui.Post(() => Toast.MakeText(this, "Não deu: " + ex.Message, ToastLength.Short)?.Show()); }
@@ -435,12 +471,12 @@ public class MainActivity : Activity
 
     void Power(string action)
     {
-        if (Api is not { } api) return;
+        if (Link is not { } link) return;
         Task.Run(async () =>
         {
             try
             {
-                await api.PostAsync("/api/power", new { action });
+                await link.PostAsync("/api/power", new { action });
                 string msg = action switch
                 {
                     "shutdown" => "O PC desliga em 30 s (dá para cancelar).",
@@ -457,17 +493,12 @@ public class MainActivity : Activity
 
     void WakeUp()
     {
-        var mac = _prefs.GetString("mac", null);
-        if (!WakeOnLan.TryParseMac(mac, out _))
-        {
-            Toast.MakeText(this, "Ainda não sei a placa de rede do PC. Abra o relógio uma vez com o PC ligado.", ToastLength.Long)?.Show();
-            return;
-        }
+        if (Link is not { } link) return;
         Task.Run(async () =>
         {
             try
             {
-                await WakeOnLan.SendAsync(mac!, _prefs.GetString("bcast", null));
+                await link.WakeAsync();
                 _ui.Post(() => { Toast.MakeText(this, "Pedido enviado. O PC deve ligar em alguns segundos.", ToastLength.Long)?.Show(); Buzz(); });
             }
             catch (Exception ex) { _ui.Post(() => Toast.MakeText(this, "Não deu: " + ex.Message, ToastLength.Short)?.Show()); }

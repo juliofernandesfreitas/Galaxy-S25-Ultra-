@@ -39,8 +39,10 @@ Aparelho do usuário: Galaxy Watch (tela redonda). Código em `android/CentralRe
 Android direto). Versão própria 1.x em `CentralRelogio.csproj` (`ApplicationDisplayVersion` + `ApplicationVersion`);
 a cada versão nova, ponha a entrada no topo do produto `relogio` em `ControleVentoinhas/Versoes.json`.
 
-- Pacote `com.juliofreitas.controleventoinhas.relogio`, arm + arm64, mesma chave do celular. Fala direto com o PC
-  pelo Wi‑Fi do relógio (`PcStore.UseWifi` prende o processo no Wi‑Fi; pelo Bluetooth do celular não alcança o PC).
+- Pacote `com.juliofreitas.controleventoinhas` (IGUAL ao do celular; o Wear Data Layer exige mesmo pacote e mesma chave),
+  arm + arm64. `PcLink.cs`: `PhoneLink` (Bluetooth: manda `/cv/req` ao `WatchBridgeService` do celular, que responde
+  `/cv/resp`), `DirectLink` (Wi‑Fi do relógio, `PcStore.UseWifi` prende o processo no Wi‑Fi) e `AutoLink` (padrão: celular,
+  com Wi‑Fi de reserva). Modo em `PcStore.Mode` (auto/phone/wifi). O código da 1.1.0 foi recuperado do APK.
 - `PcStore.cs`: PC pareado, última leitura guardada (o bloco e a complicação mostram dela) e o desligar com contagem.
 - `PcTileService.cs` (bloco), `CpuComplicationService.cs` (complicação "CPU do PC"), `MonitorService.cs` (serviço em
   primeiro plano `specialUse`: alerta vibrando, avisos do PC e desligamento com Cancelar; chave "Avisos" no app).

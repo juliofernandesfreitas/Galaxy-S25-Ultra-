@@ -14,15 +14,29 @@ static class PcStore
 
     public static ISharedPreferences P(Context ctx) => ctx.GetSharedPreferences(Prefs, FileCreationMode.Private)!;
 
-    public static ApiClient? Api(Context ctx)
+    /// <summary>auto (celular, com o Wi‑Fi de reserva), phone (só celular) ou wifi (só Wi‑Fi do relógio).</summary>
+    public static string Mode(Context ctx) => P(ctx).GetString("mode", "auto") ?? "auto";
+
+    public static bool HasDirect(Context ctx) => P(ctx).GetString("token", null) != null;
+
+    /// <summary>Pelo celular não precisa parear o relógio (usa o pareamento do celular); só o modo Wi‑Fi precisa.</summary>
+    public static bool Paired(Context ctx) => Mode(ctx) != "wifi" || HasDirect(ctx);
+
+    public static IPcLink? Link(Context ctx)
     {
         var p = P(ctx);
         var host = p.GetString("host", null);
         var token = p.GetString("token", null);
-        return host != null && token != null ? new ApiClient(host, p.GetInt("port", Discovery.DefaultPort), token) : null;
+        IPcLink? direct = host != null && token != null ? new DirectLink(ctx, host, p.GetInt("port", Discovery.DefaultPort), token) : null;
+        return Mode(ctx) switch
+        {
+            "wifi" => direct,
+            "phone" => PhoneLink.Shared(ctx),
+            _ => new AutoLink(PhoneLink.Shared(ctx), direct),
+        };
     }
 
-    public static bool Paired(Context ctx) => P(ctx).GetString("token", null) != null;
+    public static T As<T>(System.Text.Json.JsonElement e) => System.Text.Json.JsonSerializer.Deserialize<T>(e, Json.Options)!;
 
     // ---------- Última leitura ----------
 
@@ -101,12 +115,15 @@ static class PcStore
     /// <summary>Lê o PC uma vez (com tempo curto), guarda e avisa o bloco e a complicação.</summary>
     public static async Task<(StatusDto? Status, bool Unauthorized)> RefreshAsync(Context ctx, int timeoutMs = 6000)
     {
-        if (Api(ctx) is not { } api) return (null, false);
+        if (Link(ctx) is not { } link) return (null, false);
         StatusDto? s = null;
         bool unauth = false;
-        using var cts = new CancellationTokenSource(timeoutMs);
-        try { s = await api.GetStatusAsync(cts.Token); }
-        catch (ApiException ex) when (ex.Unauthorized) { unauth = true; }
+        try
+        {
+            var t = link.GetAsync("/api/status");
+            if (await Task.WhenAny(t, Task.Delay(timeoutMs + 6000)) == t) s = As<StatusDto>(await t);
+        }
+        catch (UnauthorizedLinkException) { unauth = true; }
         catch { }
         if (!unauth)
         {
@@ -150,7 +167,7 @@ static class PcStore
     /// </summary>
     public static async Task ShutdownAsync(Context ctx, string what)
     {
-        if (Api(ctx) is not { } api) throw new InvalidOperationException("Relógio não pareado");
+        if (Link(ctx) is not { } link) throw new InvalidOperationException("Relógio não pareado");
         var sd = Load(ctx);
         string path = "/api/power/schedule";
         object body;
@@ -170,8 +187,7 @@ static class PcStore
                 break;
             default: return;
         }
-        using var cts = new CancellationTokenSource(8000);
-        await api.PostAsync(path, body, cts.Token);
+        await link.PostAsync(path, body);
     }
 
     public static string Clock(int sec) => sec >= 3600 ? $"{sec / 3600}h{sec % 3600 / 60:00}" : $"{sec / 60}:{sec % 60:00}";
