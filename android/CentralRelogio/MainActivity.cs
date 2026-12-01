@@ -19,10 +19,10 @@ namespace CentralRelogio;
 [Activity(Label = "Central do PC", MainLauncher = true, Exported = true, LaunchMode = Android.Content.PM.LaunchMode.SingleTask)]
 public class MainActivity : Activity
 {
-    static readonly AColor Back = AColor.Black, Text = AColor.ParseColor("#F1F5F9"), Sub = AColor.ParseColor("#94A3B8"),
-        Accent = AColor.ParseColor("#38BDF8"), Orange = AColor.ParseColor("#FB923C"), Good = AColor.ParseColor("#10B981"),
-        Warn = AColor.ParseColor("#F59E0B"), Danger = AColor.ParseColor("#F85A64"), Card = AColor.ParseColor("#0A111C");
+    static readonly AColor Back = Pal.Black, Text = Pal.Text, Sub = Pal.Sub, Accent = Pal.Cyan, Orange = Pal.Orange,
+        Good = Pal.Green, Warn = Pal.Amber, Danger = Pal.Red, Card = Pal.Card;
 
+    int _padX, _padY;
     ISharedPreferences _prefs = null!;
     LinearLayout _root = null!;
     ScrollView _scroll = null!;
@@ -33,10 +33,18 @@ public class MainActivity : Activity
     string? _confirmAction;
 
     // Tela principal
-    TextView? _status, _temps, _shutdown;
-    LinearLayout? _profiles, _timerRow;
+    DialView? _dial;
+    CountdownView? _count;
+    LinearLayout? _sdBox, _chipsBox;
     Button? _cancel, _plus, _monitor;
-    string _profilesKey = "";
+    bool _mainMode;
+    List<string> _names = new();
+    int _pi, _applyGen, _sdTotal;
+    long _previewUntil;
+    float _crown;
+    string? _sdKey;
+    bool Clean => _prefs.GetBoolean("clean", false);
+    int ScreenW => Resources!.DisplayMetrics!.WidthPixels;
 
     string? Host => _prefs.GetString("host", null);
     int Port => _prefs.GetInt("port", Discovery.DefaultPort);
@@ -47,13 +55,14 @@ public class MainActivity : Activity
         base.OnCreate(savedInstanceState);
         _prefs = PcStore.P(this);
         Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
-        _scroll = new ScrollView(this) { FillViewport = true, VerticalScrollBarEnabled = true };
+        _scroll = new ScrollView(this) { FillViewport = true, VerticalScrollBarEnabled = false, OverScrollMode = OverScrollMode.Never };
         _scroll.SetBackgroundColor(Back);
         _root = new LinearLayout(this) { Orientation = Orientation.Vertical };
         _root.SetGravity(GravityFlags.CenterHorizontal);
         // Tela redonda: margem maior nas laterais e em cima/embaixo
         int padX = (int)(Resources!.DisplayMetrics!.WidthPixels * 0.12), padY = (int)(Resources.DisplayMetrics.HeightPixels * 0.14);
         _root.SetPadding(padX, padY, padX, padY);
+        _padX = padX; _padY = padY;
         _scroll.AddView(_root);
         SetContentView(_scroll);
         // O Wi‑Fi fica preso enquanto o app está aberto só no modo Wi‑Fi; nos outros, cada pedido direto pega e solta.
@@ -103,7 +112,9 @@ public class MainActivity : Activity
         var t = new TextView(this) { Text = text, TextSize = sp, Gravity = g };
         t.SetTextColor(color);
         if (bold) t.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        _root.AddView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+        var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        if (_mainMode) { lp.LeftMargin = lp.RightMargin = (int)(ScreenW * 0.14f); lp.TopMargin = (int)(ScreenW * 0.015f); }
+        _root.AddView(t, lp);
         return t;
     }
 
@@ -111,6 +122,8 @@ public class MainActivity : Activity
     {
         var b = new Button(this) { Text = text, TextSize = 14 };
         b.SetAllCaps(false);
+        b.SetTypeface(Pal.Body, TypefaceStyle.Normal);
+        b.SetPadding(0, 0, 0, 0);
         b.SetTextColor(filled ? AColor.Black : color);
         var bg = new Android.Graphics.Drawables.GradientDrawable();
         bg.SetCornerRadius(40 * Resources!.DisplayMetrics!.Density);
@@ -124,7 +137,10 @@ public class MainActivity : Activity
     Button AddButton(string text, AColor color, Action onClick, bool filled = false, ViewGroup? parent = null)
     {
         var b = MakeButton(text, color, onClick, filled);
-        var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, (int)(44 * Resources!.DisplayMetrics!.Density)) { TopMargin = (int)(6 * Resources.DisplayMetrics.Density) };
+        // Largura fixa e centralizada: nos cantos do círculo uma faixa cheia seria cortada.
+        int w = _mainMode ? (int)(ScreenW * 0.72f) : ViewGroup.LayoutParams.MatchParent;
+        var lp = new LinearLayout.LayoutParams(w, (int)(44 * Resources!.DisplayMetrics!.Density)) { TopMargin = (int)(6 * Resources.DisplayMetrics.Density) };
+        if (_mainMode) lp.Gravity = GravityFlags.CenterHorizontal;
         (parent ?? _root).AddView(b, lp);
         return b;
     }
@@ -134,10 +150,10 @@ public class MainActivity : Activity
     void Clear()
     {
         _root.RemoveAllViews();
-        _status = _temps = _shutdown = null;
-        _profiles = _timerRow = null;
+        _dial = null; _count = null; _sdBox = _chipsBox = null;
         _cancel = _plus = _monitor = null;
-        _profilesKey = "";
+        _mainMode = false;
+        _root.SetPadding(_padX, _padY, _padX, _padY);
         _scroll.ScrollTo(0, 0);
     }
 
@@ -217,38 +233,56 @@ public class MainActivity : Activity
     void ShowMain()
     {
         Clear();
-        Label((_prefs.GetString("name", "PC") ?? "PC").ToUpperInvariant(), 13, Accent, true);
-        _status = Label("Conectando…", 12, Sub);
-        _temps = Label("CPU --°  GPU --°", 22, Text, true);
-        Space(4);
-        Label("PERFIL", 11, Sub, true);
-        _profiles = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        _root.AddView(_profiles);
-        Space(8);
-        Label("COMPUTADOR", 11, Sub, true);
-        _shutdown = Label("", 13, Warn, true);
-        _shutdown.Visibility = ViewStates.Gone;
-        _cancel = AddButton("Cancelar desligamento", Warn, () => Shutdown("cancel"), filled: true);
-        _cancel.Visibility = ViewStates.Gone;
-        _plus = AddButton("+15 min", Warn, () => Shutdown("plus15"));
-        _plus.Visibility = ViewStates.Gone;
-        AddButton("Ligar o PC", Good, WakeUp);
-        // Desligar com contagem: um toque marca, o PC avisa 30 s antes e dá para cancelar aqui ou lá.
-        Label("DESLIGAR EM", 11, Sub, true);
-        _timerRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-        _root.AddView(_timerRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
-        foreach (var (txt, what) in new[] { ("15", "t15"), ("30", "t30"), ("60", "t60") })
+        _mainMode = true;
+        bool clean = Clean;
+        // O mostrador ocupa a largura toda e toca nas bordas do círculo; o resto da lista tem margens.
+        _root.SetPadding(0, 0, 0, (int)(ScreenW * 0.22f));
+        _dial = new DialView(this) { Clean = clean };
+        _dial.LongClickable = true;
+        _dial.LongClick += (_, _) => { _prefs.Edit()!.PutBoolean("clean", !Clean)!.Apply(); Buzz(); ShowMain(); UpdateDial(); ShowShutdown(); };
+        _root.AddView(_dial, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+        UpdateDial();
+        if (clean) return;
+
+        // Desligar: contagem em anel quando há desligamento marcado; senão, três atalhos de tempo.
+        _sdBox = Box();
+        int cw = (int)(ScreenW * 0.60f);
+        _count = new CountdownView(this);
+        _sdBox.AddView(_count, new LinearLayout.LayoutParams(cw, cw) { Gravity = GravityFlags.CenterHorizontal });
+        _cancel = AddButton("Cancelar", Danger, () => Shutdown("cancel"), filled: true, parent: _sdBox);
+        _plus = AddButton("Mais 15 min", Warn, () => Shutdown("plus15"), parent: _sdBox);
+        _chipsBox = Box();
+        var lab = new TextView(this) { Text = "Desligar o PC em", TextSize = 12, Gravity = GravityFlags.Center };
+        lab.SetTextColor(Sub);
+        lab.SetTypeface(Pal.Body, TypefaceStyle.Normal);
+        _chipsBox.AddView(lab);
+        var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        _chipsBox.AddView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { Gravity = GravityFlags.CenterHorizontal });
+        int chip = (int)(ScreenW * 0.72f / 3f);
+        foreach (var (txt, what) in new[] { ("15 min", "t15"), ("30 min", "t30"), ("1 h", "t60") })
         {
-            var b = MakeButton(txt + "'", Warn, () => Shutdown(what));
-            var lp = new LinearLayout.LayoutParams(0, (int)(44 * Resources!.DisplayMetrics!.Density), 1f) { TopMargin = (int)(6 * Resources.DisplayMetrics.Density) };
+            var b = MakeButton(txt, Warn, () => Shutdown(what));
+            b.TextSize = 13;
+            var lp = new LinearLayout.LayoutParams(chip, (int)(44 * Resources!.DisplayMetrics!.Density)) { TopMargin = (int)(6 * Resources.DisplayMetrics.Density) };
             lp.LeftMargin = lp.RightMargin = (int)(2 * Resources.DisplayMetrics.Density);
-            _timerRow.AddView(b, lp);
+            row.AddView(b, lp);
         }
+        ShowShutdown();
+
+        Space(10);
+        Label("Computador", 12, Sub);
+        AddButton("Ligar o PC", Good, WakeUp);
         AddButton("Suspender", Accent, () => Confirm("sleep", "Toque de novo para suspender"));
         AddButton("Reiniciar", Warn, () => Confirm("restart", "Toque de novo para reiniciar"));
-        AddButton("Desligar", Danger, () => Confirm("shutdown", "Toque de novo para desligar"));
-        Space(10);
-        Label("NO PULSO", 11, Sub, true);
+        AddButton("Desligar agora", Danger, () => Confirm("shutdown", "Toque de novo para desligar"));
+
+        Space(12);
+        Label("Tela", 12, Sub);
+        AddButton("Modo clean", Accent, () => { _prefs.Edit()!.PutBoolean("clean", true)!.Apply(); Buzz(); ShowMain(); UpdateDial(); });
+        Label("Só a temperatura da CPU. Toque longo no mostrador volta ao modo completo.", 11, Sub);
+
+        Space(12);
+        Label("Avisos no pulso", 12, Sub);
         _monitor = AddButton("", Accent, () =>
         {
             _prefs.Edit()!.PutBoolean(MonitorService.PrefOn, !MonitorService.Enabled(this))!.Apply();
@@ -257,12 +291,12 @@ public class MainActivity : Activity
             Buzz();
         });
         MonitorButton();
-        Label("Vibra com alerta, mostra os avisos do PC e o desligamento, mesmo com o app fechado. Gasta um pouco mais de bateria.", 11, Sub);
-        Space(10);
-        Space(10);
-        Label("CONEXÃO", 11, Sub, true);
+        Label("Vibra com alerta e mostra os avisos do PC, mesmo com o app fechado. Gasta um pouco mais de bateria.", 11, Sub);
+
+        Space(12);
+        Label("Conexão", 12, Sub);
         string mode = PcStore.Mode(this);
-        AddButton(mode switch { "phone" => "● Só pelo celular", "wifi" => "● Só pelo Wi‑Fi", _ => "● Celular + Wi‑Fi" }, Accent, () =>
+        AddButton(mode switch { "phone" => "Só pelo celular", "wifi" => "Só pelo Wi‑Fi", _ => "Celular + Wi‑Fi" }, Accent, () =>
             SetMode(mode switch { "auto" => "phone", "phone" => "wifi", _ => "auto" }));
         Label(mode switch
         {
@@ -276,6 +310,14 @@ public class MainActivity : Activity
             _prefs.Edit()!.Remove("token")!.Apply();
             ShowPair();
         });
+    }
+
+    LinearLayout Box()
+    {
+        var b = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        b.SetGravity(GravityFlags.CenterHorizontal);
+        _root.AddView(b, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = (int)(ScreenW * 0.03f) });
+        return b;
     }
 
     void SetMode(string mode)
@@ -349,60 +391,97 @@ public class MainActivity : Activity
 
     void Render(StatusDto? s, PowerDto? p)
     {
-        if (_status == null || _temps == null || _profiles == null) return;
         if (p?.Mac is { Length: > 0 } mac)
             _prefs.Edit()!.PutString("mac", mac)!.PutString("bcast", p.Broadcast)!.Apply();
-        if (s == null)
+        if (s != null)
         {
-            _status.Text = "PC desligado ou fora da rede";
-            _status.SetTextColor(Danger);
-            _temps.Text = "CPU --°  GPU --°";
-            ShowShutdown();
-            return;
+            if (!string.IsNullOrEmpty(s.Name) && s.Name != _prefs.GetString("name", null)) _prefs.Edit()!.PutString("name", s.Name)!.Apply();
+            _names = s.Profiles.ToList();
         }
-        if (!string.IsNullOrEmpty(s.Name) && s.Name != _prefs.GetString("name", null)) _prefs.Edit()!.PutString("name", s.Name)!.Apply();
-        bool alert = s.SafetyActive || s.Fans.Any(f => f.Alert);
-        _status.Text = alert ? "⚠ Alerta no PC" : s.Paused ? "Ventoinhas no automático da placa" : "Online";
-        _status.SetTextColor(alert ? Danger : s.Paused ? Warn : Good);
-        float? cpu = s.Temp("virtual:cpu")?.Value, gpu = s.Temp("virtual:gpu")?.Value;
-        var sb = new SpannableStringBuilder();
-        Append(sb, cpu is { } c ? $"CPU {c:0}°" : "CPU --°", Accent);
-        sb.Append("  ");
-        Append(sb, gpu is { } g ? $"GPU {g:0}°" : "GPU --°", Orange);
-        _temps.TextFormatted = sb;
-
+        UpdateDial();
         ShowShutdown();
+    }
 
-        string key = string.Join("|", s.Profiles) + "#" + s.ActiveProfile + "#" + s.Paused;
-        if (key == _profilesKey) return;
-        _profilesKey = key;
-        _profiles.RemoveAllViews();
-        foreach (var name in s.Profiles)
-        {
-            var n = name;
-            bool on = !s.Paused && n == s.ActiveProfile;
-            AddButton(on ? "● " + n : n, Accent, () => SetProfile(n), filled: on, parent: _profiles);
-        }
-        if (s.Profiles.Count == 0)
-        {
-            var t = new TextView(this) { Text = "Sem perfis no PC", TextSize = 12, Gravity = GravityFlags.Center };
-            t.SetTextColor(Sub);
-            _profiles.AddView(t);
-        }
+    /// <summary>Desenha o mostrador a partir da última leitura guardada (e do perfil em foco na coroa).</summary>
+    void UpdateDial()
+    {
+        if (_dial == null) return;
+        var s = PcStore.Load(this);
+        var d = _dial;
+        d.Clean = Clean;
+        d.Online = s.Online;
+        d.Cpu = s.Cpu;
+        d.Gpu = s.Gpu;
+        d.Alert = s.Alert;
+        bool preview = SystemClock.ElapsedRealtime() < _previewUntil && _pi >= 0 && _pi < _names.Count;
+        d.Previewing = preview;
+        d.Profile = preview ? _names[_pi] : s.Paused ? "Automático" : s.Profile;
+        d.ProfileCount = _names.Count;
+        d.ProfileIndex = preview ? _pi : Math.Max(0, _names.IndexOf(s.Profile));
+        if (!s.Online) { d.StatusText = "PC fora da rede"; d.StatusColor = Pal.Red; }
+        else if (s.Alert) { d.StatusText = "⚠ Alerta no PC"; d.StatusColor = Pal.Red; }
+        else if (PcStore.ShutdownLine(s) is { } line) { d.StatusText = line; d.StatusColor = s.ShutdownKind == "pending" ? Pal.Red : Pal.Amber; }
+        else if (s.Paused) { d.StatusText = "Ventoinhas no automático"; d.StatusColor = Pal.Amber; }
+        else { d.StatusText = "Online"; d.StatusColor = Pal.Green; }
+        d.Refresh();
     }
 
     /// <summary>Contagem do desligamento, contada aqui a cada segundo a partir da última leitura.</summary>
     void ShowShutdown()
     {
-        if (_shutdown == null || _cancel == null || _plus == null) return;
+        if (_sdBox == null || _chipsBox == null || _count == null || _cancel == null || _plus == null) return;
         var s = PcStore.Load(this);
-        var line = s.Online ? PcStore.ShutdownLine(s) : null;
-        _shutdown.Text = line ?? "";
-        _shutdown.SetTextColor(s.ShutdownKind == "pending" ? Danger : Warn);
-        _shutdown.Visibility = line != null ? ViewStates.Visible : ViewStates.Gone;
-        bool canCancel = line != null && s.ShutdownKind is "pending" or "timer" or "download";
-        _cancel.Visibility = canCancel ? ViewStates.Visible : ViewStates.Gone;
-        _plus.Visibility = line != null && s.ShutdownKind == "timer" ? ViewStates.Visible : ViewStates.Gone;
+        bool active = s.Online && s.ShutdownKind != null && s.ShutdownKind != "schedule";
+        _sdBox.Visibility = active ? ViewStates.Visible : ViewStates.Gone;
+        _chipsBox.Visibility = active ? ViewStates.Gone : ViewStates.Visible;
+        if (!active) { _sdKey = null; return; }
+        string key = s.ShutdownKind + "|" + s.ShutdownAction;
+        int? left = s.ShutdownLeft;
+        if (key != _sdKey) { _sdKey = key; _sdTotal = left ?? 1; }
+        else if (left is int l && l > _sdTotal) _sdTotal = l;
+        _count.Remaining = left;
+        _count.Total = _sdTotal;
+        _count.Urgent = s.ShutdownKind == "pending";
+        _count.Verb = s.ShutdownAction == "restart" ? "Reinicia em" : "Desliga em";
+        _count.Caption = s.ShutdownKind switch { "pending" => "Aviso final", "timer" => "Timer", "download" => "Fim do download", _ => "" };
+        _count.Invalidate();
+        _cancel.Visibility = ViewStates.Visible;
+        _plus.Visibility = s.ShutdownKind == "timer" ? ViewStates.Visible : ViewStates.Gone;
+    }
+
+    // ---------- Coroa giratória ----------
+
+    /// <summary>
+    /// A coroa troca o perfil de ventoinha enquanto o mostrador está na tela (ou no modo clean); mais para baixo na
+    /// lista ela rola. Cada passo vibra; o PC só recebe o perfil depois de 0,65 s parado, para não mandar um por clique.
+    /// </summary>
+    public override bool DispatchGenericMotionEvent(MotionEvent? ev)
+    {
+        if (ev != null && ev.Action == MotionEventActions.Scroll && ev.IsFromSource(InputSourceType.RotaryEncoder) && _mainMode && _dial != null)
+        {
+            float v = -ev.GetAxisValue(Axis.Scroll);
+            bool onDial = Clean || _scroll.ScrollY < _dial.Height * 0.55f;
+            if (onDial && _names.Count > 1)
+            {
+                _crown += v;
+                float step = Math.Max(24f, ViewConfiguration.Get(this)!.ScaledVerticalScrollFactor * 0.5f);
+                int moves = (int)(_crown / step);
+                if (moves != 0)
+                {
+                    _crown -= moves * step;
+                    int cur = SystemClock.ElapsedRealtime() < _previewUntil ? _pi : Math.Max(0, _names.IndexOf(PcStore.Load(this).Profile));
+                    _pi = ((cur + Math.Sign(moves)) % _names.Count + _names.Count) % _names.Count;
+                    _previewUntil = SystemClock.ElapsedRealtime() + 4000;
+                    try { _dial.PerformHapticFeedback(FeedbackConstants.ClockTick); } catch { }
+                    UpdateDial();
+                    int g = ++_applyGen;
+                    _ui.PostDelayed(() => { if (g == _applyGen && _pi < _names.Count) SetProfile(_names[_pi]); }, 650);
+                }
+                return true;
+            }
+            if (!Clean) { _scroll.ScrollBy(0, (int)(v * 1.0f)); return true; }
+        }
+        return base.DispatchGenericMotionEvent(ev);
     }
 
     int _tick;
@@ -411,6 +490,7 @@ public class MainActivity : Activity
     {
         if (gen != _tick || !_resumed) return;
         ShowShutdown();
+        UpdateDial();
         _ui.PostDelayed(() => Tick(gen), 1000);
     }
 
@@ -433,13 +513,6 @@ public class MainActivity : Activity
         });
     }
 
-    static void Append(SpannableStringBuilder sb, string text, AColor color)
-    {
-        int start = sb.Length();
-        sb.Append(text);
-        sb.SetSpan(new Android.Text.Style.ForegroundColorSpan(color), start, sb.Length(), SpanTypes.ExclusiveExclusive);
-    }
-
     void SetProfile(string name)
     {
         if (Link is not { } link) return;
@@ -448,7 +521,7 @@ public class MainActivity : Activity
             try
             {
                 var s = PcStore.As<StatusDto>(await link.PostAsync("/api/profile", new { name }));
-                _ui.Post(() => { Render(s, null); Buzz(); });
+                _ui.Post(() => { PcStore.Save(this, s); _previewUntil = 0; Render(s, null); Buzz(); PcStore.NotifyViews(this); });
             }
             catch (Exception ex) { _ui.Post(() => Toast.MakeText(this, "Não deu: " + ex.Message, ToastLength.Short)?.Show()); }
         });
