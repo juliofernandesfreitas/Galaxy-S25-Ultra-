@@ -33,6 +33,23 @@ Aparelho do usuário: Galaxy S25 Ultra (One UI, tela de 120 Hz).
 - O relógio usa código do celular: ao mudar `Models`, `ApiClient` ou `Discovery`, confira que o relógio ainda compila.
 - Testes: `android/tests` (servidor falso + cliente), só para `Services`.
 
+## App do relógio (Wear OS)
+
+Aparelho do usuário: Galaxy Watch (tela redonda). Código em `android/CentralRelogio/`, sem MAUI (Activity e Views do
+Android direto). Versão própria 1.x em `CentralRelogio.csproj` (`ApplicationDisplayVersion` + `ApplicationVersion`);
+a cada versão nova, ponha a entrada no topo do produto `relogio` em `ControleVentoinhas/Versoes.json`.
+
+- Pacote `com.juliofreitas.controleventoinhas.relogio`, arm + arm64, mesma chave do celular. Fala direto com o PC
+  pelo Wi‑Fi do relógio (`PcStore.UseWifi` prende o processo no Wi‑Fi; pelo Bluetooth do celular não alcança o PC).
+- `PcStore.cs`: PC pareado, última leitura guardada (o bloco e a complicação mostram dela) e o desligar com contagem.
+- `PcTileService.cs` (bloco), `CpuComplicationService.cs` (complicação "CPU do PC"), `MonitorService.cs` (serviço em
+  primeiro plano `specialUse`: alerta vibrando, avisos do PC e desligamento com Cancelar; chave "Avisos" no app).
+- A ligação C# da ProtoLayout 1.4 veio sem `DimensionBuilders` (dp, sp, expand) e sem os métodos que recebem medida:
+  `PcTileService.Dim` chama esses métodos pelo JNI. Vários `Build()` voltam como `ILayoutElement`: use `JavaCast<T>()`.
+- Sem SDK Android aqui? `android-apk.yml` também compila o relógio. O APK do relógio só vai para
+  `/mnt/project-files/app-android/relogio/` (não para `ControleVentoinhas/`), e só quando o usuário pedir.
+- Nunca foi testado num Galaxy Watch real: ao mexer no bloco ou na complicação, mantenha o código defensivo.
+
 ## Programa do PC (Windows e Linux)
 
 Hardware do usuário: ROG STRIX B550-F GAMING WIFI II (Nuvoton NCT6798D), Ryzen 7 5700X, GTX 1050 Ti, monitor de 75 Hz.

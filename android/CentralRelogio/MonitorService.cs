@@ -1,0 +1,231 @@
+using Android.App;
+using Android.Content;
+using Android.Content.PM;
+using Android.OS;
+using ControleVentoinhasMobile.Services;
+
+namespace CentralRelogio;
+
+/// <summary>
+/// "Avisos no pulso": em segundo plano, lê o PC pelo Wi‑Fi do relógio a cada 30 s (60 s com a tela apagada) e
+///  - vibra forte quando aparece um alerta (temperatura no limite ou ventoinha parada);
+///  - mostra os avisos do PC (download terminado, render pronto, jogo atualizado);
+///  - avisa quando o PC vai desligar, com o botão Cancelar;
+///  - mantém o bloco e a complicação em dia.
+/// Liga e desliga pela chave do app; volta sozinho depois de reiniciar o relógio.
+/// </summary>
+[Service(Name = "com.juliofreitas.controleventoinhas.relogio.MonitorService", Exported = false,
+    ForegroundServiceType = ForegroundService.TypeSpecialUse)]
+[MetaData("android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE", Value = "Avisos de temperatura e desligamento do PC da casa no pulso")]
+public class MonitorService : Service
+{
+    public const string PrefOn = "monitor_on";
+    const string ChOngoing = "monitor", ChAlert = "alerta", ChNotice = "avisos";
+    const int IdOngoing = 1, IdAlert = 2, IdShutdown = 3, IdNoticeBase = 100;
+    const string ActionCancel = "com.juliofreitas.controleventoinhas.relogio.CANCELAR";
+
+    CancellationTokenSource? _cts;
+    bool _lastAlert;
+    string? _lastShutdownKey;
+    int _noticeSlot;
+
+    public static bool Enabled(Context ctx) => PcStore.P(ctx).GetBoolean(PrefOn, true);
+
+    /// <summary>Liga ou desliga conforme a chave (e se o relógio está pareado).</summary>
+    public static void Sync(Context ctx)
+    {
+        var i = new Intent(ctx, typeof(MonitorService));
+        if (Enabled(ctx) && PcStore.Paired(ctx))
+        {
+            try
+            {
+                if (Build.VERSION.SdkInt >= BuildVersionCodes.O) ctx.StartForegroundService(i); else ctx.StartService(i);
+            }
+            catch { } // Android pode recusar começar do fundo; o app tenta de novo ao abrir.
+        }
+        else ctx.StopService(i);
+    }
+
+    public override IBinder? OnBind(Intent? intent) => null;
+
+    public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
+    {
+        Channels(this);
+        var n = new Notification.Builder(this, ChOngoing)
+            .SetSmallIcon(Resource.Mipmap.icone)
+            .SetContentTitle("Central do PC")
+            .SetContentText("Avisos do PC no pulso")
+            .SetOngoing(true)
+            .SetContentIntent(CpuComplicationService.OpenApp(this))
+            .Build();
+        try
+        {
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.UpsideDownCake)
+                StartForeground(IdOngoing, n, ForegroundService.TypeSpecialUse);
+            else StartForeground(IdOngoing, n);
+        }
+        catch { StopSelf(); return StartCommandResult.NotSticky; }
+
+        if (intent?.Action == ActionCancel)
+            Task.Run(async () =>
+            {
+                try
+                {
+                    await PcStore.WifiReadyAsync(this, 3000);
+                    await PcStore.ShutdownAsync(this, "cancel");
+                    Nm(this).Cancel(IdShutdown);
+                    Vibrate(this, new long[] { 0, 60 });
+                    await PcStore.RefreshAsync(this);
+                }
+                catch { }
+                finally { PcStore.ReleaseWifi(); }
+            });
+
+        if (_cts == null)
+        {
+            _cts = new CancellationTokenSource();
+            var s = PcStore.Load(this);
+            _lastAlert = s.Alert;
+            var ct = _cts.Token;
+            Task.Run(() => Loop(ct));
+        }
+        return StartCommandResult.Sticky;
+    }
+
+    public override void OnDestroy()
+    {
+        _cts?.Cancel();
+        _cts = null;
+        base.OnDestroy();
+    }
+
+    async Task Loop(CancellationToken ct)
+    {
+        PcStore.UseWifi(this);
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                if (!PcStore.Paired(this)) { StopSelf(); return; }
+                try
+                {
+                    var (s, unauth) = await PcStore.RefreshAsync(this, 8000);
+                    if (unauth) { StopSelf(); return; }
+                    if (s != null) Check(s);
+                }
+                catch { }
+                var pm = (PowerManager?)GetSystemService(PowerService);
+                bool screenOn = pm?.IsInteractive ?? true;
+                try { await Task.Delay(screenOn ? 30_000 : 60_000, ct); } catch { return; }
+            }
+        }
+        finally { PcStore.ReleaseWifi(); }
+    }
+
+    void Check(StatusDto s)
+    {
+        var nm = Nm(this);
+
+        // Alerta: vibra forte só quando começa (não a cada leitura)
+        bool alert = s.SafetyActive || s.Fans.Any(f => f.Alert);
+        if (alert && !_lastAlert)
+        {
+            string what = s.SafetyActive ? "Temperatura no limite: ventoinhas no máximo."
+                : "Ventoinha parada: " + string.Join(", ", s.Fans.Where(f => f.Alert).Select(f => f.Name));
+            float? cpu = s.Temp("virtual:cpu")?.Value, gpu = s.Temp("virtual:gpu")?.Value;
+            if (cpu != null || gpu != null) what += $" CPU {cpu:0}° · GPU {gpu:0}°";
+            nm.Notify(IdAlert, Note(ChAlert, "⚠ Alerta no PC", what).Build());
+            Vibrate(this, new long[] { 0, 400, 150, 400, 150, 400 });
+        }
+        else if (!alert && _lastAlert) nm.Cancel(IdAlert);
+        _lastAlert = alert;
+
+        // Avisos do PC: só os novos (id maior que o último visto) e de até 15 min atrás
+        if (s.Notices is { Count: > 0 } notices)
+        {
+            var p = PcStore.P(this);
+            long last = p.GetLong("notice_last", 0);
+            bool first = last == 0;
+            long max = last;
+            foreach (var n in notices.OrderBy(n => n.Id))
+            {
+                if (n.Id <= last) continue;
+                max = Math.Max(max, n.Id);
+                // Na primeira vez só marca o que já existe, para não despejar avisos antigos.
+                if (first || n.AgeSec > 15 * 60) continue;
+                nm.Notify(IdNoticeBase + _noticeSlot++ % 8, Note(ChNotice, n.Title, n.Text).Build());
+                Vibrate(this, new long[] { 0, 120, 100, 120 });
+            }
+            if (max != last) p.Edit()!.PutLong("notice_last", max)!.Apply();
+        }
+
+        // Desligamento: avisa uma vez por desligamento marcado, com Cancelar
+        var sd = s.Shutdown;
+        string? key = sd == null ? null : sd.Kind + "|" + (sd.Kind == "pending" ? sd.Action : sd.At ?? "");
+        if (key != _lastShutdownKey)
+        {
+            _lastShutdownKey = key;
+            if (sd == null || sd.Kind == "schedule") nm.Cancel(IdShutdown);
+            else
+            {
+                var cancel = new Intent(this, typeof(MonitorService)).SetAction(ActionCancel);
+                var pi = PendingIntent.GetForegroundService(this, 1, cancel, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
+                string title = sd.Kind == "pending" ? (sd.Action == "restart" ? "O PC vai reiniciar" : "O PC vai desligar") : "Desligamento marcado";
+                var b = Note(sd.Kind == "pending" ? ChAlert : ChNotice, title, string.IsNullOrEmpty(sd.Text) ? PcStore.ShutdownLine(PcStore.Load(this)) ?? "" : sd.Text)
+                    .AddAction(new Notification.Action.Builder(null, "Cancelar", pi).Build());
+                if (sd.Kind == "pending" && sd.SecondsLeft is int left)
+                    b.SetUsesChronometer(true).SetChronometerCountDown(true)
+                     .SetWhen(Java.Lang.JavaSystem.CurrentTimeMillis() + left * 1000L).SetShowWhen(true);
+                nm.Notify(IdShutdown, b.Build());
+                Vibrate(this, sd.Kind == "pending" ? new long[] { 0, 250, 120, 250 } : new long[] { 0, 80 });
+            }
+        }
+    }
+
+    Notification.Builder Note(string channel, string title, string text) =>
+        new Notification.Builder(this, channel)
+            .SetSmallIcon(Resource.Mipmap.icone)
+            .SetContentTitle(title)
+            .SetContentText(text)
+            .SetStyle(new Notification.BigTextStyle().BigText(text))
+            .SetAutoCancel(true)
+            .SetContentIntent(CpuComplicationService.OpenApp(this));
+
+    static NotificationManager Nm(Context ctx) => (NotificationManager)ctx.GetSystemService(NotificationService)!;
+
+    public static void Channels(Context ctx)
+    {
+        if (Build.VERSION.SdkInt < BuildVersionCodes.O) return;
+        var nm = Nm(ctx);
+        nm.CreateNotificationChannel(new NotificationChannel(ChOngoing, "Monitor em segundo plano", NotificationImportance.Min));
+        var a = new NotificationChannel(ChAlert, "Alertas do PC", NotificationImportance.High);
+        a.EnableVibration(false); // a vibração é nossa, com o padrão de cada aviso
+        nm.CreateNotificationChannel(a);
+        var n = new NotificationChannel(ChNotice, "Avisos do PC", NotificationImportance.Default);
+        n.EnableVibration(false);
+        nm.CreateNotificationChannel(n);
+    }
+
+    public static void Vibrate(Context ctx, long[] pattern)
+    {
+        try
+        {
+            Vibrator? v = Build.VERSION.SdkInt >= BuildVersionCodes.S
+                ? ((VibratorManager?)ctx.GetSystemService(VibratorManagerService))?.DefaultVibrator
+                : (Vibrator?)ctx.GetSystemService(VibratorService);
+            v?.Vibrate(VibrationEffect.CreateWaveform(pattern, -1));
+        }
+        catch { }
+    }
+}
+
+/// <summary>Religa o monitor depois que o relógio reinicia (se a chave estiver ligada).</summary>
+[BroadcastReceiver(Name = "com.juliofreitas.controleventoinhas.relogio.BootReceiver", Exported = true)]
+[IntentFilter(new[] { Intent.ActionBootCompleted, Intent.ActionMyPackageReplaced })]
+public class BootReceiver : BroadcastReceiver
+{
+    public override void OnReceive(Context? context, Intent? intent)
+    {
+        if (context != null) MonitorService.Sync(context);
+    }
+}
