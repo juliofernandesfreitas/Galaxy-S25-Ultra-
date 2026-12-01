@@ -1668,7 +1668,7 @@ public partial class MainForm : Form, IRemoteHost
     {
         if (_updBusy || _exiting || _sessions.Current != null || _sessions.GameRunning || _ocPage?.RunningTest != null) return;
         // "Desligar quando terminar o download" não sobrevive ao reinício, e um aviso de desligar pode estar contando
-        if (_power is { } pw && (pw.AfterIdleNetwork || pw.PendingAction != null)) return;
+        if (_power is { } pw && (pw.AfterIdleNetwork || pw.PendingAction != null || pw.TimerAt != null)) return;
         if (Installer.UserIdle() < TimeSpan.FromMinutes(10)) return;
         if (Installer.Pending() == null) return;
         Restart(hidden: !Visible || WindowState == FormWindowState.Minimized);

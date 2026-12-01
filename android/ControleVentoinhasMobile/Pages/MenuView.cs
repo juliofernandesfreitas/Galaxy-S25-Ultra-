@@ -23,6 +23,7 @@ public sealed class MenuView : ContentView
         ("Monitorar", "💾", "Discos", Ui.Blue, "//mais/discos", false),
         ("Monitorar", "▤", "Processos", Ui.Orange, "//mais/processos", true),
         ("Monitorar", "▣", "Gabinete", Ui.Teal, "//mais/gabinete", false),
+        ("Monitorar", "▭", "Tela do PC", Ui.Accent, "//mais/tela", true),
         ("Controlar", "✣", "Ventoinhas", Ui.Teal, "//ventoinhas", false),
         ("Controlar", "☰", "Perfis", Ui.Accent, "//mais/perfis", false),
         ("Controlar", "⚡", "Overclock", Ui.Orange, "//mais/overclock", false),
@@ -36,6 +37,7 @@ public sealed class MenuView : ContentView
         ("Sistema", "⏼", "Ligar e desligar o PC", Ui.Danger, "//mais/ligar", false),
         ("Sistema", "🖥", "PCs pareados", Ui.Slate, "//mais/pcs", false),
         ("Sistema", "🌐", "Fora de casa", Ui.Teal, "//mais/fora", true),
+        ("Sistema", "⛁", "Backup", Ui.Good, "//mais/backup", true),
         ("Sistema", "⚙", "Configurações", Ui.Slate, "//mais/config", false),
     };
 

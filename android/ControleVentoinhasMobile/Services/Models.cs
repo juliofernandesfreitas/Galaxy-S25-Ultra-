@@ -99,8 +99,34 @@ public class StatusDto
     public ClimaDto? Clima { get; set; }
     /// <summary>O que as luzes RGB do PC mostram agora (servidor 3.12+). null = as luzes do desenho ficam com as cores de sempre.</summary>
     public RgbLookDto? Rgb { get; set; }
+    /// <summary>Próximo desligamento (servidor 3.21+). null = nada agendado.</summary>
+    public ShutdownDto? Shutdown { get; set; }
+    /// <summary>Avisos do PC dos últimos 30 min: download, render, jogo atualizado (servidor 3.21+).</summary>
+    public List<NoticeDto>? Notices { get; set; }
 
     public TempDto? Temp(string id) => Temps.FirstOrDefault(t => t.Id == id);
+}
+
+/// <summary>Próximo desligamento. Kind: pending (aviso de 30 s), timer, schedule (todo dia) ou download (sem hora certa).</summary>
+public class ShutdownDto
+{
+    public string Kind { get; set; } = "";
+    /// <summary>Segundos que faltavam quando o PC mandou (conte a partir da chegada, não pelo relógio do PC).</summary>
+    public int? SecondsLeft { get; set; }
+    public string? At { get; set; }
+    public string Text { get; set; } = "";
+    /// <summary>shutdown ou restart (só no aviso de 30 s).</summary>
+    public string Action { get; set; } = "shutdown";
+}
+
+/// <summary>Aviso do PC. Id sempre cresce; AgeSec = há quantos segundos aconteceu.</summary>
+public class NoticeDto
+{
+    public long Id { get; set; }
+    public string Kind { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Text { get; set; } = "";
+    public int AgeSec { get; set; }
 }
 
 /// <summary>Clima lá fora (Open-Meteo, buscado pelo PC) e quanto as curvas subiram por causa dele.</summary>

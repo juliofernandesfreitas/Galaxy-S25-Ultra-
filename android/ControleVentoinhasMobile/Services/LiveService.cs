@@ -618,6 +618,7 @@ public sealed class LiveService
         ProfileShortcuts.OnStatus(s);
         PerfHistory.Add(s);
         try { AlertMonitor.OnStatus(s); } catch { }
+        try { ConfigBackup.OnStatus(s); } catch { }
     }
 
     void Raise() => MainThread.BeginInvokeOnMainThread(() => Changed?.Invoke());

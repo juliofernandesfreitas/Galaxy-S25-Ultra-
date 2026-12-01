@@ -16,7 +16,7 @@ public sealed class AlertItem
 /// </summary>
 public static partial class AlertMonitor
 {
-    const string KHistory = "al_hist";
+    const string KHistory = "al_hist", KNoticeLast = "notice_last";
     static readonly object Gate = new();
     static bool _hot;
     static float _hotMax;
@@ -90,6 +90,19 @@ public static partial class AlertMonitor
                     Add(d.Health == "Crítica" ? 2 : 1, $"{d.Name}: saúde {d.Health}", d.LifePercent is { } l ? $"Vida útil {l:0}%. Faça backup dos arquivos importantes." : "Veja os detalhes em Discos.", "disk");
                 string now = bad ? d.Health : "Boa";
                 if (now != last) Preferences.Set(key, now);
+            }
+
+            // Avisos do PC: download terminou, render pronto, jogo atualizado (cada um uma vez só)
+            if (s.Notices is { Count: > 0 } notices)
+            {
+                long last = Preferences.Get(KNoticeLast, 0L), newest = last;
+                foreach (var n in notices.OrderBy(n => n.Id))
+                {
+                    if (n.Id <= last) continue;
+                    newest = Math.Max(newest, n.Id);
+                    if (n.AgeSec <= 15 * 60) Add(0, n.Title, n.Text, "pc");
+                }
+                if (newest != last) Preferences.Set(KNoticeLast, newest);
             }
 
             // Fim da sessão gravada

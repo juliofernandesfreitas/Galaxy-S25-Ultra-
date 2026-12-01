@@ -202,6 +202,27 @@ sealed class ServiceHost : IRemoteHost
         _hw.Shutdown();
     }
 
+    /// <summary>
+    /// Backup vindo do celular: espera a resposta chegar, fecha tudo (as ventoinhas voltam à BIOS), grava o backup
+    /// e sai com erro de propósito: o systemd (Restart=on-failure) abre o serviço de novo em 5 s, já com o backup.
+    /// </summary>
+    public void RestoreConfig(AppConfig imported)
+    {
+        _saver.Cancel();
+        var t = new UiTimer { Interval = 1500 };
+        t.Tick += (_, _) =>
+        {
+            t.Dispose();
+            if (_stopping) return;
+            Console.WriteLine("[backup] restaurando o backup do celular e reiniciando o serviço.");
+            Stop();
+            imported.SaveTo(AppConfig.FilePath);
+            Environment.ExitCode = 75;
+            Program.Loop.Complete();
+        };
+        t.Start();
+    }
+
     void OnLoop(Action a) => Program.Loop.Post(_ => { if (!_stopping) a(); }, null);
 
     /// <summary>Depois de qualquer mudança na configuração: a thread de hardware recebe a nova e o config.json é gravado.</summary>

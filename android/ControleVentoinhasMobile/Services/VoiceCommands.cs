@@ -37,6 +37,8 @@ public static class VoiceCommands
     static readonly (string[] Words, string Route, string Name)[] Screens =
     {
         (new[] { "processo", "gerenciador", "tarefa" }, "//mais/processos", "Processos"),
+        (new[] { "tela do pc", "ver a tela", "mostrar a tela", "print" }, "//mais/tela", "Tela do PC"),
+        (new[] { "backup", "copia de seguranca" }, "//mais/backup", "Backup"),
         (new[] { "ventoinha", "fan", "cooler" }, "//ventoinhas", "Ventoinhas"),
         (new[] { "sensor", "temperatura" }, "//sensores", "Sensores"),
         (new[] { "energia", "consumo", "conta de luz" }, "//energia", "Energia"),

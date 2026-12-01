@@ -26,6 +26,8 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("voz", typeof(VoicePage));
         Routing.RegisterRoute("rgb", typeof(RgbPage));
         Routing.RegisterRoute("fora", typeof(AwayPage));
+        Routing.RegisterRoute("tela", typeof(ScreenPage));
+        Routing.RegisterRoute("backup", typeof(BackupPage));
     }
 
     /// <summary>
