@@ -61,6 +61,10 @@
     <Compile Include="../../ControleVentoinhas/RemoteApiMenu.cs" Link="Comum/RemoteApiMenu.cs" />
     <Compile Include="../../ControleVentoinhas/HistoryChart.cs" Link="Comum/HistoryChart.cs" />
     <Compile Include="../../ControleVentoinhas/Airflow.cs" Link="Comum/Airflow.cs" />
+    <Compile Include="../../ControleVentoinhas/RgbLook.cs" Link="Comum/RgbLook.cs" />
+    <Compile Include="../../ControleVentoinhas/Rgb.cs" Link="Comum/Rgb.cs" />
+    <Compile Include="../../ControleVentoinhas/OpenRgbClient.cs" Link="Comum/OpenRgbClient.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiRgb.cs" Link="Comum/RemoteApiRgb.cs" />
   </ItemGroup>
 
   <ItemGroup>

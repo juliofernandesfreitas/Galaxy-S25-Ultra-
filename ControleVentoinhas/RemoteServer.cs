@@ -41,11 +41,21 @@ public record RecordingDto(string Name, int Seconds);
 /// <summary>Nomes do hardware (para o gabinete e os títulos no celular). RAM: só o total ("32 GB").</summary>
 public record HardwareDto(string? Cpu, string? Gpu, string? Board, string? Ram);
 
+/// <summary>O que as luzes RGB mostram agora, para o desenho do gabinete acompanhar (3.12+).
+/// Effect: Free, Off, Static, Breathing, Temperature ou Wave. Brightness e Speed de 0 a 1.
+/// Clock: relógio das luzes no PC (segundos), para a respiração e a onda andarem no mesmo passo.</summary>
+public record RgbLookDto(RgbEffect Effect, string Color, float Brightness, float Speed, float? Temp, bool Alert, bool Dark, double Clock)
+{
+    public static RgbLookDto? From(RgbLook? l) =>
+        l == null ? null : new(l.Effect, l.Color.Hex, MathF.Round(l.Brightness, 2), MathF.Round(l.Speed, 2), l.Temp, l.Alert, l.Dark,
+            Math.Round(CaseLights.Now, 3));
+}
+
 public record StatusDto(string App, string Version, string Name, bool SafetyActive, bool Paused,
     string ActiveProfile, List<string> Profiles, List<TempDto> Temps, List<FanDto> Fans,
     int? IntervalMs = null, PerfDto? Perf = null, List<DiskDto>? Disks = null,
     RecordingDto? Recording = null, HardwareDto? Hardware = null, long? UptimeSec = null,
-    CaseSetup? Case = null);
+    CaseSetup? Case = null, RgbLookDto? Rgb = null);
 
 record PairRequest(string? Code, string? Device);
 record NameRequest(string? Name);
@@ -93,6 +103,12 @@ public interface IRemoteHost
     /// <summary>Troca automática agora: o perfil que ela colocou e por quê ("game" ou "night"), ou nulls.</summary>
     (string? Profile, string? Reason) AutoProfileNow { get; }
     PowerControl Power { get; }
+
+    // ---- Luzes RGB pelo OpenRGB (3.12) ----
+    /// <summary>Linha das luzes (null = a plataforma não tem).</summary>
+    RgbService? Rgb { get; }
+    /// <summary>As preferências de RGB (cfg.Rgb) mudaram: salva, aplica nas luzes e atualiza a tela.</summary>
+    void RgbChanged();
 }
 
 /// <summary>Configurações gerais pedidas pelo celular; null = não muda.</summary>
@@ -397,7 +413,8 @@ public sealed partial class RemoteServer : IDisposable
             rec == null ? null : new RecordingDto(rec.Name, (int)rec.Seconds),
             _hardware ??= HardwareInfo(),
             Environment.TickCount64 / 1000,
-            _cfg.Case ?? DefaultCase);
+            _cfg.Case ?? DefaultCase,
+            RgbLookDto.From(_host.Rgb?.CaseLook));
     }
 
     HardwareDto? _hardware;

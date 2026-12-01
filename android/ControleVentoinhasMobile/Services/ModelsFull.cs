@@ -490,3 +490,86 @@ public class PowerDto
     public PowerScheduleDto? Schedule { get; set; }
     public PowerNetworkDto? Network { get; set; }
 }
+
+// ---------- Luzes RGB da placa-mãe (servidor 3.12+, /api/rgb) ----------
+
+public class RgbZoneDto
+{
+    public int Index { get; set; }
+    public string Name { get; set; } = "";
+    public int Leds { get; set; }
+    public int Min { get; set; }
+    public int Max { get; set; }
+    public bool Resizable => Max > Min;
+}
+
+public class RgbDeviceDto
+{
+    /// <summary>Chave do aparelho no OpenRGB (nome|local).</summary>
+    public string Key { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Type { get; set; } = "";
+    public bool Included { get; set; }
+    public int Leds { get; set; }
+    /// <summary>Modo em que o aparelho está agora (Direct, Static…).</summary>
+    public string Mode { get; set; } = "";
+    public List<RgbZoneDto> Zones { get; set; } = new();
+}
+
+public class RgbEffectDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Hint { get; set; } = "";
+}
+
+public class RgbPresetDto
+{
+    public string Name { get; set; } = "";
+    public string Color { get; set; } = "";
+}
+
+public class RgbTempSourceDto
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
+}
+
+public class RgbStateDto
+{
+    public bool Enabled { get; set; }
+    public string Effect { get; set; } = "Static";
+    public string Color { get; set; } = "#00B4FF";
+    /// <summary>0 a 100 %.</summary>
+    public int Brightness { get; set; } = 100;
+    /// <summary>0 a 100 %.</summary>
+    public int Speed { get; set; } = 50;
+    public string TempSource { get; set; } = "";
+    public bool AlertFlash { get; set; }
+    public bool NightOff { get; set; }
+    public string NightFrom { get; set; } = "23:00";
+    public string NightTo { get; set; } = "07:00";
+    public bool CaseMirror { get; set; } = true;
+    public bool StartOpenRgb { get; set; } = true;
+    public string Host { get; set; } = "127.0.0.1";
+    public int Port { get; set; } = 6742;
+    public string? OpenRgbPath { get; set; }
+    /// <summary>off, starting, missing, noServer, searching, connected ou error.</summary>
+    public string State { get; set; } = "off";
+    public string Message { get; set; } = "";
+    public bool Controlling { get; set; }
+    public int Protocol { get; set; }
+    public float? Temp { get; set; }
+    public bool AlertNow { get; set; }
+    public bool NightNow { get; set; }
+    /// <summary>Cor do primeiro LED agora ("#RRGGBB").</summary>
+    public string? Live { get; set; }
+    public bool ArmouryRunning { get; set; }
+    /// <summary>O PC é Windows (a Armoury Crate só existe lá).</summary>
+    public bool Windows { get; set; }
+    public List<RgbDeviceDto> Devices { get; set; } = new();
+    public List<RgbEffectDto> Effects { get; set; } = new();
+    public List<RgbPresetDto> Presets { get; set; } = new();
+    public List<RgbTempSourceDto> TempSources { get; set; } = new();
+    public bool Connected => State == "connected";
+}

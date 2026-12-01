@@ -385,6 +385,69 @@ Para ativar um perfil continua `POST /api/profile {"name":"..."}`.
   Vale uma vez só e não fica salvo (desliga sozinho depois de disparar ou se o programa reiniciar). Enquanto está
   ligado, `network` traz `{"downKBps":12.3,"idleSec":300}` (`downKBps` é `null` até a primeira medida, uns 20 s).
 
+## Luzes RGB (versão 3.12.0)
+
+As luzes da placa-mãe (ASUS Aura) e o que estiver no conector ARGB, pelo **OpenRGB** com o servidor SDK
+(TCP 6742, no Windows e no Linux). A Central do PC conversa direto com o OpenRGB (protocolo 3) e pode abrir
+o OpenRGB sozinha (`--server`). Mesma autenticação; servidor antigo responde `404`: o app mostra o aviso para atualizar o PC.
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/rgb` | | o estado (abaixo) |
+| `POST /api/rgb` | qualquer campo das preferências (abaixo), só muda o que vier | o estado. `400` com o motivo se algo for inválido |
+| `POST /api/rgb/device` | `{"device":"<key>","included":false}` | o estado. Tira (ou devolve) um aparelho do controle da Central |
+| `POST /api/rgb/zone` | `{"device":"<key>","zone":1,"leds":60}` | o estado. Quantos LEDs tem um conector ARGB (o OpenRGB guarda). `409` se não der |
+| `POST /api/rgb/reconnect` | | o estado. Procura o OpenRGB de novo na hora |
+| `POST /api/rgb/armoury/stop` | | o estado. Só Windows: para o serviço de luzes da Armoury Crate (`LightingService`), que briga com o OpenRGB. `409` com o motivo se não der |
+
+Preferências (`POST /api/rgb`):
+
+- `enabled`: a Central controla as luzes. Desligar devolve cada aparelho ao modo em que estava.
+- `effect`: `Free` (livre: a Central não mexe, só copia a cor da placa para o desenho), `Off`, `Static`,
+  `Breathing`, `Temperature` (azul → verde → amarelo → vermelho pela temperatura de `tempSource`) ou `Wave`
+  (onda do vermelho ao azul e volta, sem rosa nem roxo).
+- `color` (`#RRGGBB`), `brightness` e `speed` (0 a 100).
+- `tempSource`: `virtual:max`, `virtual:cpu`, `virtual:gpu` ou o id de um sensor.
+- `alertFlash`: pisca em vermelho enquanto houver aviso de temperatura ou ventoinha parada.
+- `nightOff`, `nightFrom`, `nightTo` (`HH:mm`, pode passar da meia-noite): apaga as luzes à noite.
+- `caseMirror`: o desenho do gabinete (PC e celular) mostra as cores das luzes de verdade.
+- `startOpenRgb`, `host`, `port`, `openRgbPath` (`null` = procurar sozinho): onde está o OpenRGB.
+
+```json
+{
+  "enabled": true, "effect": "Static", "color": "#009739", "brightness": 100, "speed": 50,
+  "tempSource": "virtual:max", "alertFlash": true, "nightOff": false, "nightFrom": "23:00", "nightTo": "07:00",
+  "caseMirror": true, "startOpenRgb": true, "host": "127.0.0.1", "port": 6742, "openRgbPath": null,
+  "state": "connected", "message": "Conectado ao OpenRGB · controlando 1 de 1 aparelho(s)", "controlling": true, "protocol": 3,
+  "temp": 52.0, "alertNow": false, "nightNow": false, "live": "#009739", "armouryRunning": false, "windows": true,
+  "devices": [ { "key": "ASUS ROG STRIX B550-F GAMING WIFI II|HID: /dev/hidraw3", "name": "ASUS ROG STRIX B550-F GAMING WIFI II",
+    "type": "Placa-mãe", "included": true, "leds": 65, "mode": "Static",
+    "zones": [ { "index": 0, "name": "Aura Mainboard", "leds": 5, "min": 5, "max": 5 },
+               { "index": 1, "name": "Aura Addressable 1", "leds": 60, "min": 0, "max": 120 } ] } ],
+  "effects": [ { "id": "Static", "name": "Cor fixa", "hint": "…" } ],
+  "presets": [ { "name": "Verde Brasil", "color": "#009739" } ],
+  "tempSources": [ { "id": "virtual:max", "label": "A maior (processador ou placa de vídeo)" } ]
+}
+```
+
+- `state`: `off`, `starting`, `missing` (OpenRGB não instalado), `noServer` (aberto sem o servidor SDK),
+  `searching`, `connected` ou `error`. `message` explica em português.
+- `live`: cor do primeiro LED agora. `mode`: o modo do aparelho no OpenRGB agora. `type` já vem em português
+  (Placa-mãe, Memória RAM, Teclado…). `key` é nome + local no OpenRGB, para `/api/rgb/device` e `/api/rgb/zone`.
+- Um conector ARGB com `min` menor que `max` pode mudar de tamanho; o OpenRGB começa o "Aura Addressable" com 0 LEDs,
+  então a Central põe 60 na primeira vez (senão nada acende nele).
+
+Desde a 3.12.0 o status traz também `"rgb"` (ou `null` com o RGB desligado ou `caseMirror` desligado):
+
+```json
+"rgb": { "effect": "Wave", "color": "#00B4FF", "brightness": 1.0, "speed": 0.45, "temp": null,
+         "alert": false, "dark": false, "clock": 81234.512 }
+```
+
+O celular calcula as mesmas cores com `ControleVentoinhas/RgbLook.cs` (`CaseLights`) para as luzes do desenho.
+`brightness`/`speed` vão de 0 a 1; `alert` = piscando no aviso; `dark` = apagado à noite. `clock` é o relógio do PC
+em segundos: o celular acerta o seu por ele, e o Respirar e a Onda do desenho ficam no mesmo passo dos LEDs.
+
 ## WebSocket `GET /ws?token=...`
 
 - O servidor envia `{"type":"status","data":{...Status...}}` logo ao conectar e a cada leitura (padrão 1 s).
