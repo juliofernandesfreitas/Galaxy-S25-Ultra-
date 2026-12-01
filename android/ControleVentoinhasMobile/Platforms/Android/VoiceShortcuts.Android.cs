@@ -13,14 +13,4 @@ public static partial class VoiceShortcuts
         ctx.StartActivity(i);
     }
 
-    static partial void SetGameIcon(bool on)
-    {
-        var ctx = Android.App.Application.Context;
-        try
-        {
-            ctx.PackageManager!.SetComponentEnabledSetting(new ComponentName(ctx.PackageName!, "com.juliofreitas.controleventoinhas.ModoJogo"),
-                on ? ComponentEnabledState.Enabled : ComponentEnabledState.Disabled, ComponentEnableOption.DontKillApp);
-        }
-        catch { }
-    }
 }

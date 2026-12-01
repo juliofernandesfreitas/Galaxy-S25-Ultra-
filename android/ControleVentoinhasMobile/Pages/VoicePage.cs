@@ -10,8 +10,7 @@ namespace ControleVentoinhasMobile.Pages;
 public sealed class VoicePage : LivePage
 {
     readonly Switch _speak = new() { OnColor = Ui.Accent, ThumbColor = Ui.Text };
-    readonly Switch _gameIcon = new() { OnColor = Ui.Warn, ThumbColor = Ui.Text };
-    readonly Entry _test = new() { Placeholder = "ou escreva: modo jogo", FontFamily = Ui.FontBody, FontSize = 16, TextColor = Ui.Text, PlaceholderColor = Ui.SubText };
+    readonly Entry _test = new() { Placeholder = "ou escreva: jogar no PC", FontFamily = Ui.FontBody, FontSize = 16, TextColor = Ui.Text, PlaceholderColor = Ui.SubText };
     bool _sync;
 
     public VoicePage() : base("Comandos de voz", "Menu")
@@ -29,21 +28,19 @@ public sealed class VoicePage : LivePage
         typed.Add(run, 1, 0);
         Body.Add(Ui.Card(new VerticalStackLayout
         {
-            Children = { Ui.Sub("Diga \"Central, modo jogo\" ou só \"modo jogo\". O celular entende sozinho, sem internet, e responde falando.", 14), new ContentView { HeightRequest = 12 }, talk, typed }
+            Children = { Ui.Sub("Diga \"jogar no PC\" ou \"como está o PC\". O celular entende sozinho, sem internet, e responde falando.", 14), new ContentView { HeightRequest = 12 }, talk, typed }
         }, 14, Ui.Accent));
 
-        Body.Add(Ui.Section("Pelo Bixby, Gemini e atalhos", Ui.Teal));
+        Body.Add(Ui.Section("Atalhos", Ui.Teal));
         Body.Add(Ui.Card(new VerticalStackLayout
         {
             Spacing = 10,
             Children =
             {
-                Tip("Bixby", "“Oi Bixby, abrir Central Voz” e depois o comando. Ou “Oi Bixby, abrir Central Modo Jogo”, que já liga o modo jogo."),
-                Tip("Bixby: frase própria", "No Bixby › Comandos rápidos, crie “Central modo jogo” com a ação Abrir app › Central Modo Jogo. Aí basta dizer “Oi Bixby, Central modo jogo”."),
-                Tip("Gemini e Google", "“Abrir Central Voz” ou “Abrir Central Modo Jogo”."),
-                Tip("Botão lateral", "Configurações › Recursos avançados › Botão lateral › Pressionar duas vezes › Abrir app › Central Voz."),
-                Tip("Cortina e ícone", "Adicione o botão “Comando de voz” na cortina, ou segure o ícone da Central e toque em Comando de voz."),
-                Tip("Modos e Rotinas", "Ação Abrir app › Central Modo Jogo (por exemplo, ao abrir a Steam)."),
+                Tip("Ícone do app", "Segure o ícone da Central do PC: “Comando de voz” abre o microfone e “Jogar no PC” já liga o perfil de jogo. Dá para arrastar esses atalhos para a tela inicial."),
+                Tip("Cortina", "Adicione o botão “Comando de voz” na cortina (editar botões)."),
+                Tip("Bixby e Gemini", "“Oi Bixby, abrir Central do PC” abre o app; o Bixby e o Gemini ainda não deixam apps de fora da loja receberem comandos direto."),
+                Tip("Modos e Rotinas", "Use o atalho “Jogar no PC” do app (por exemplo, ao abrir a Steam)."),
             }
         }, 14, Ui.Teal));
 
@@ -70,15 +67,11 @@ public sealed class VoicePage : LivePage
             Children =
             {
                 Row("Responder falando", "A Central fala a resposta (além de mostrar)", _speak),
-                new BoxView { HeightRequest = 1, Color = Ui.Border, Margin = new Thickness(0, 10) },
-                Row("Ícone “Central Modo Jogo”", "Para o Bixby e o Gemini ligarem o modo jogo direto", _gameIcon),
             }
         }, 14));
 
         _speak.IsToggled = Preferences.Get("voz.falar", true);
-        _gameIcon.IsToggled = VoiceShortcuts.GameIconOn;
         _speak.Toggled += (_, e) => { if (!_sync) Preferences.Set("voz.falar", e.Value); };
-        _gameIcon.Toggled += (_, e) => { if (!_sync) VoiceShortcuts.GameIconOn = e.Value; };
     }
 
     static View Tip(string title, string text) => new VerticalStackLayout
@@ -105,16 +98,9 @@ public sealed class VoicePage : LivePage
     static void Open(string? text) => VoiceShortcuts.Listen(text);
 }
 
-/// <summary>Abre o comando de voz e liga/desliga o ícone "Central Modo Jogo" (no Android).</summary>
+/// <summary>Abre o comando de voz (no Android).</summary>
 public static partial class VoiceShortcuts
 {
-    public static bool GameIconOn
-    {
-        get => Preferences.Get("voz.iconeJogo", true);
-        set { Preferences.Set("voz.iconeJogo", value); SetGameIcon(value); }
-    }
-
-    static partial void SetGameIcon(bool on);
     static partial void Start(string? text);
 
     public static void Listen(string? text = null) => Start(text);
