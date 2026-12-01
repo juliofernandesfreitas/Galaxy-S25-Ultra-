@@ -16,6 +16,7 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("config", typeof(SettingsPage));
         Routing.RegisterRoute("desempenho", typeof(PerformancePage));
         Routing.RegisterRoute("discos", typeof(DisksPage));
+        Routing.RegisterRoute("linha", typeof(TimelinePage));
         Routing.RegisterRoute("perfis", typeof(ProfilesPage));
         Routing.RegisterRoute("alertas", typeof(AlertsPage));
         Routing.RegisterRoute("ligar", typeof(PowerPage));

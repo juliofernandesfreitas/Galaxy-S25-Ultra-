@@ -277,6 +277,7 @@ public sealed partial class RemoteServer
         MapProcessApi(app);
         // ---------- Luzes RGB pelo OpenRGB (3.12) ----------
         MapRgbApi(app);
+        MapTimelineApi(app);
     }
 
     // ================= JSON: leitura do corpo =================
@@ -517,7 +518,7 @@ public sealed partial class RemoteServer
             }
             series.Add(new { key, label, unit, group, values });
         }
-        return new { intervalMs = interval, stepMs = interval * bucket, end = Iso(DateTime.Now), series };
+        return new { intervalMs = interval, stepMs = interval * bucket, end = Iso(DateTime.Now), series, events = HistoryMarks(n, bucket) };
     }
 
     // ================= Sessões =================

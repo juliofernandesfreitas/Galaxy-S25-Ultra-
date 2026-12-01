@@ -20,7 +20,14 @@ public sealed class FpsMonitor : IDisposable
     sealed class Frames
     {
         public readonly Queue<double> Times = new();   // ms, relógio do ETW
+        // Para a linha do tempo: quadros e maior intervalo desde o último Take
+        public int Count;
+        public double MaxGap, Last = double.NaN;
+        public long LastTick;
     }
+
+    /// <summary>Quadros desde a última chamada, o maior intervalo entre dois deles e há quanto tempo veio o último.</summary>
+    public readonly record struct FrameTake(int Frames, double MaxGapMs, long SinceLastMs);
 
     readonly ConcurrentDictionary<int, Frames> _byPid = new();
     readonly ConcurrentDictionary<int, string> _names = new();
@@ -105,6 +112,8 @@ public sealed class FpsMonitor : IDisposable
         var f = _byPid.GetOrAdd(e.ProcessID, _ => new Frames());
         lock (f)
         {
+            if (!double.IsNaN(f.Last) && t - f.Last > f.MaxGap) f.MaxGap = t - f.Last;
+            f.Last = t; f.Count++; f.LastTick = Environment.TickCount64;
             f.Times.Enqueue(t);
             while (f.Times.Count > 0 && t - f.Times.Peek() > 2000) f.Times.Dequeue();
             if (f.Times.Count > 2000) f.Times.Dequeue();
@@ -142,6 +151,20 @@ public sealed class FpsMonitor : IDisposable
         }
         PruneDead();
         return null;
+    }
+
+    /// <summary>Linha do tempo: quadros do jogo desde a última chamada (null = monitor desligado).</summary>
+    public FrameTake? Take(int pid)
+    {
+        if (_session == null) return null;
+        long now = Environment.TickCount64;
+        if (!_byPid.TryGetValue(pid, out var f)) return new FrameTake(0, 0, long.MaxValue);
+        lock (f)
+        {
+            var r = new FrameTake(f.Count, f.MaxGap, f.LastTick == 0 ? long.MaxValue : now - f.LastTick);
+            f.Count = 0; f.MaxGap = 0;
+            return r;
+        }
     }
 
     void PruneDead()
