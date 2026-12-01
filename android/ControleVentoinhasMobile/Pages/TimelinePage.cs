@@ -133,7 +133,7 @@ public sealed class TimelinePage : LivePage
         if (shown.Count == 0)
         {
             _list.Add(Ui.Card(Ui.Sub(Cache.Events.Count == 0
-                ? "Nada de diferente por enquanto. Quedas de FPS, picos de temperatura e travamentos aparecem aqui assim que acontecerem (precisa do programa do PC 3.19 ou mais novo)."
+                ? "Nada de diferente por enquanto. Quedas de FPS, picos de temperatura e travamentos aparecem aqui assim que acontecerem (precisa do programa do PC 3.18 ou mais novo)."
                 : "Nenhum evento deste tipo no período.")));
             return;
         }

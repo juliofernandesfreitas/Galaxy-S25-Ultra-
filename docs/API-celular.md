@@ -550,7 +550,7 @@ O PC só lê os processos quando alguém pede (tela aberta no celular); duas lei
 - `force:true`: encerra na hora (TerminateProcess / SIGKILL).
 - 404 se o programa não está mais aberto, 409 se é protegido.
 
-## Linha do tempo de eventos (PC 3.19.0)
+## Linha do tempo de eventos (PC 3.18.0)
 
 O PC anota o que aconteceu de diferente: queda de FPS, engasgo e jogo parado (só no Windows, pelo FPS do jogo aberto), temperatura alta e subida rápida, modo de segurança, ventoinha parada, aviso de sensor, PC travado (relógio parado), PC dormiu, desligou sem avisar ou tela azul (na volta), driver de vídeo, erro de hardware, memória cheia, programa que não responde ou fechou com erro (Windows: Visualizador de Eventos; Linux: mensagens do kernel), jogo aberto/fechado e perfil trocado. Cada evento guarda as leituras naquele instante, os programas que mais usavam o processador e a memória, as janelas abertas (Windows) e um trecho do gráfico de 45 s antes a 30 s depois. Fica em `linha-do-tempo.jsonl` na pasta de configuração, por 30 dias.
 

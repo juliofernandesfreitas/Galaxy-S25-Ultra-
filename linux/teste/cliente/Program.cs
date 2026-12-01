@@ -194,7 +194,7 @@ try { await phone.GetStatusAsync(); Check(false, "celular esquecido"); }
 catch (ApiException e) { Check(e.Unauthorized, "janela: esquecer celulares"); }
 await ui.SetProfileAsync("BIOS (automático)");
 
-// ---------- Linha do tempo (3.19) ----------
+// ---------- Linha do tempo (3.18) ----------
 var kmsg = Environment.GetEnvironmentVariable("CENTRALDOPC_KMSG");
 var tl = await ui.GetAsync<JsonElement>("/api/timeline?days=30");
 Check(tl.GetProperty("events").ValueKind == JsonValueKind.Array && !tl.GetProperty("fps").GetProperty("available").GetBoolean(), "linha do tempo: lista (sem FPS no Linux)");

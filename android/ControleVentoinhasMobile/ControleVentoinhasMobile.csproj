@@ -12,8 +12,8 @@
 
 		<ApplicationTitle>Central do PC</ApplicationTitle>
 		<ApplicationId>com.juliofreitas.controleventoinhas</ApplicationId>
-		<ApplicationDisplayVersion>2.18.0</ApplicationDisplayVersion>
-		<ApplicationVersion>27</ApplicationVersion>
+		<ApplicationDisplayVersion>2.17.0</ApplicationDisplayVersion>
+		<ApplicationVersion>26</ApplicationVersion>
 
 		<SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
 

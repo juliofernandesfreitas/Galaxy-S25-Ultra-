@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Http;
 namespace ControleVentoinhas;
 
 // =====================================================================================
-//  Rotas da linha do tempo de eventos (3.19): lista, um evento completo (com o trecho do
+//  Rotas da linha do tempo de eventos (3.18): lista, um evento completo (com o trecho do
 //  gráfico e os programas), apagar tudo e as opções. Contrato em docs/API-celular.md.
 // =====================================================================================
 
