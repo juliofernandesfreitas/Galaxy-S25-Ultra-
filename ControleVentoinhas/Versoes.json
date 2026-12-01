@@ -7,10 +7,28 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
-          "v": "3.23.0", "data": "2026-12-01", "titulo": "Histórico de versões",
+          "v": "3.24.0", "data": "2026-12-01", "titulo": "Histórico de versões",
           "novo": [
             "Aba Versões: todas as versões do programa, do aplicativo e do relógio, com o que entrou, o que mudou e o que foi corrigido em cada uma.",
             "A versão que está instalada aparece marcada, e a lista se atualiza pela internet quando sai versão nova."
+          ]
+        },
+        {
+          "v": "3.23.0", "data": "2026-12-01", "titulo": "Backup, tela do PC e avisos",
+          "novo": [
+            "Backup das configurações pelo celular, com arquivo cifrado por senha para guardar no Google Drive e restaurar depois.",
+            "O celular vê a tela do PC, na hora ou ao vivo.",
+            "Timer para desligar o PC (15 min a 2 h) com contagem regressiva no celular.",
+            "Avisos no celular quando um download termina, um render fica pronto ou um jogo da Steam termina de atualizar."
+          ]
+        },
+        {
+          "v": "3.22.0", "data": "2026-12-01", "titulo": "Saúde do resfriamento",
+          "novo": [
+            "Aba Saúde: Silêncio, com o barulho das ventoinhas medido pelo microfone do celular e um limite de barulho no modo Curva.",
+            "Teste de antes e depois (10 minutos) para comparar a refrigeração depois de uma limpeza ou troca.",
+            "Desgaste das ventoinhas: avisa quando a rotação cai e prevê quando trocar.",
+            "Horas ligadas por mês no Windows e no Linux, com kWh e custo."
           ]
         },
         {
@@ -231,10 +249,30 @@
       "sub": "Central do PC no celular",
       "versoes": [
         {
-          "v": "2.22.0", "data": "2026-12-01", "titulo": "Histórico de versões",
+          "v": "2.24.0", "data": "2026-12-01", "titulo": "Histórico de versões",
           "novo": [
             "Mais › Versões: todas as versões do aplicativo, do programa do PC e do relógio, com o que entrou, mudou e foi corrigido.",
             "A versão instalada aparece marcada, e a lista se atualiza pela internet quando sai versão nova."
+          ]
+        },
+        {
+          "v": "2.23.0", "data": "2026-12-01", "titulo": "Backup, tela do PC e contagem",
+          "novo": [
+            "Menu › Backup: guarda as configurações do PC uma vez por dia e salva um arquivo cifrado no Google Drive.",
+            "Menu › Tela do PC: a tela do PC na hora ou ao vivo, com pinça e tela cheia deitado.",
+            "Timer para desligar o PC e widget \"Desligamento do PC\" com a contagem regressiva.",
+            "Alertas › Avisos do PC: download terminou, render pronto e jogo da Steam atualizado."
+          ]
+        },
+        {
+          "v": "2.22.0", "data": "2026-12-01", "titulo": "Energia de volta",
+          "corrigido": ["A aba Energia volta a mostrar o consumo agora, a conta do mês e os últimos 30 dias."]
+        },
+        {
+          "v": "2.21.0", "data": "2026-12-01", "titulo": "Saúde do resfriamento",
+          "novo": [
+            "Tela Saúde: mede o barulho das ventoinhas pelo microfone e deixa limitar o barulho.",
+            "Teste de antes e depois, desgaste das ventoinhas e horas ligadas por mês."
           ]
         },
         {

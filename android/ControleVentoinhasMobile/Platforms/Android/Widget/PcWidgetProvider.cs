@@ -80,7 +80,7 @@ public class PcWidgetProvider : AppWidgetProvider
             }
             finally
             {
-                try { Render(context, null); } catch { }
+                try { Render(context, null); ShutdownWidgetProvider.Render(context); } catch { }
                 pending?.Finish();
             }
         });

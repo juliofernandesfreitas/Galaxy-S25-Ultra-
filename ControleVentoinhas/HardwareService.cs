@@ -239,6 +239,48 @@ public sealed class HardwareService : IDisposable
     }
     volatile float _climateBoost;
 
+    /// <summary>
+    /// Silêncio (3.20): teto das ventoinhas em modo Curva (%), calculado do barulho medido pelo celular.
+    /// 100 = sem teto. Acima de <see cref="NoiseRelease"/> °C (processador ou placa de vídeo) o teto é ignorado.
+    /// A segurança e os avisos de temperatura continuam mandando em 100%.
+    /// </summary>
+    public float NoiseCap
+    {
+        get => _noiseCap;
+        set => _noiseCap = float.IsFinite(value) ? Math.Clamp(value, 0, 100) : 100;
+    }
+    volatile float _noiseCap = 100;
+    public float NoiseRelease { get => _noiseRelease; set => _noiseRelease = float.IsFinite(value) ? Math.Clamp(value, 50, 100) : 80; }
+    volatile float _noiseRelease = 80;
+    /// <summary>true = o teto de barulho está valendo agora (não liberado pelo calor).</summary>
+    public bool NoiseCapActive => _noiseCap < 99.5f && !_noiseReleased;
+    public bool NoiseReleased => _noiseReleased;
+    volatile bool _noiseReleased;
+
+    // Todas as ventoinhas presas num % (medição do barulho e teste de resfriamento). Expira sozinho.
+    long _holdUntilTicks;
+    volatile float _holdPct;
+    volatile string _holdLabel = "";
+
+    /// <summary>
+    /// Prende todas as ventoinhas controláveis num % por um tempo (null = solta agora).
+    /// Expira sozinho, para nunca ficar preso se o celular cair. A segurança continua valendo.
+    /// </summary>
+    public void Hold(float? percent, TimeSpan duration, string label)
+    {
+        if (percent is float p && float.IsFinite(p))
+        {
+            _holdPct = Math.Clamp(p, 0, 100);
+            _holdLabel = label;
+            Interlocked.Exchange(ref _holdUntilTicks, DateTime.UtcNow.Add(duration).Ticks);
+        }
+        else Interlocked.Exchange(ref _holdUntilTicks, 0);
+        RequestUpdate();
+    }
+
+    /// <summary>% em que as ventoinhas estão presas agora (null = nenhum).</summary>
+    public float? HoldPercent => DateTime.UtcNow.Ticks < Interlocked.Read(ref _holdUntilTicks) ? _holdPct : null;
+
     public bool Paused
     {
         get => _paused;
@@ -491,6 +533,9 @@ public sealed class HardwareService : IDisposable
             if (!_safetyActive && hottest >= plan.SafetyTemp) _safetyActive = true;
             else if (_safetyActive && hottest < plan.SafetyTemp - plan.SafetyHysteresis) _safetyActive = false;
             safetyStarted = _safetyActive && !was;
+            // Silêncio: libera o teto quando esquenta, volta 5 °C abaixo
+            if (!_noiseReleased && hottest >= _noiseRelease) _noiseReleased = true;
+            else if (_noiseReleased && hottest < _noiseRelease - 5) _noiseReleased = false;
 
             // Avisos por sensor (VRM, chipset...): liga no limite, desliga 3 °C abaixo.
             _alertForcing = false;
@@ -761,6 +806,10 @@ public sealed class HardwareService : IDisposable
         {
             target = 100; forced = true; status = "Identificando…";
         }
+        else if (HoldPercent is float hold)
+        {
+            target = hold; forced = true; status = _holdLabel + $" · {hold:0}%";
+        }
         else if (_paused)
         {
             status = "Pausado (BIOS)";
@@ -809,7 +858,14 @@ public sealed class HardwareService : IDisposable
                     float boost = _climateBoost;
                     target = boost > 0 ? Math.Min(100, best + boost) : best;
                     string who = st.ExtraCurves.Count > 0 ? ShortLabel(bestLabel!) + " " : "";
-                    status = $"Curva · {who}{bestTemp:0} °C" + (boost > 0 ? $" · clima +{boost:0}%" : "") + (missing ? " · sensor faltando" : "");
+                    string quiet = "";
+                    float cap = _noiseCap;
+                    if (cap < 99.5f && !missing)
+                    {
+                        if (_noiseReleased) quiet = " · silêncio liberado (quente)";
+                        else if (target > cap) { target = cap; quiet = $" · silêncio ≤{cap:0}%"; }
+                    }
+                    status = $"Curva · {who}{bestTemp:0} °C" + (boost > 0 ? $" · clima +{boost:0}%" : "") + quiet + (missing ? " · sensor faltando" : "");
                 }
                 break;
             default:

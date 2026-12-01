@@ -218,6 +218,52 @@ if (kmsg != null)
 var histTl = await ui.GetAsync<JsonElement>("/api/history?minutes=5");
 Check(histTl.TryGetProperty("events", out var marks) && marks.ValueKind == JsonValueKind.Array, "linha do tempo: marcas no /api/history");
 
+// ---------- Saúde (3.20) ----------
+var sd = await ui.GetAsync<JsonElement>("/api/saude");
+Check(sd.GetProperty("fans").ValueKind == JsonValueKind.Array && sd.GetProperty("months").ValueKind == JsonValueKind.Array
+      && sd.GetProperty("thisOs").GetString() == "Linux", "saúde: GET /api/saude");
+if (sd.GetProperty("noise").GetProperty("points").GetArrayLength() < 2)
+{
+    try { await ui.PostAsync<JsonElement>("/api/saude/ruido", new { enabled = true }); Check(false, "saúde: ligar sem medir deveria dar 400"); }
+    catch (ApiException e) { Check(e.Status == HttpStatusCode.BadRequest, "saúde: ligar o limite sem medir -> 400"); }
+}
+// Medição do celular: segura as ventoinhas num %
+var hold = await ui.PostAsync<JsonElement>("/api/saude/ruido/segurar", new { percent = 70, seconds = 6 });
+await Task.Delay(1500);
+var stHold = await ui.GetStatusAsync();
+Check(hold.GetProperty("holdPercent").GetSingle() == 70 && stHold.Fans.Where(f => !f.Status.StartsWith("Identificando")).All(f => f.Applied == 70 && f.Status.StartsWith("Medindo o barulho")), "saúde: segurar todas as ventoinhas em 70% para medir");
+await ui.PostAsync<JsonElement>("/api/saude/ruido/segurar", new { percent = (float?)null });
+await Task.Delay(1200);
+Check((await ui.GetStatusAsync()).Fans.All(f => !f.Status.StartsWith("Medindo")), "saúde: soltar as ventoinhas");
+// Grava a medição e o limite: teto = maior % abaixo de 34 dB
+var noise = await ui.PostAsync<JsonElement>("/api/saude/ruido", new
+{
+    enabled = true, limitDb = 34,
+    points = new[] { new { pct = 20, db = 30.0 }, new { pct = 30, db = 40.0 }, new { pct = 100, db = 60.0 } },
+});
+var nz = noise.GetProperty("noise");
+Check(nz.GetProperty("enabled").GetBoolean() && nz.GetProperty("capPercent").GetSingle() == 24, "saúde: limite de 34 dB vira teto de 24%");
+var curveFan = st.Fans.First(f => !f.IsGpu);
+await ui.SetFanModeAsync(curveFan.Id, "Curva", null);
+await Task.Delay(1500);
+var stCap = await ui.GetStatusAsync();
+Check(stCap.Fans.First(f => f.Id == curveFan.Id).Status.Contains("silêncio"), "saúde: curva segurada pelo limite de barulho");
+// Ao vivo: barulho acima do limite baixa o teto
+var live = await ui.PostAsync<JsonElement>("/api/saude/ruido/ao-vivo", new { db = 40 });
+Check(live.GetProperty("trim").GetSingle() < 0 && live.GetProperty("liveDb").GetSingle() == 40, "saúde: barulho ao vivo acima do limite baixa o teto");
+await ui.PostAsync<JsonElement>("/api/saude/ruido", new { enabled = false });
+Check((await ui.GetStatusAsync()).Fans.All(f => !f.Status.Contains("silêncio")), "saúde: desligar o limite solta as curvas");
+// Teste de resfriamento: começa, não deixa começar outro, cancela
+var t1 = await ui.PostAsync<JsonElement>("/api/saude/teste", new { kind = "antes", room = 24 });
+Check(t1.GetProperty("running").GetProperty("phase").GetString() == "repouso", "saúde: começa o teste de resfriamento");
+try { await ui.PostAsync<JsonElement>("/api/saude/teste", new { kind = "depois" }); Check(false, "dois testes"); }
+catch (ApiException e) { Check(e.Status == HttpStatusCode.Conflict, "saúde: segundo teste ao mesmo tempo -> 409"); }
+await Task.Delay(1500);
+Check((await ui.GetStatusAsync()).Fans.All(f => f.Applied == 60), "saúde: teste prende as ventoinhas em 60%");
+var t2 = await ui.DeleteAsync<JsonElement>("/api/saude/teste");
+Check(t2.GetProperty("running").ValueKind == JsonValueKind.Null, "saúde: cancelar o teste");
+await ui.SetProfileAsync("BIOS (automático)");
+
 Console.WriteLine(failures == 0 ? "\nTudo certo." : $"\n{failures} falha(s).");
 return failures == 0 ? 0 : 1;
 

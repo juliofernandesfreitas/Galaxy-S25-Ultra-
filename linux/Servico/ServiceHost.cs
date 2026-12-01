@@ -60,6 +60,7 @@ sealed class ServiceHost : IRemoteHost
     readonly SessionController _sessions;
     readonly EventTimeline _timeline;
     readonly EnergyTracker _energy;
+    readonly CoolingHealth _saude;
     readonly PowerControl _power;
     readonly ClimaService _clima;
     readonly RgbService _rgb;
@@ -96,6 +97,11 @@ sealed class ServiceHost : IRemoteHost
         _energy = new EnergyTracker(_cfg, _hw);
         _power = new PowerControl(_cfg, () => _sessions.GameRunning);
         _clima = new ClimaService(_cfg, _hw);
+        _saude = new CoolingHealth(_cfg, _hw, _energy, () => _cfg.Clima.Enabled ? _clima.Last?.Temp : null);
+        _remote.Saude = _saude;
+        _saude.Warn += (t, x) => OnLoop(() => Desktop.Notify(t, x, page: "saude"));
+        _saude.TestFinished += (t, x) => OnLoop(() => Desktop.Notify(t, x, page: "saude"));
+        _saude.PrefsChanged += () => _saver.Request();
         _power.Notify += (t, x) => Desktop.Notify(t, x, urgent: true, page: "power");
         _rgb = new RgbService(_hw, _cfg.Rgb);
 
@@ -194,12 +200,34 @@ sealed class ServiceHost : IRemoteHost
         _clima.Dispose();
         _rgb.Dispose();
         _timeline.Dispose();
+        _saude.Dispose();
         _sessions.Dispose();
         _energy.Save();
         _history.Save(_cfg.IntervalMs);
         _saver.Flush();
         _remote.Dispose();
         _hw.Shutdown();
+    }
+
+    /// <summary>
+    /// Backup vindo do celular: espera a resposta chegar, fecha tudo (as ventoinhas voltam à BIOS), grava o backup
+    /// e sai com erro de propósito: o systemd (Restart=on-failure) abre o serviço de novo em 5 s, já com o backup.
+    /// </summary>
+    public void RestoreConfig(AppConfig imported)
+    {
+        _saver.Cancel();
+        var t = new UiTimer { Interval = 1500 };
+        t.Tick += (_, _) =>
+        {
+            t.Dispose();
+            if (_stopping) return;
+            Console.WriteLine("[backup] restaurando o backup do celular e reiniciando o serviço.");
+            Stop();
+            imported.SaveTo(AppConfig.FilePath);
+            Environment.ExitCode = 75;
+            Program.Loop.Complete();
+        };
+        t.Start();
     }
 
     void OnLoop(Action a) => Program.Loop.Post(_ => { if (!_stopping) a(); }, null);
@@ -239,6 +267,7 @@ sealed class ServiceHost : IRemoteHost
         _history.Push(_sample);
         _sessions.OnSnapshot(snap, pw);
         _timeline.OnSnapshot(snap, pw);
+        _saude.OnSnapshot(snap);
         if (!ReferenceEquals(_hw.Disks, _seenDisks)) { _seenDisks = _hw.Disks; CheckDiskHealth(_seenDisks); }
         CheckAuxSensors();
         _remote.Publish(snap, _energy.HasReading ? _energy.Now : null);

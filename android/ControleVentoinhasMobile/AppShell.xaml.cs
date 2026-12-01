@@ -17,6 +17,8 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("desempenho", typeof(PerformancePage));
         Routing.RegisterRoute("discos", typeof(DisksPage));
         Routing.RegisterRoute("linha", typeof(TimelinePage));
+        Routing.RegisterRoute("saude", typeof(SaudePage));
+        Routing.RegisterRoute("silencio", typeof(SilencioPage));
         Routing.RegisterRoute("perfis", typeof(ProfilesPage));
         Routing.RegisterRoute("alertas", typeof(AlertsPage));
         Routing.RegisterRoute("ligar", typeof(PowerPage));
@@ -26,6 +28,8 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("voz", typeof(VoicePage));
         Routing.RegisterRoute("rgb", typeof(RgbPage));
         Routing.RegisterRoute("fora", typeof(AwayPage));
+        Routing.RegisterRoute("tela", typeof(ScreenPage));
+        Routing.RegisterRoute("backup", typeof(BackupPage));
     }
 
     /// <summary>

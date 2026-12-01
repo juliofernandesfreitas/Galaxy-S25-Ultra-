@@ -12,8 +12,8 @@
 
 		<ApplicationTitle>Central do PC</ApplicationTitle>
 		<ApplicationId>com.juliofreitas.controleventoinhas</ApplicationId>
-		<ApplicationDisplayVersion>2.19.0</ApplicationDisplayVersion>
-		<ApplicationVersion>28</ApplicationVersion>
+		<ApplicationDisplayVersion>2.23.0</ApplicationDisplayVersion>
+		<ApplicationVersion>32</ApplicationVersion>
 
 		<SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
 
@@ -44,9 +44,14 @@
 		<Compile Include="..\..\ControleVentoinhas\ChassisScene.cs" Link="Shared\ChassisScene.cs" />
 		<Compile Include="..\..\ControleVentoinhas\TimelineModel.cs" Link="Shared\TimelineModel.cs" />
 		<Compile Include="..\..\ControleVentoinhas\TimelineDraw.cs" Link="Shared\TimelineDraw.cs" />
+<<<<<<< HEAD
 		<Compile Include="..\..\ControleVentoinhas\VersionHistory.cs" Link="Shared\VersionHistory.cs" />
 		<Compile Include="..\..\ControleVentoinhas\VersionsDraw.cs" Link="Shared\VersionsDraw.cs" />
 		<EmbeddedResource Include="..\..\ControleVentoinhas\Versoes.json" LogicalName="Versoes.json" Link="Shared\Versoes.json" />
+=======
+		<Compile Include="..\..\ControleVentoinhas\SaudeModel.cs" Link="Shared\SaudeModel.cs" />
+		<Compile Include="..\..\ControleVentoinhas\SaudeDraw.cs" Link="Shared\SaudeDraw.cs" />
+>>>>>>> origin/main
 		<Compile Include="..\..\ControleVentoinhas\RgbLook.cs" Link="Shared\RgbLook.cs" />
 		<Compile Include="..\..\ControleVentoinhas\ChassisScene3D.cs" Link="Shared\ChassisScene3D.cs" />
 		<Compile Include="..\..\ControleVentoinhas\CaseFluid.cs" Link="Shared\CaseFluid.cs" />

@@ -204,7 +204,7 @@ public sealed class PaginaEnergia : Pagina
     {
         var e = _e;
         if (e == null) return;
-        var n = e.Now;
+        var n = e.Now ?? new();
         _agora.Text = n.WallW is float w ? $"{w:0} W" : "—";
         _porHora.Text = n.WallW is float w2 ? $"≈ {R(w2 / 1000 * e.Tariff.Kwh)} por hora assim" : " ";
         _partes.Children.Clear();
@@ -245,7 +245,7 @@ public sealed class PaginaEnergia : Pagina
         Tile("HOJE", R(td.Cost), $"{td.Kwh.ToString("0.00", Br)} kWh", Hud.Yellow);
         Tile("LIGADO HOJE", H(td.OnHours), td.LightHours is > 1f / 60 ? $"{H(td.LightHours)} em uso leve" : "medido pelo serviço", Hud.Sky);
         Tile("MÉDIA HOJE", td.AvgW is float avgW ? $"{avgW:0} W" : "—", td.PeakW is > 0 ? $"pico {td.PeakW:0} W" : " ", Hud.Orange);
-        Tile("ÚLTIMOS 30 DIAS", R(l30.Cost), $"{l30.Kwh.ToString("0.00", Br)} kWh em {Math.Max(1, l30.TrackedDays)} dia(s)", Hud.Teal);
+        Tile("ÚLTIMOS 30 DIAS", R(l30.Cost), $"{l30.Kwh.ToString("0.00", Br)} kWh em {(int)Math.Ceiling(Math.Max(1, l30.TrackedDays))} dia(s)", Hud.Teal);
         Tile("POR DIA (MÉDIA)", l30.PerDayCost is float pd ? R(pd) : "—", $"{(l30.PerDayKwh ?? 0).ToString("0.00", Br)} kWh · {Hd(l30.OnHoursPerDay)} ligado", Hud.Lime);
         Tile("USO LEVE OU PARADO", l30.LightHoursPerDay is float lh ? $"{lh.ToString("0.#", Br)} h/dia" : "—", l30.LightShare is float lshare ? $"{lshare * 100:0}% da energia" : " ", Hud.Slate);
         Mes(e);
