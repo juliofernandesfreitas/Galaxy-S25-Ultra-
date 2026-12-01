@@ -22,6 +22,9 @@ public sealed class PaginaVentoinhas : Pagina
     readonly Medidor _gpu = new() { Label = "GPU", Color = Hud.Gpu, Max = 100 };
     readonly Medidor _placa = new() { Label = "Placa", Color = Hud.Board, Max = 100 };
     readonly TextBlock _teleSub = Hud.T("", 10.5, Hud.SubText, font: Hud.Mono);
+    // Etiqueta da Telemetria: o clima lá fora quando o serviço tem (senão "LINUX · HWMON")
+    readonly Decorator _badge = new();
+    string _badgeTexto = "LINUX · HWMON";
     readonly CenaGabinete _cena = new(false);
     readonly Segmentado _vista = new("Fluxo", "Térmico", "Pressão", "CFM");
     readonly WrapPanel _perfis = new() { Orientation = Orientation.Horizontal };
@@ -59,9 +62,10 @@ public sealed class PaginaVentoinhas : Pagina
         }
         var gauges = new UniformGrid { Columns = 3, Children = { Gauge(_cpu), Gauge(_gpu), Gauge(_placa) } };
         var teleHead = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var badge = Hud.Chip("LINUX · HWMON", Hud.Accent, size: 9.5);
-        DockPanel.SetDock(badge, Dock.Right);
-        teleHead.Children.Add(badge);
+        _badge.Child = Hud.Chip("LINUX · HWMON", Hud.Accent, size: 9.5);
+        _badge.VerticalAlignment = VerticalAlignment.Top;
+        DockPanel.SetDock(_badge, Dock.Right);
+        teleHead.Children.Add(_badge);
         teleHead.Children.Add(Hud.Col(2, Hud.CardTitle("Telemetria orbital"), _teleSub));
         _tele = new Cartao(Hud.Col(0, teleHead, gauges), Hud.Accent);
 
@@ -296,10 +300,26 @@ public sealed class PaginaVentoinhas : Pagina
         foreach (var m in new[] { _cpu, _gpu, _placa }) m.Color = m.Value is double v && v >= 80 ? Hud.Heat((float)v) : m == _cpu ? Hud.Cpu : m == _gpu ? Hud.Gpu : Hud.Board;
         var hw = s.Hardware;
         _teleSub.Text = string.Join(" · ", new[] { Curto(hw?.Cpu), Curto(hw?.Gpu), hw?.Board }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        Clima(s.Clima);
         _cena.Update(s);
         Perfis(s);
         foreach (var c in _cards.Values) c.Leitura(s);
         Cargas(s);
+    }
+
+    void Clima(ClimaDto? c)
+    {
+        string texto; Color cor;
+        if (c is not { Enabled: true, Temp: float t }) { texto = "LINUX · HWMON"; cor = Hud.Accent; }
+        else
+        {
+            texto = $"LÁ FORA {t:0}°" + (c.Boost > 0 ? $" · CURVAS +{c.Boost:0}%" : "");
+            cor = c.Boost > 0 ? Hud.Orange : c.Hot ? Hud.Warn : Hud.Sky;
+        }
+        if (texto == _badgeTexto) return;
+        _badgeTexto = texto;
+        _badge.Child = Hud.Chip(texto, cor, size: 9.5);
+        ToolTip.SetTip(_badge, c?.Temp is float ? $"{c.City}: {c.Description}. Curvas {(c.Boost > 0 ? $"{c.Boost:0}% mais altas" : "normais")}." : null);
     }
 
     /// <summary>Carga vs dissipação: rotação e % de cada ventoinha e a temperatura da CPU e da GPU (só leituras reais).</summary>

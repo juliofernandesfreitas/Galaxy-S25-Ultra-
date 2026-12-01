@@ -385,6 +385,24 @@ Para ativar um perfil continua `POST /api/profile {"name":"..."}`.
   Vale uma vez só e não fica salvo (desliga sozinho depois de disparar ou se o programa reiniciar). Enquanto está
   ligado, `network` traz `{"downKBps":12.3,"idleSec":300}` (`downKBps` é `null` até a primeira medida, uns 20 s).
 
+## Clima lá fora (versão 3.14.0)
+
+O PC busca a temperatura de fora no Open-Meteo (grátis, sem chave) a cada 15 min (5 min depois de um erro),
+para a cidade em `Clima` do config.json (padrão Santa Luzia/MG). Nos dias quentes as curvas sobem: reforço =
+`maxBoost × (temp − threshold) / 8`, de 0 até o máximo, arredondado, só no modo Curva, sem passar de 100% nem do
+máximo de cada ventoinha. Leitura com mais de 3 h não conta. O status traz `clima` (mesmo formato abaixo; null em PC antigo)
+e o `status` de cada ventoinha ganha `· clima +N%`.
+
+| Método | Rota | Corpo | Resposta |
+|---|---|---|---|
+| GET | `/api/clima` | — | `ClimaDto` |
+| POST | `/api/clima` | `{"enabled"?, "adjustCurves"?, "threshold"? (18–40), "maxBoost"? (0–30)}` | `ClimaDto` (400 fora da faixa) |
+| POST | `/api/clima/refresh` | — | 202 `ClimaDto` (409 com o clima desligado) |
+
+`ClimaDto`: `{enabled, adjustCurves, threshold, maxBoost, city, temp?, apparent?, humidity?, code? (WMO), description?,
+isDay?, todayMax?, todayMin?, when?, boost, hot, error?}`. `boost` = pontos de % somados agora; `hot` = a máxima de hoje
+passa do limite.
+
 ## Luzes RGB (versão 3.12.0)
 
 As luzes da placa-mãe (ASUS Aura) e o que estiver no conector ARGB, pelo **OpenRGB** com o servidor SDK
@@ -495,7 +513,7 @@ tenta de novo sozinho: 2, 4, 8, 16, 32 s e depois a cada minuto (Windows e Linux
 A conexão é HTTP sem criptografia (rede de casa). O token impede que outros aparelhos da rede
 controlem as ventoinhas, mas não esconde as leituras de quem estiver escutando a rede.
 
-## Processos (PC 3.13.0)
+## Processos (PC 3.15.0)
 
 O PC só lê os processos quando alguém pede (tela aberta no celular); duas leituras a menos de 1 s devolvem a mesma.
 

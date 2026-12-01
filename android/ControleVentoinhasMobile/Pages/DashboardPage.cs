@@ -15,6 +15,14 @@ public sealed class DashboardPage : LivePage
     readonly Label _ssd = new() { FontFamily = Ui.FontMono, FontSize = 11, TextColor = Ui.SubText, HorizontalTextAlignment = TextAlignment.Center, Margin = new Thickness(0, 2, 0, 6), MaxLines = 1, LineBreakMode = LineBreakMode.TailTruncation };
     readonly HorizontalStackLayout _views = new() { Spacing = 6, Margin = new Thickness(0, 2, 0, 4) };
     readonly Mini _cpu = new("CPU", Ui.Cpu), _gpu = new("GPU", Ui.Gpu), _power = new("ENERGIA", Ui.Power);
+    // Clima lá fora (PC 3.12.0+): temperatura de Santa Luzia e quanto as curvas subiram
+    readonly ContentView _climaBox = new() { Margin = new Thickness(0, 8, 0, 0), IsVisible = false };
+    readonly Label _climaTitle = Ui.Caption("LÁ FORA", Ui.Accent);
+    readonly Label _climaTemp = new() { LineBreakMode = LineBreakMode.NoWrap };
+    readonly Label _climaFoot = new() { FontFamily = Ui.FontBody, FontSize = 13, TextColor = Ui.SubText, MaxLines = 2, LineBreakMode = LineBreakMode.TailTruncation };
+    readonly Label _climaBoost = new() { FontFamily = Ui.FontHudBold, FontSize = 14, CharacterSpacing = 1.2, HorizontalTextAlignment = TextAlignment.Center, VerticalTextAlignment = TextAlignment.Center };
+    readonly Border _climaChip;
+    string _climaKey = "";
     readonly Grid _profiles = new() { ColumnSpacing = 8, RowSpacing = 8 };
     readonly Button _pause;
     readonly Dictionary<string, Button> _profileButtons = new();
@@ -43,6 +51,18 @@ public sealed class DashboardPage : LivePage
         minis.Add(_gpu.View, 1, 0);
         minis.Add(_power.View, 2, 0);
         Body.Add(minis);
+
+        _climaChip = new Border
+        {
+            StrokeThickness = 1, StrokeShape = new RoundRectangle { CornerRadius = 4 }, Padding = new Thickness(10, 6),
+            VerticalOptions = LayoutOptions.Center, Content = _climaBoost,
+        };
+        var climaGrid = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 10 };
+        climaGrid.Add(new VerticalStackLayout { Spacing = 0, Children = { _climaTitle, _climaTemp, _climaFoot } }, 0, 0);
+        climaGrid.Add(_climaChip, 1, 0);
+        _climaBox.Content = Ui.Card(climaGrid, 12, Ui.Accent);
+        _climaBox.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await Shell.Current.GoToAsync("config")) });
+        Body.Add(_climaBox);
 
         Body.Add(Ui.Section("Perfil · troca rápida"));
         Body.Add(_profiles);
@@ -102,6 +122,8 @@ public sealed class DashboardPage : LivePage
         float? watts = p?.PcPowerW ?? (p?.CpuPowerW + p?.GpuPowerW);
         _power.Set(Ui.Num(watts), "W", Ui.Text, watts is { } w ? Math.Min(100, w / 4) : null, p?.PcPowerW != null ? "PC todo" : "CPU + GPU");
 
+        Clima(s.Clima);
+
         // Perfis: até 4 por linha
         if (!s.Profiles.SequenceEqual(_profileNames))
         {
@@ -132,6 +154,34 @@ public sealed class DashboardPage : LivePage
         _pause.Text = s.Paused ? "▶  RETOMAR" : "❚❚  PAUSAR";
         _pause.BorderColor = s.Paused ? Ui.Warn : Ui.HudBorder;
         _pause.TextColor = s.Paused ? Ui.Warn : Ui.Text;
+    }
+
+    /// <summary>Cartão do clima: só refaz quando algo muda (cada troca mede a tela de novo).</summary>
+    void Clima(ClimaDto? c)
+    {
+        bool show = c is { Enabled: true };
+        _climaBox.IsVisible = show;
+        if (!show) return;
+        string key = $"{c!.Temp}|{c.Boost}|{c.Hot}|{c.Description}|{c.TodayMax}|{c.Error}|{c.AdjustCurves}";
+        if (key == _climaKey) return;
+        _climaKey = key;
+        _climaTitle.Text = $"LÁ FORA · {c.CityShort.ToUpperInvariant()}";
+        Color tint = c.Boost > 0 ? Ui.Orange : c.Hot ? Ui.Yellow : Ui.Accent;
+        if (c.Temp is float t)
+        {
+            Ui.SetBig(_climaTemp, $"{t:0}", "°C", tint, 30);
+            _climaFoot.Text = (c.Description ?? "") + (c.TodayMax is float mx ? $" · máx {mx:0}°" : "") + (c.Humidity is float h ? $" · {h:0}% umidade" : "");
+        }
+        else
+        {
+            Ui.SetBig(_climaTemp, "--", "°C", Ui.SubText, 30);
+            _climaFoot.Text = c.Error ?? "Buscando o clima…";
+        }
+        _climaBoost.Text = c.Boost > 0 ? $"CURVAS\n+{c.Boost:0}%" : c.AdjustCurves ? "CURVAS\nNORMAIS" : "REFORÇO\nDESLIGADO";
+        Color chip = c.Boost > 0 ? Ui.Orange : c.AdjustCurves ? Ui.Teal : Ui.Slate;
+        _climaBoost.TextColor = chip;
+        _climaChip.Stroke = chip.WithAlpha(0.6f);
+        _climaChip.BackgroundColor = chip.WithAlpha(0.12f);
     }
 
     /// <summary>Variações do desenho: fluxo de ar, mapa térmico, pressão e CFM.</summary>

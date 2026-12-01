@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Http;
 namespace ControleVentoinhas;
 
 // =====================================================================================
-//  Gerenciador de processos pelo celular (3.13.0): ver o que pesa no PC e fechar um
+//  Gerenciador de processos pelo celular (3.15.0): ver o que pesa no PC e fechar um
 //  programa de longe (o app sempre pede confirmação antes). Contrato em docs/API-celular.md.
 // =====================================================================================
 

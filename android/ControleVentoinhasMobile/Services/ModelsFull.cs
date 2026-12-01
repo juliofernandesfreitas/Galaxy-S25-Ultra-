@@ -491,7 +491,7 @@ public class PowerDto
     public PowerNetworkDto? Network { get; set; }
 }
 
-// ---------- Processos (PC 3.13.0) ----------
+// ---------- Processos (PC 3.15.0) ----------
 
 public class ProcessesDto
 {
