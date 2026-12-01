@@ -115,7 +115,7 @@ public class PcWidgetProvider : AppWidgetProvider
         bool offline = Preferences.Get("widget_offline", false) || (DateTime.Now - when).TotalMinutes > 3;
 
         // Abrir o app ao tocar no corpo do widget
-        var open = ctx.PackageManager?.GetLaunchIntentForPackage(ctx.PackageName!);
+        var open = MainActivity.OpenIntent(ctx);
         if (open != null)
             v.SetOnClickPendingIntent(Resource.Id.w_values,
                 PendingIntent.GetActivity(ctx, 2000, open, PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable));

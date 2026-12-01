@@ -531,6 +531,8 @@ public class ProcessCloseDto
     public int Remaining { get; set; }
     public bool Closed { get; set; }
     public string Message { get; set; } = "";
+}
+
 // ---------- Luzes RGB da placa-mãe (servidor 3.12+, /api/rgb) ----------
 
 public class RgbZoneDto

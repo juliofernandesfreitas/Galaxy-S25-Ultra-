@@ -36,6 +36,14 @@ public class MainActivity : MauiAppCompatActivity
         base.AttachBaseContext(@base);
     }
 
+    /// <summary>
+    /// Abre o app (widget, aviso de atualização). Não usa GetLaunchIntentForPackage: com o ícone "Central Voz"
+    /// o Android poderia devolver a tela de voz em vez do app.
+    /// </summary>
+    public static Intent OpenIntent(Context ctx) =>
+        new Intent(ctx, typeof(MainActivity)).SetAction(Intent.ActionMain)!.AddCategory(Intent.CategoryLauncher)!
+            .AddFlags(ActivityFlags.NewTask | ActivityFlags.ResetTaskIfNeeded)!;
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
