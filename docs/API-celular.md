@@ -155,7 +155,7 @@ ignorado, porque a tarifa é calculada); `flag` só vale com `flagAuto: false`. 
 `POST /api/energy/flag/check` devolve `409` sem estado escolhido. Os `202` já trazem a Energia (com `flagBusy`/`aiBusy`).
 Tudo é estimativa (só CPU e GPU vêm de sensores).
 
-#### Windows + Linux no mesmo PC (3.12+)
+#### Windows + Linux no mesmo PC (3.13+)
 
 | Rota | Corpo | Resposta |
 |---|---|---|
