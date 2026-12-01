@@ -490,3 +490,45 @@ public class PowerDto
     public PowerScheduleDto? Schedule { get; set; }
     public PowerNetworkDto? Network { get; set; }
 }
+
+// ---------- Processos (PC 3.12.0) ----------
+
+public class ProcessesDto
+{
+    public string? Os { get; set; }
+    public int Cores { get; set; }
+    public int? RamTotalMb { get; set; }
+    public float? RamPercent { get; set; }
+    public float Cpu { get; set; }
+    public long RamUsedMb { get; set; }
+    public int Count { get; set; }
+    public List<ProcessGroupDto> Groups { get; set; } = new();
+}
+
+public class ProcessGroupDto
+{
+    public string Key { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Exe { get; set; } = "";
+    public string? Title { get; set; }
+    /// <summary>app (programa aberto), background (segundo plano) ou system (não dá para fechar).</summary>
+    public string Kind { get; set; } = "background";
+    public int Count { get; set; }
+    public float Cpu { get; set; }
+    public float RamMb { get; set; }
+    public float DiskKBps { get; set; }
+    public string? Path { get; set; }
+    public bool CanClose { get; set; }
+    public string? Protect { get; set; }
+}
+
+public class ProcessCloseDto
+{
+    public string Key { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool Force { get; set; }
+    public int Asked { get; set; }
+    public int Remaining { get; set; }
+    public bool Closed { get; set; }
+    public string Message { get; set; } = "";
+}
