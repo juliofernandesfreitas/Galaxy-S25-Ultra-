@@ -96,7 +96,9 @@ sealed class PhoneLink : Java.Lang.Object, IPcLink, MessageClient.IOnMessageRece
             _wait.TryRemove(id, out _);
             throw new TimeoutException("O celular não respondeu. Veja se o app Central do PC está instalado nele (2.26 ou mais novo).");
         }
-        return await tcs.Task;
+        var res = await tcs.Task;
+        PcStore.Channel = "bt";
+        return res;
     }
 
     static string NewId() => Guid.NewGuid().ToString("N")[..12];
@@ -119,7 +121,9 @@ sealed class DirectLink(Context ctx, string host, int port, string token) : IPcL
         try
         {
             using var cts = new CancellationTokenSource(8000);
-            return await call(cts.Token);
+            var r = await call(cts.Token);
+            PcStore.Channel = PcStore.DirectKind(host);
+            return r;
         }
         catch (ApiException ex) when (ex.Unauthorized) { throw new UnauthorizedLinkException("O PC não reconhece mais o relógio. Pareie de novo."); }
         finally { PcStore.ReleaseWifi(); }

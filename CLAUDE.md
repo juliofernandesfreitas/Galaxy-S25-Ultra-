@@ -46,7 +46,7 @@ a cada versão nova, ponha a entrada no topo do produto `relogio` em `ControleVe
 - Interface (1.6): `MainActivity` hospeda `PagerLayout` com três `RoundPage` desenhadas em Canvas (`TelemetryPage`, `PowerPage`,
   `SettingsPage`) e `DotsView`; `HudState` é o estado compartilhado e `Theme.cs` tem `Pal` (5 temas, fundo #000000) e `Hud.Line/Block`
   (texto que reduz a letra ou quebra em 2 linhas, nunca reticências). Tela 1 sem anéis (pílula do perfil, CPU/GPU com barrinha, Online/Offline); tela 2 = 4 botões + "Desligar PC em:" 15m/30m/1h. Coroa troca o perfil só na tela 1 (ou no modo clean), somando o eixo Scroll em unidades de giro;
-  toque longo na tela 1 alterna completo/clean. Arrastar à direita na tela 1 sai do app (`windowSwipeToDismiss` desligado em `styles.xml`).
+  toque longo na tela 1 alterna completo/clean; deslizar para baixo na tela 1 abre a gaveta de conexão (canal em `PcStore.Channel`: bt/wifi/tailscale, gravado em `s_chan`). Arrastar à direita na tela 1 sai do app (`windowSwipeToDismiss` desligado em `styles.xml`).
 - Bloco: `PcTileService` desenha sempre da última leitura salva (nunca espera a rede) e cai num texto de erro (grava `tile-erro.txt`)
   se o desenho falhar. O desenho é em Java (`Java/PcTile.java`, `AndroidJavaSource`), com a API original da ProtoLayout: a ligação C#
   devolvia nulos no aparelho (NullPointerException). O C# chama `PcTile.build(...)` por reflexão com os textos e cores prontos.

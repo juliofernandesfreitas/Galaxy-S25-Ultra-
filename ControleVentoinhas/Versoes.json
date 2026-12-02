@@ -455,6 +455,14 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.7.0",
+          "data": "2026-12-02",
+          "titulo": "Gaveta de conexão na Tela 1",
+          "novo": [
+            "Na Tela 1, deslizar para baixo abre uma gaveta no topo com o canal ativo (BT • Celular, Wi‑Fi Local, Tailscale ou Offline), um ponto colorido de estado (verde até 10 s, âmbar até 1 min, vermelho depois) e há quantos segundos chegou a última leitura. Deslizar para cima ou tocar fora recolhe, e a tela volta totalmente limpa. O contorno segue o tema ativo."
+          ]
+        },
+        {
           "v": "1.6.2",
           "data": "2026-12-02",
           "titulo": "Bloco mais rápido",

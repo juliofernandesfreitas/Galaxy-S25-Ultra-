@@ -47,6 +47,8 @@ static class PcStore
         public float? Cpu, Gpu;
         public string Profile = "", Name = "PC";
         public bool Alert, Paused;
+        /// <summary>Por onde veio a última leitura: bt (celular), wifi (Wi‑Fi do relógio) ou tailscale.</summary>
+        public string Channel = "";
         /// <summary>Quando foi lida (ms desde 1970).</summary>
         public long At;
         /// <summary>Desligamento marcado: tipo (pending, timer, schedule, download), texto e quando acaba (ms desde 1970, 0 = sem hora).</summary>
@@ -57,6 +59,25 @@ static class PcStore
         /// <summary>Segundos que faltam para o desligamento (null = sem hora certa ou sem desligamento).</summary>
         public int? ShutdownLeft => ShutdownKind != null && ShutdownUntil > 0
             ? (int)Math.Max(0, (ShutdownUntil - Java.Lang.JavaSystem.CurrentTimeMillis()) / 1000) : null;
+    }
+
+    /// <summary>Canal da última resposta que chegou (as ligações marcam aqui): bt, wifi ou tailscale.</summary>
+    public static volatile string Channel = "";
+
+    /// <summary>Wi‑Fi do relógio ou Tailscale, conforme o endereço do PC (100.64.0.0/10 e *.ts.net são Tailscale).</summary>
+    public static string DirectKind(string host)
+    {
+        if (host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase)) return "tailscale";
+        var p = host.Split('.');
+        return p.Length == 4 && p[0] == "100" && int.TryParse(p[1], out int b) && b >= 64 && b <= 127 ? "tailscale" : "wifi";
+    }
+
+    /// <summary>Texto da gaveta da tela 1: BT • Celular, Wi‑Fi Local, Tailscale ou Offline.</summary>
+    public static string ChannelLabel(Context ctx, Snapshot s)
+    {
+        if (!s.Online) return "Offline";
+        string c = s.Channel != "" ? s.Channel : Mode(ctx) == "wifi" ? "wifi" : "bt";
+        return c switch { "wifi" => "Wi‑Fi Local", "tailscale" => "Tailscale", _ => "BT • Celular" };
     }
 
     public static Snapshot Load(Context ctx)
@@ -71,6 +92,7 @@ static class PcStore
             Name = p.GetString("name", "PC") ?? "PC",
             Alert = p.GetBoolean("s_alert", false),
             Paused = p.GetBoolean("s_paused", false),
+            Channel = p.GetString("s_chan", "") ?? "",
             At = p.GetLong("s_at", 0),
             ShutdownKind = p.GetString("s_sd_kind", null),
             ShutdownText = p.GetString("s_sd_text", null),
@@ -93,6 +115,7 @@ static class PcStore
             e.PutString("s_prof", s.ActiveProfile);
             e.PutBoolean("s_alert", s.SafetyActive || s.Fans.Any(f => f.Alert));
             e.PutBoolean("s_paused", s.Paused);
+            if (Channel != "") e.PutString("s_chan", Channel);
             if (!string.IsNullOrEmpty(s.Name)) e.PutString("name", s.Name);
             if (s.Shutdown is { } sd)
             {
