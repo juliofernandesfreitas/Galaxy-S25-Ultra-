@@ -212,6 +212,7 @@ public sealed partial class RemoteServer : IDisposable
         }
         ServerId = _cfg.RemoteId;
         PcIdentity.Warm();
+        _guestSweep = new System.Threading.Timer(_ => SweepGuests(), null, 30_000, 30_000);
         Notices = new PcNotices(cfg, () => _host.Sessions.GameRunning, () => _hw.Latest.GpuLoad)
         {
             Active = () => _app != null && !LoopbackOnly,
@@ -315,6 +316,7 @@ public sealed partial class RemoteServer : IDisposable
         if (app != null) _ = app.StopAsync(new CancellationTokenSource(TimeSpan.FromSeconds(1)).Token);
         _fps.Dispose();
         Notices.Dispose();
+        _guestSweep.Dispose();
     }
 
     // ================= Pareamento =================
@@ -397,6 +399,11 @@ public sealed partial class RemoteServer : IDisposable
         string hash = Hash(token);
         if (_tokenHashes.TryGetValue(hash, out var dev))
         {
+            if (dev.Guest && (dev.ExpiresAt is not DateTime exp || exp <= DateTime.Now))
+            {
+                ctx.Items["cv.guestExpired"] = true;   // a visita acabou: 401 com mensagem própria
+                return false;
+            }
             ctx.Items[CallerKey] = dev;
             Touch(dev, ctx);
             return true;
@@ -597,7 +604,14 @@ public sealed partial class RemoteServer : IDisposable
                         || path.Equals("/api/pair", StringComparison.OrdinalIgnoreCase);
             if (!open && !IsAuthorized(ctx))
             {
-                await Error(401, "Celular não pareado. Digite o código que aparece no PC.").ExecuteAsync(ctx);
+                await Error(401, ctx.Items.ContainsKey("cv.guestExpired") ? "O acesso de visita acabou. Peça um QR code novo."
+                    : "Celular não pareado. Digite o código que aparece no PC.").ExecuteAsync(ctx);
+                return;
+            }
+            // Visita: só ver e trocar o perfil (nada de desligar, trocar de sistema, curvas, configurações, lista de aparelhos)
+            if (!open && Caller(ctx) is { Guest: true } && !GuestAllowed(ctx.Request.Method, ctx.Request.Path))
+            {
+                await Error(403, "Acesso de visita: só dá para ver o PC e trocar o perfil de ventoinhas.").ExecuteAsync(ctx);
                 return;
             }
             await next(ctx);
@@ -666,6 +680,7 @@ public sealed partial class RemoteServer : IDisposable
             Local = remoteIp != null && System.Net.IPAddress.IsLoopback(remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp),
             ViaTailscale = Tailnet.InRange(remoteIp),
             DeviceId = Caller(ctx)?.Id,
+            Guest = Caller(ctx)?.Guest == true,
         };
         _clients[client] = 0;
         _fps.Acquire();
@@ -718,6 +733,8 @@ public sealed partial class RemoteServer : IDisposable
 
         string? Str(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
+        if (client.Guest && Str("type") is not ("setProfile" or "cycleProfile" or "setRate" or "ping"))
+            return "Acesso de visita: só dá para ver o PC e trocar o perfil de ventoinhas.";
         switch (Str("type"))
         {
             case "setProfile":
@@ -758,6 +775,8 @@ public sealed partial class RemoteServer : IDisposable
         public bool ViaTailscale { get; init; }
         /// <summary>Aparelho pareado desta conexão (null = janela do próprio PC). Desconectar o aparelho derruba a conexão.</summary>
         public string? DeviceId { get; init; }
+        /// <summary>Conexão de uma visita (3.27): só vê e troca o perfil.</summary>
+        public bool Guest { get; init; }
         /// <summary>Intervalo mínimo entre status (setRate); 0 = a cada leitura do PC.</summary>
         public volatile int MinMs;
         public long LastSent;

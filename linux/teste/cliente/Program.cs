@@ -325,6 +325,109 @@ if (efi != null)
     }
 }
 
+// ---------- Acesso de visita (3.27) ----------
+{
+    // O serviço de teste roda com CENTRALDOPC_GUEST_SECONDS=6: toda visita dura 6 s
+    var bad1 = 0;
+    try { await phone.PostAsync<JsonElement>("/api/guests", new { hours = 2 }); } catch (ApiException e) { bad1 = (int)e.Status; }
+    var bad2 = 0;
+    try { await phone.PostAsync<JsonElement>("/api/guests", new { name = "sem horas" }); } catch (ApiException e) { bad2 = (int)e.Status; }
+    Check(bad1 == 400 && bad2 == 400, "visita: horas que não sejam 1, 4 ou 24 -> 400");
+
+    var gc = await phone.PostAsync<JsonElement>("/api/guests", new { hours = 1, name = "Visita Ana" });
+    string gtoken = gc.GetProperty("token").GetString()!, gid = gc.GetProperty("id").GetString()!, glink = gc.GetProperty("link").GetString()!;
+    Check(gtoken.Length >= 40 && gc.GetProperty("hours").GetInt32() == 1 && glink.StartsWith("cventoinhas://guest?") && glink.Contains("token=" + Uri.EscapeDataString(gtoken))
+          && glink.Contains("&exp=") && glink.Contains("visit=Visita%20Ana") && glink.Contains("&port="), "visita: criar devolve token e o link do QR (cventoinhas://guest?...)");
+    var glist = await phone.GetAsync<JsonElement>("/api/guests");
+    Check(glist.GetProperty("guests").GetArrayLength() == 1 && !glist.GetRawText().Contains(gtoken) && glist.GetProperty("guests")[0].GetProperty("secondsLeft").GetInt32() <= 6, "visita: GET /api/guests lista sem mostrar o token");
+    var devsLista = await phone.GetAsync<JsonElement>("/api/devices");
+    Check(!devsLista.GetRawText().Contains("Visita Ana"), "visita: não aparece na lista de aparelhos pareados");
+
+    var g = new ApiClient("127.0.0.1", port, gtoken);
+    var gst = await g.GetStatusAsync();
+    Check(gst.Profiles.Count > 0, "visita: pode ver o status");
+    var me = await g.GetAsync<JsonElement>("/api/guests/me");
+    Check(me.GetProperty("guest").GetBoolean() && me.GetProperty("name").GetString() == "Visita Ana", "visita: /api/guests/me diz que é visita");
+    Check((await phone.GetAsync<JsonElement>("/api/guests/me")).GetProperty("guest").GetBoolean() == false, "visita: aparelho pareado não é visita");
+    await g.GetAsync<JsonElement>("/api/sensors");
+    await g.GetAsync<JsonElement>("/api/profiles");
+    string prof = gst.ActiveProfile;
+    var swp = await g.PostAsync<JsonElement>("/api/profile", new { name = prof });
+    Check(swp.ValueKind == JsonValueKind.Object, "visita: pode trocar o perfil");
+
+    async Task<int> Code(Func<Task> f) { try { await f(); return 200; } catch (ApiException e) { return (int)e.Status; } }
+    var denied = new (string, Func<Task>)[]
+    {
+        ("POST /api/power", () => g.PostAsync<JsonElement>("/api/power", new { action = "cancel" })),
+        ("POST /api/bootswitch", () => g.PostAsync<JsonElement>("/api/bootswitch", new { confirm = false })),
+        ("POST /api/bootswitch/entry", () => g.PostAsync<JsonElement>("/api/bootswitch/entry", new { id = (string?)null })),
+        ("POST /api/power/schedule", () => g.PostAsync<JsonElement>("/api/power/schedule", new { skipTimer = true })),
+        ("GET /api/power", () => g.GetAsync<JsonElement>("/api/power")),
+        ("GET /api/devices", () => g.GetAsync<JsonElement>("/api/devices")),
+        ("GET /api/guests", () => g.GetAsync<JsonElement>("/api/guests")),
+        ("POST /api/guests", () => g.PostAsync<JsonElement>("/api/guests", new { hours = 1 })),
+        ("DELETE /api/guests", () => g.DeleteAsync<JsonElement>("/api/guests")),
+        ("GET /api/settings", () => g.GetAsync<JsonElement>("/api/settings")),
+        ("POST /api/settings", () => g.PostAsync<JsonElement>("/api/settings", new { })),
+        ("PUT /api/fans/x/settings", () => g.PutAsync<JsonElement>("/api/fans/x/settings", new { })),
+        ("POST /api/pause", () => g.PostAsync<JsonElement>("/api/pause", new { paused = true })),
+        ("POST /api/fans/x/mode", () => g.PostAsync<JsonElement>("/api/fans/x/mode", new { mode = "Manual" })),
+        ("POST /api/profiles", () => g.PostAsync<JsonElement>("/api/profiles", new { name = "x" })),
+        ("GET /api/backup", () => g.GetAsync<JsonElement>("/api/backup")),
+        ("GET /api/remote", () => g.GetAsync<JsonElement>("/api/remote")),
+        ("GET /api/tailscale", () => g.GetAsync<JsonElement>("/api/tailscale")),
+        ("GET /api/screen", () => g.GetAsync<JsonElement>("/api/screen/info")),
+    };
+    var notDenied = new List<string>();
+    foreach (var (nome, f) in denied) { int c = await Code(f); if (c != 403) notDenied.Add($"{nome}={c}"); }
+    Check(notDenied.Count == 0, "visita: tudo que não é ver ou trocar o perfil dá 403" + (notDenied.Count > 0 ? " (falhou: " + string.Join(", ", notDenied) + ")" : ""));
+
+    // WebSocket da visita: ver e trocar o perfil sim, pausar não
+    using (var ws = new ClientWebSocket())
+    {
+        await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{port}/ws?token={Uri.EscapeDataString(gtoken)}"), CancellationToken.None);
+        await ws.SendAsync(Encoding.UTF8.GetBytes("{\"type\":\"setPause\",\"paused\":true}"), WebSocketMessageType.Text, true, CancellationToken.None);
+        bool refused = false;
+        var buf = new byte[65536];
+        using var cts = new CancellationTokenSource(3000);
+        try
+        {
+            while (!refused)
+            {
+                var r = await ws.ReceiveAsync(buf, cts.Token);
+                string m = Encoding.UTF8.GetString(buf, 0, r.Count);
+                if (m.Contains("\"error\"") && m.Contains("Acesso de visita")) refused = true;
+            }
+        }
+        catch { }
+        Check(refused, "visita: WebSocket recusa pausar (só ver e trocar o perfil)");
+        try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
+    }
+
+    // Revogar com 1 toque: o token para de valer na hora
+    var after = await phone.DeleteAsync<JsonElement>("/api/guests/" + gid);
+    Check(after.GetProperty("guests").GetArrayLength() == 0, "visita: revogar tira da lista");
+    Check(await Code(() => g.GetStatusAsync()) == 401, "visita: depois de revogada, o token dá 401");
+    Check(await Code(() => phone.DeleteAsync<JsonElement>("/api/guests/" + gid)) == 404, "visita: revogar de novo -> 404");
+
+    // Vencer sozinha (6 s no teste)
+    var g2c = await phone.PostAsync<JsonElement>("/api/guests", new { hours = 4 });
+    var g2 = new ApiClient("127.0.0.1", port, g2c.GetProperty("token").GetString()!);
+    Check(await Code(() => g2.GetStatusAsync()) == 200, "visita: antes de vencer funciona");
+    await Task.Delay(7500);
+    string? expiredMsg = null;
+    try { await g2.GetStatusAsync(); } catch (ApiException e) { expiredMsg = e.Message; Check((int)e.Status == 401, "visita: vencida -> 401"); }
+    Check(expiredMsg != null && expiredMsg.Contains("visita"), "visita: vencida diz que o acesso de visita acabou");
+    Check((await phone.GetAsync<JsonElement>("/api/guests")).GetProperty("guests").GetArrayLength() == 0, "visita: vencida some da lista");
+    // Revogar todas
+    await phone.PostAsync<JsonElement>("/api/guests", new { hours = 1 });
+    await phone.PostAsync<JsonElement>("/api/guests", new { hours = 24 });
+    var none = await phone.DeleteAsync<JsonElement>("/api/guests");
+    Check(none.GetProperty("guests").GetArrayLength() == 0, "visita: DELETE /api/guests revoga todas");
+    var tlVisita = await phone.GetAsync<JsonElement>("/api/timeline?limit=50");
+    Check(tlVisita.GetRawText().Contains("Acesso de visita criado"), "visita: criar e revogar vão para a linha do tempo");
+}
+
 // ---------- Luzes RGB (OpenRGB) ----------
 var rgb = await phone.GetAsync<RgbStateDto>("/api/rgb");
 Check(rgb.Effects.Count == 6 && rgb.Presets.Count >= 8 && rgb.TempSources.Count == 3 && !rgb.Effects.Any(e => e.Name.Contains("Arco")), "celular: RGB (efeitos, cores prontas)");

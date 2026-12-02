@@ -56,7 +56,7 @@ public sealed partial class RemoteServer
             if (!PowerControl.Actions.Contains(action))
                 throw Bad("\"action\" precisa ser sleep, lock, restart, shutdown ou cancel.");
             await OnUi(() => { _host.Power.Request(action); return 0; });
-            Audit(ctx, PowerTitle(action), action == "cancel" ? null : "O PC mostra um aviso de 30 s antes.", action is "restart" or "shutdown" ? 2 : action == "cancel" ? 0 : 1);
+            Audit(ctx, PowerTitle(action), action == "cancel" ? null : action is "restart" or "shutdown" && _cfg.Power.SkipTimer ? "Sem aviso de 30 s (opção ligada): roda em 2 s." : "O PC mostra um aviso de 30 s antes.", action is "restart" or "shutdown" ? 2 : action == "cancel" ? 0 : 1);
             return Accepted(await PowerJson(ctx));
         }));
         app.MapPost("/api/power/schedule", (HttpRequest req) => Api(async () =>

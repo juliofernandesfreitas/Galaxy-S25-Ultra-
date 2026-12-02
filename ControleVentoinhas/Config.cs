@@ -253,6 +253,10 @@ public class RemoteDevice
     public string? LastIp { get; set; }
     /// <summary>Último acesso veio pelo Tailscale (fora de casa).</summary>
     public bool LastAway { get; set; }
+    /// <summary>Acesso de visita (3.27): token temporário só para ver e trocar o perfil. Não é um celular pareado.</summary>
+    public bool Guest { get; set; }
+    /// <summary>Quando a visita acaba (só para Guest). Depois disso o token deixa de valer.</summary>
+    public DateTime? ExpiresAt { get; set; }
 }
 
 public class AppConfig
@@ -327,6 +331,8 @@ public class AppConfig
     public bool RemoteEnabled { get; set; }
     public int RemotePort { get; set; } = 5577;
     public List<RemoteDevice> RemoteDevices { get; set; } = new();
+    /// <summary>Celulares e relógios pareados (sem as visitas).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IEnumerable<RemoteDevice> PairedDevices => RemoteDevices.Where(d => !d.Guest);
     /// <summary>
     /// Identidade fixa deste sistema para o celular (criada uma vez). Windows e Linux no mesmo PC têm o mesmo
     /// endereço e a mesma porta, mas identidades diferentes: o celular guarda um pareamento para cada um.
@@ -432,6 +438,8 @@ public class AppConfig
         RemotePort = Math.Clamp(RemotePort, 1024, 65534);
         RemoteDevices ??= new();
         RemoteDevices.RemoveAll(d => d == null || string.IsNullOrEmpty(d.TokenHash));
+        // Visitas vencidas (ou sem validade) não sobrevivem ao reinício
+        RemoteDevices.RemoveAll(d => d.Guest && (d.ExpiresAt is not DateTime ex || ex <= DateTime.Now));
         foreach (var d in RemoteDevices)
             if (string.IsNullOrEmpty(d.Id) || d.Id.Length > 40 || !d.Id.All(char.IsAsciiLetterOrDigit))
                 d.Id = d.TokenHash.Length >= 12 ? d.TokenHash[..12].ToLowerInvariant() : Guid.NewGuid().ToString("N")[..12];
