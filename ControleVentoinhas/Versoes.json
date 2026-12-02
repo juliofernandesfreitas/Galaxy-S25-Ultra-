@@ -455,6 +455,19 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.10.0",
+          "data": "2026-12-02",
+          "titulo": "Aba Perfis e bloco mais limpo",
+          "novo": [
+            "Aba Perfis (segunda tela): um botão largo para cada perfil do PC (BIOS (auto), Silencioso, Equilibrado, Desempenho, Jogo), com o ativo destacado por borda viva e fundo suave. A lista rola com o dedo e com a coroa.",
+            "Seletor de duração com ícones desenhados: Permanente, 15, 30 e 60 min. Passado o prazo, o relógio devolve o perfil de antes (a conferência é feita pelo relógio, então pode levar até cerca de 1 min)."
+          ],
+          "mudou": [
+            "Bloco: saíram os botões Perfil e 30 min (e o caractere quebrado antes do 30 min). Fica o nome do PC, CPU/GPU e o perfil ativo, discreto. Com desligamento marcado, o bloco ainda mostra +15 e Cancelar.",
+            "O Diagnóstico continua sendo a última aba."
+          ]
+        },
+        {
           "v": "1.9.1",
           "data": "2026-12-02",
           "titulo": "Aba de diagnóstico e Tailscale pelo 4G corrigido",

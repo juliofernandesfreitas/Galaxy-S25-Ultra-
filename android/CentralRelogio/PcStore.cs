@@ -321,6 +321,46 @@ static class PcStore
         await link.PostAsync(path, body);
     }
 
+    // ---------- Perfil por tempo (aba Perfis) ----------
+
+    /// <summary>Marca a volta ao perfil de antes depois de `minutes`. Se já havia uma volta marcada, mantém o perfil original.</summary>
+    public static void SetProfileTimer(Context ctx, string prevName, string newName, int minutes)
+    {
+        var p = P(ctx);
+        string prev = p.GetString("pt_prev", null) ?? prevName;
+        if (prev == newName) { ClearProfileTimer(ctx); return; }
+        p.Edit()!.PutString("pt_prev", prev)!.PutLong("pt_at", Java.Lang.JavaSystem.CurrentTimeMillis() + minutes * 60_000L)!.Apply();
+    }
+
+    public static void ClearProfileTimer(Context ctx) => P(ctx).Edit()!.Remove("pt_prev")!.Remove("pt_at")!.Apply();
+
+    static int _reverting;
+
+    /// <summary>Se a hora de voltar ao perfil de antes chegou, volta (BIOS (auto) = pausa o controle do programa). Chamado a cada leitura.</summary>
+    public static async Task RevertProfileIfDueAsync(Context ctx)
+    {
+        var p = P(ctx);
+        long at = p.GetLong("pt_at", 0);
+        string? prev = p.GetString("pt_prev", null);
+        if (at == 0 || prev == null || Java.Lang.JavaSystem.CurrentTimeMillis() < at) return;
+        if (Interlocked.Exchange(ref _reverting, 1) == 1) return;
+        try
+        {
+            if (Link(ctx) is not { } link) return;
+            if (prev.StartsWith("BIOS", StringComparison.OrdinalIgnoreCase)) await link.PostAsync("/api/pause", new { paused = true });
+            else
+            {
+                if (Load(ctx).Paused) await link.PostAsync("/api/pause", new { paused = false });
+                await link.PostAsync("/api/profile", new { name = prev });
+            }
+            ClearProfileTimer(ctx);
+            await RefreshAsync(ctx, 5000);
+            NotifyViews(ctx, force: true);
+        }
+        catch { }
+        finally { Interlocked.Exchange(ref _reverting, 0); }
+    }
+
     /// <summary>Próximo perfil de ventoinha (pula o da BIOS), como a coroa e o bloco pedem.</summary>
     public static async Task NextProfileAsync(Context ctx)
     {

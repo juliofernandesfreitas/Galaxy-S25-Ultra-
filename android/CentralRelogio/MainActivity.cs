@@ -24,6 +24,7 @@ public class MainActivity : Activity
     readonly Handler _ui = new(Looper.MainLooper!);
     readonly HudState _st = new();
     PagerLayout? _pager;
+    PerfisPage? _perfis;
     readonly List<AView> _pages = new();
     ScrollView? _scroll;
     LinearLayout? _col;
@@ -51,6 +52,9 @@ public class MainActivity : Activity
         _st.ToggleClean = ToggleClean;
         _st.Setting = Setting;
         _st.Test = RunTest;
+        _st.PickProfile = idx => { _st.Focus = idx; _st.PreviewUntil = HudState.Now + 4000; Redraw(); ApplyProfile(idx, timed: true); };
+        _st.PickDuration = d => { _prefs.Edit()!.PutInt("dur", d)!.Apply(); SyncState(); Redraw(); };
+        _st.KeepProfile = () => { PcStore.ClearProfileTimer(this); SyncState(); Flash("Fica neste perfil", Pal.Good, 2500); };
         if (!Ready) ShowPair(); else ShowMain();
     }
 
@@ -107,7 +111,7 @@ public class MainActivity : Activity
         var root = new FrameLayout(this);
         root.SetBackgroundColor(Pal.Black);
         _pager = new PagerLayout(this) { Dismiss = Finish };
-        var pages = new RoundPage[] { new TelemetryPage(this, _st), new PowerPage(this, _st), new SettingsPage(this, _st), new DiagPage(this, _st) };
+        var pages = new RoundPage[] { new TelemetryPage(this, _st), _perfis = new PerfisPage(this, _st), new PowerPage(this, _st), new SettingsPage(this, _st), new DiagPage(this, _st) };
         foreach (var p in pages) { _pager.Add(p); _pages.Add(p); }
         root.AddView(_pager, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         // Foco ativo no pager: o giro da coroa sempre tem para onde ir.
@@ -131,6 +135,9 @@ public class MainActivity : Activity
         _st.Clean = _prefs.GetBoolean("clean", false);
         _st.Alerts = MonitorService.Enabled(this);
         _st.Mode = PcStore.Mode(this);
+        _st.Duration = _prefs.GetInt("dur", 0);
+        _st.TimerPrev = _prefs.GetString("pt_prev", null);
+        _st.TimerAt = _prefs.GetLong("pt_at", 0);
         _st.HasDirect = PcStore.HasDirect(this);
     }
 
@@ -192,6 +199,7 @@ public class MainActivity : Activity
                     _prefs.Edit()!.PutString("mac", mac)!.PutString("bcast", p.Broadcast)!.Apply();
                 PcStore.Save(this, s);
                 PcStore.NotifyViews(this);
+                _ = PcStore.RevertProfileIfDueAsync(this);
                 if (s != null)
                 {
                     if (!string.IsNullOrEmpty(s.Name)) _prefs.Edit()!.PutString("name", s.Name)!.Apply();
@@ -228,11 +236,12 @@ public class MainActivity : Activity
         _ui.PostDelayed(Redraw, 4100);
     }
 
-    void ApplyProfile(int idx)
+    void ApplyProfile(int idx, bool timed = false)
     {
         if (Link is not { } link || idx < 0 || idx >= _st.Names.Count) return;
         string name = _st.Names[idx];
         bool wasPaused = _st.S.Paused;
+        string prevName = _st.Names[Math.Clamp(_st.Current, 0, _st.Names.Count - 1)];
         Task.Run(async () =>
         {
             try
@@ -248,8 +257,11 @@ public class MainActivity : Activity
                 {
                     PcStore.Save(this, s);
                     _st.PreviewUntil = 0;
+                    // Pela aba Perfis com duração: volta ao perfil de antes quando o tempo acabar. Qualquer outra troca é permanente.
+                    if (timed && _st.Duration > 0) PcStore.SetProfileTimer(this, prevName, name, _st.Duration);
+                    else PcStore.ClearProfileTimer(this);
                     SyncState();
-                    Flash(name, Pal.Good, 2500);
+                    Flash(timed && _st.Duration > 0 ? $"{name} por {_st.Duration} min" : name, Pal.Good, 2500);
                     Buzz();
                     PcStore.NotifyViews(this, force: true);
                 });
@@ -273,7 +285,12 @@ public class MainActivity : Activity
     {
         if (ev != null && ev.Action == MotionEventActions.Scroll && _pager != null && ev.GetAxisValue(Axis.Scroll) != 0f)
         {
-            if (_pager.Index == 0 || _st.Clean)
+            if (_pager.Index == 1 && _perfis != null)
+            {
+                // Aba Perfis: a coroa rola a lista (horário = para baixo).
+                _perfis.CrownScroll(-ev.GetAxisValue(Axis.Scroll));
+            }
+            else if (_pager.Index == 0 || _st.Clean)
             {
                 float v = -ev.GetAxisValue(Axis.Scroll); // o eixo vem negativo no sentido horário
                 long now = SystemClock.ElapsedRealtime();

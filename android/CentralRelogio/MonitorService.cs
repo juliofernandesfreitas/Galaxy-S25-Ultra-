@@ -110,6 +110,7 @@ public class MonitorService : Service
                     if (unauth) { StopSelf(); return; }
                     if (s != null) Check(s);
                     OfflineWatch(s != null);
+                    await PcStore.RevertProfileIfDueAsync(this);
                 }
                 catch { }
                 var pm = (PowerManager?)GetSystemService(PowerService);
