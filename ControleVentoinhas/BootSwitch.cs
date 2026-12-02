@@ -115,16 +115,24 @@ public static partial class BootSwitch
 
         BootEntry? found = null;
         bool ambiguous = false;
+        string names = "";
         foreach (var word in win ? new[] { "debian", "grub", "linux" } : new[] { "windows boot manager", "windows" })
         {
             var hits = pick.Where(e => Is(e, word)).ToList();
             if (hits.Count == 1) { found = hits[0]; break; }
-            if (hits.Count > 1) { ambiguous = true; break; }
+            if (hits.Count > 1)
+            {
+                // Desempate: só uma com o nome exatamente igual à palavra ("debian" x "Debian GNU/Linux")
+                var exact = hits.Where(e => e.Name.Trim().Equals(word, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (exact.Count == 1) { found = exact[0]; break; }
+                ambiguous = true; names = string.Join(", ", hits.Select(e => $"\"{e.Name}\""));
+                break;
+            }
         }
         if (found != null)
             return new BootState(os, target, TargetName(win, found), true, null, found, true, pick, bitlocker);
         return new BootState(os, target, label, false, ambiguous
-            ? $"Achei mais de uma entrada que pode ser o {label}. Escolha a certa em Configurações."
+            ? $"Achei mais de uma entrada que pode ser o {label} ({names}). Escolha a certa em Configurações do PC."
             : $"Não achei a entrada do {label} no firmware. Escolha uma em Configurações.", null, true, pick, bitlocker);
     }
 

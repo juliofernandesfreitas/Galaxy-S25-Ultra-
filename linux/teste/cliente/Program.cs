@@ -170,8 +170,13 @@ foreach (var (nome, txt) in new[] { ("inglês", bcdEn), ("português", bcdPt) })
     var stw = ControleVentoinhas.BootSwitch.Build("windows", ents, null, "on", null);
     Check(stw.Available && stw.Entry!.Name == "debian" && stw.TargetLabel == "Debian" && stw.BitLocker == "on", $"boot: Windows acha o Debian sozinho ({nome})");
 }
-var dois = ControleVentoinhas.BootSwitch.Build("windows", new() { new("{11111111-2222-3333-4444-555555555555}", "debian"), new("{22222222-2222-3333-4444-555555555555}", "Debian GNU/Linux") }, null, null, null);
+var dois = ControleVentoinhas.BootSwitch.Build("windows", new() { new("{11111111-2222-3333-4444-555555555555}", "Debian 13"), new("{22222222-2222-3333-4444-555555555555}", "Debian GNU/Linux") }, null, null, null);
 Check(!dois.Available && dois.Reason!.Contains("mais de uma"), "boot: duas entradas Debian no Windows -> pede a escolha");
+Check(dois.Reason!.Contains("\"Debian 13\"") && dois.Reason.Contains("Debian GNU/Linux"), "boot: o aviso mostra os nomes das entradas parecidas");
+var desempate = ControleVentoinhas.BootSwitch.Build("windows", new() { new("{11111111-2222-3333-4444-555555555555}", "debian"), new("{22222222-2222-3333-4444-555555555555}", "UEFI: Debian GNU/Linux sda") }, null, null, null);
+Check(desempate.Available && desempate.Entry!.Id.StartsWith("{1111"), "boot: desempata pela entrada de nome exatamente igual a debian");
+var doisIguais = ControleVentoinhas.BootSwitch.Build("windows", new() { new("{11111111-2222-3333-4444-555555555555}", "debian"), new("{22222222-2222-3333-4444-555555555555}", "debian") }, null, null, null);
+Check(!doisIguais.Available, "boot: duas entradas com o mesmo nome continuam pedindo a escolha");
 Check(ControleVentoinhas.BootSwitch.Build("windows", new(), null, null, "erro").Available == false, "boot: sem firmware UEFI -> indisponível com o motivo");
 Check(ControleVentoinhas.BootSwitch.ValidId("{11111111-2222-3333-4444-555555555555}") && ControleVentoinhas.BootSwitch.ValidId("0003") && !ControleVentoinhas.BootSwitch.ValidId("0003; rm -rf /") && !ControleVentoinhas.BootSwitch.ValidId("{x}"),
     "boot: só aceita id em GUID ou 4 hex (nada vai solto para a linha de comando)");
