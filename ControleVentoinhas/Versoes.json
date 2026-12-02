@@ -7,6 +7,12 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.27.1", "data": "2026-12-02", "titulo": "Aba Versões do Windows",
+          "corrigido": [
+            "A aba Versões do programa no Windows ficava sem o histórico (\"Não consegui ler o histórico\"): a lista não ia dentro do programa. Agora vai, e continua se atualizando pela internet."
+          ]
+        },
+        {
           "v": "3.27.0", "data": "2026-12-02", "titulo": "Energia sem aviso, antes do login, visita e Tailscale",
           "novo": [
             "Opção \"Desligar e reiniciar na hora, sem o aviso de 30 s\": Desligar, Reiniciar e Reiniciar no outro sistema rodam 2 s depois da confirmação do celular, do relógio ou do PC. O desligamento agendado e o timer continuam avisando.",
