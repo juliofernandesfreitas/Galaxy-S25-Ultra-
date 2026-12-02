@@ -78,6 +78,23 @@ public class MainActivity : Activity
         _resumed = true;
         _pager?.RequestFocus();
         if (Ready && _pager != null) { Poll(++_gen); Tick(++_tick); MonitorService.Sync(this); }
+        GoFromIntent();
+    }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        Intent = intent;
+        GoFromIntent();
+    }
+
+    /// <summary>Quem abre o app pode pedir uma tela (extra "go"): a atividade em andamento do mostrador abre na Energia, onde dá para cancelar.</summary>
+    void GoFromIntent()
+    {
+        int g = Intent?.GetIntExtra("go", -1) ?? -1;
+        if (g < 0 || _pager == null || g >= _pager.Count) return;
+        Intent?.RemoveExtra("go");
+        _pager.GoTo(g, false);
     }
 
     protected override void OnPause()
@@ -141,6 +158,9 @@ public class MainActivity : Activity
         _st.HasDirect = PcStore.HasDirect(this);
         _st.Boot = BootSwitch.Load(this);
         _st.Switching = BootSwitch.Pending(this);
+        _st.Waking = BootSwitch.Waking(this);
+        _st.SkipTimer = PcStore.SkipTimer(this);
+        _st.WristLock = Wrist.Enabled(this);
     }
 
     void Redraw() { foreach (var p in _pages) p.Invalidate(); }
@@ -203,6 +223,7 @@ public class MainActivity : Activity
                     }
                     Flash("Pareie de novo no celular", Pal.Bad, 6000);
                 }
+                if (p?.Schedule is { } sch) _prefs.Edit()!.PutBoolean("skip_timer", sch.SkipTimer)!.Apply();
                 if (p?.Mac is { Length: > 0 } mac)
                     _prefs.Edit()!.PutString("mac", mac)!.PutString("bcast", p.Broadcast)!.Apply();
                 PcStore.Save(this, s);
@@ -210,6 +231,7 @@ public class MainActivity : Activity
                 _ = PcStore.RevertProfileIfDueAsync(this);
                 if (s != null)
                 {
+                    if (BootSwitch.WakeArrived(this, s.Name, s.Os) is { } woke) { Flash(woke, Pal.Good, 6000); Buzz(); }
                     if (BootSwitch.ArrivedAt(this, s.Os) is { } where) { Flash($"{s.Name} voltou no {where}", Pal.Good, 6000); Buzz(); }
                     else if (BootSwitch.CheckCanceled(this, s)) Flash("Reinício cancelado", Pal.Warn, 4000);
                 }
@@ -333,10 +355,12 @@ public class MainActivity : Activity
         {
             try
             {
+                // Comando crítico só com o relógio no pulso (chave "Só no pulso", em Ajustes).
+                if (Wrist.Critical(action) && !await Wrist.OnWristAsync(this)) { _ui.Post(() => Flash(Wrist.Refused, Pal.Warn, 4000)); return; }
                 string msg;
                 switch (action)
                 {
-                    case "wake": await link.WakeAsync(); msg = "Pedido enviado"; break;
+                    case "wake": await link.WakeAsync(); BootSwitch.WakeStart(this); msg = $"Ligando {_st.S.Name}…"; break;
                     case "t15" or "t30" or "t60": await PcStore.ShutdownAsync(this, action); msg = $"Desliga em {(action == "t60" ? "1 h" : action[1..] + " min")}"; break;
                     case "cancel": await PcStore.ShutdownAsync(this, "cancel"); BootSwitch.End(this); msg = "Cancelado"; break;
                     case "bootswitch":
@@ -347,10 +371,11 @@ public class MainActivity : Activity
                     default:
                         await link.PostAsync("/api/power", new { action });
                         _prefs.Edit()!.PutLong("sd_seen", Java.Lang.JavaSystem.CurrentTimeMillis())!.Apply(); // desligar de propósito não gera o alerta de "fora de alcance"
-                        msg = action switch { "shutdown" => "Desliga em 30 s", "restart" => "Reinicia em 30 s", _ => "PC suspenso" };
+                        bool now = PcStore.SkipTimer(this); // sem o aviso de 30 s: o PC age em 2 s
+                        msg = action switch { "shutdown" => now ? "Desligando…" : "Desliga em 30 s", "restart" => now ? "Reiniciando…" : "Reinicia em 30 s", _ => "PC suspenso" };
                         break;
                 }
-                _ui.Post(() => { SyncState(); Flash(msg, Pal.Good, action == "bootswitch" ? 6000 : 3500); Buzz(); Poll(++_gen); });
+                _ui.Post(() => { SyncState(); Flash(msg, Pal.Good, action == "bootswitch" ? 6000 : 3500); Buzz(); Poll(++_gen); MonitorService.Nudge(); });
             }
             catch (Exception ex) { _ui.Post(() => Flash("Não deu: " + Short(ex.Message), Pal.Bad, 5000)); }
         });
@@ -410,6 +435,18 @@ public class MainActivity : Activity
                 Pal.Next(this);
                 PcStore.NotifyViews(this, force: true);
                 break;
+            case "wrist":
+                _prefs.Edit()!.PutBoolean(Wrist.Pref, !Wrist.Enabled(this))!.Apply();
+                break;
+            case "skip":
+                bool want = !PcStore.SkipTimer(this);
+                Flash(want ? "Sem aviso de 30 s…" : "Aviso de 30 s volta…", Pal.Sub, 4000);
+                Task.Run(async () =>
+                {
+                    try { await PcStore.SetSkipTimerAsync(this, want); _ui.Post(() => { SyncState(); Flash(want ? "Ações sem aviso de 30 s" : "Aviso de 30 s ligado", want ? Pal.Warn : Pal.Good, 3500); Buzz(); }); }
+                    catch (Exception ex) { _ui.Post(() => Flash("Não deu: " + Short(ex.Message), Pal.Bad, 5000)); }
+                });
+                return;
             case "parear":
                 _prefs.Edit()!.Remove("token")!.Apply();
                 ShowPair();

@@ -2,6 +2,8 @@ using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using Android.OS;
+using AndroidX.Core.App;
+using AndroidX.Wear.Ongoing;
 using ControleVentoinhasMobile.Services;
 
 namespace CentralRelogio;
@@ -21,13 +23,19 @@ public class MonitorService : Service
 {
     public const string PrefOn = "monitor_on";
     const string ChOngoing = "monitor", ChAlert = "alerta", ChNotice = "avisos";
-    const int IdOngoing = 1, IdAlert = 2, IdShutdown = 3, IdOffline = 4, IdNoticeBase = 100;
+    const int IdOngoing = 1, IdAlert = 2, IdShutdown = 3, IdOffline = 4, IdOp = 5, IdNoticeBase = 100;
+    const string ChOp = "atividade";
     const string ActionCancel = "com.juliofreitas.controleventoinhas.relogio.CANCELAR";
 
     CancellationTokenSource? _cts;
     bool _lastAlert, _offlineAlerted;
-    string? _lastShutdownKey;
+    string? _lastShutdownKey, _opKey;
     int _noticeSlot;
+
+    static volatile TaskCompletionSource _nudge = new();
+
+    /// <summary>Acorda o laço agora (um comando acabou de sair): o aviso de 30 s e a atividade no mostrador não podem esperar 30 s.</summary>
+    public static void Nudge() { var t = _nudge; _nudge = new TaskCompletionSource(); t.TrySetResult(); }
 
     public static bool Enabled(Context ctx) => PcStore.P(ctx).GetBoolean(PrefOn, true);
 
@@ -72,7 +80,8 @@ public class MonitorService : Service
                 try
                 {
                     await PcStore.ShutdownAsync(this, "cancel");
-                    Nm(this).Cancel(IdShutdown);
+                    BootSwitch.End(this);
+                    Nm(this).Cancel(IdShutdown); Nm(this).Cancel(IdOp); _opKey = null;
                     Vibrate(this, new long[] { 0, 60 });
                     await PcStore.RefreshAsync(this);
                 }
@@ -108,14 +117,19 @@ public class MonitorService : Service
                 {
                     var (s, unauth) = await PcStore.RefreshAsync(this, 8000);
                     if (unauth && !BootSwitch.Active(this)) { StopSelf(); return; }
-                    if (s != null) { BootSwitch.ArrivedAt(this, s.Os); Check(s); }
+                    if (s != null) { BootSwitch.ArrivedAt(this, s.Os); BootSwitch.WakeArrived(this, s.Name, s.Os); Check(s); }
                     OfflineWatch(s != null);
+                    Operation();
                     await PcStore.RevertProfileIfDueAsync(this);
                 }
                 catch { }
                 var pm = (PowerManager?)GetSystemService(PowerService);
                 bool screenOn = pm?.IsInteractive ?? true;
-                try { await Task.Delay(screenOn ? 30_000 : 60_000, ct); } catch { return; }
+                // Com um aviso de 30 s contando, olha a cada 4 s; esperando o PC ligar ou trocar de sistema, a cada 8 s.
+                var now = PcStore.Load(this);
+                int wait = now.ShutdownKind == "pending" ? 4_000 : BootSwitch.Active(this) || BootSwitch.Waking(this) ? 8_000
+                    : now.ShutdownKind == "timer" ? 20_000 : screenOn ? 30_000 : 60_000;
+                try { await Task.WhenAny(Task.Delay(wait, ct), _nudge.Task); ct.ThrowIfCancellationRequested(); } catch (System.OperationCanceledException) { return; }
             }
         }
         finally { }
@@ -202,6 +216,61 @@ public class MonitorService : Service
         }
     }
 
+    /// <summary>
+    /// Atividade em andamento (Ongoing Activity) no mostrador, enquanto algo acontece no PC: contagem do desligamento ou do
+    /// reinício (com o relógio da contagem), "Reiniciando no Debian 13…" e "Ligando FREITAS04…". Um toque abre o app na tela
+    /// Energia, onde dá para cancelar; a notificação também traz o botão Cancelar. Some sozinha quando a operação termina.
+    /// </summary>
+    void Operation()
+    {
+        var nm = Nm(this);
+        var s = PcStore.Load(this);
+        string? text = null;
+        long until = 0;
+        bool cancel = false;
+        if (s.Online && s.ShutdownKind is "pending" or "timer" && s.ShutdownUntil > Java.Lang.JavaSystem.CurrentTimeMillis())
+        {
+            until = s.ShutdownUntil;
+            cancel = true;
+            var sw = BootSwitch.Pending(this);
+            text = s.ShutdownAction == "restart" ? (sw is { } w ? $"Reinicia no {BootSwitch.Show(w.Label)} em #t#" : "Reinicia em #t#") : "Desliga em #t#";
+        }
+        else if (BootSwitch.Pending(this) is { } p) text = $"Reiniciando no {BootSwitch.Show(p.Label)}…";
+        else if (BootSwitch.Waking(this) && !s.Online) text = $"Ligando {s.Name}…";
+
+        if (text == null) { if (_opKey != null) { nm.Cancel(IdOp); _opKey = null; } return; }
+        string key = text + "|" + until / 1000;
+        if (key == _opKey) return;
+        _opKey = key;
+        try
+        {
+            var open = new Intent(this, typeof(MainActivity)).AddFlags(ActivityFlags.NewTask | ActivityFlags.SingleTop).PutExtra("go", 2);
+            var touch = PendingIntent.GetActivity(this, 2, open, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent)!;
+            var b = new NotificationCompat.Builder(this, ChOp)
+                .SetSmallIcon(Resource.Mipmap.icone)!
+                .SetContentTitle(text.Replace(" #t#", "").Replace("#t#", ""))!
+                .SetCategory(NotificationCompat.CategoryProgress)!
+                .SetOngoing(true)!
+                .SetOnlyAlertOnce(true)!
+                .SetContentIntent(touch)!;
+            if (cancel)
+            {
+                var ci = new Intent(this, typeof(MonitorService)).SetAction(ActionCancel);
+                b.AddAction(0, "Cancelar", PendingIntent.GetForegroundService(this, 1, ci, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent));
+            }
+            var st = new Status.Builder().AddTemplate(text)!;
+            if (until > 0) st.AddPart("t", new Status.TimerPart(until));
+            new OngoingActivity.Builder(this, IdOp, b)
+                .SetStaticIcon(Resource.Mipmap.icone)!
+                .SetTouchIntent(touch)!
+                .SetStatus(st.Build()!)!
+                .Build()!
+                .Apply(this);
+            nm.Notify(IdOp, b.Build());
+        }
+        catch { /* sem a biblioteca ou o sistema recusou: o resto do aviso (notificação do desligamento) continua */ }
+    }
+
     Notification.Builder Note(string channel, string title, string text) =>
         new Notification.Builder(this, channel)
             .SetSmallIcon(Resource.Mipmap.icone)
@@ -221,6 +290,7 @@ public class MonitorService : Service
         var a = new NotificationChannel(ChAlert, "Alertas do PC", NotificationImportance.High);
         a.EnableVibration(false); // a vibração é nossa, com o padrão de cada aviso
         nm.CreateNotificationChannel(a);
+        nm.CreateNotificationChannel(new NotificationChannel(ChOp, "Atividade no PC", NotificationImportance.Low));
         var n = new NotificationChannel(ChNotice, "Avisos do PC", NotificationImportance.Default);
         n.EnableVibration(false);
         nm.CreateNotificationChannel(n);

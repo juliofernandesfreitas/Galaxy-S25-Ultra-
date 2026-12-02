@@ -125,6 +125,8 @@ sealed class HudState
     /// <summary>Reiniciar no outro sistema: o que o PC disse e o pedido em andamento (sistema e nome), se houver.</summary>
     public BootInfo Boot = BootInfo.None;
     public (string Target, string Label)? Switching;
+    /// <summary>Ligando o PC pelo Wake-on-LAN (espera ele responder); sem aviso de 30 s; trava do pulso.</summary>
+    public bool Waking, SkipTimer, WristLock = true;
     public string? Armed;
     public long ArmedUntil;
     public string? Msg;

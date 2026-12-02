@@ -20,7 +20,7 @@ sealed class PowerPage(Context ctx, HudState st) : RoundPage(ctx, st)
 
     static readonly Btn[] Main =
     {
-        new("wake", "Ligar", "ligar o PC", false),
+        new("wake", "Ligar", "ligar o PC", true),
         new("sleep", "Suspender", "suspender", true),
         new("restart", "Reiniciar", "reiniciar", true),
         new("shutdown", "Desligar", "desligar", true),
@@ -237,6 +237,7 @@ sealed class PowerPage(Context ctx, HudState st) : RoundPage(ctx, st)
         if (armed != null) { line = "Toque de novo para " + armed.Ask; col = Pal.Warn; }
         else if (St.ArmedNow("bootswitch")) { line = "Toque de novo para " + St.Boot.Button.ToLowerInvariant(); col = Pal.Warn; }
         else if (St.FlashNow is { } flash) { line = flash; col = St.MsgColor; }
+        else if (St.Waking && !s.Online) { line = $"Ligando {s.Name}…"; col = Pal.Accent; }
         else if (St.Switching is { } sw) { line = $"Reiniciando {s.Name} no {BootSwitch.Show(sw.Label)}…"; col = Pal.Accent; }
         else if (!s.Online) { line = s.Name + " · Offline"; col = Pal.Bad; }
         else { line = s.Name + " · Online"; col = Pal.Good; }
