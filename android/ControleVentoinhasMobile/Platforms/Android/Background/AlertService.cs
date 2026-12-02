@@ -76,10 +76,17 @@ public class AlertService : Service
                 s.Perf?.PcPowerW is { } w ? $"{w:0} W" : null,
                 s.Recording != null ? "● gravando" : null,
             }.Where(x => x != null)));
+        // Desligamento nas próximas 2 horas: contagem regressiva na notificação fixa
+        DateTime? end = null;
+        if (live.State == LinkState.Online && s?.Shutdown is { SecondsLeft: int left } sd && left <= 2 * 3600)
+        {
+            end = DateTime.Now.AddSeconds(left);
+            text = (sd.Kind == "pending" ? (sd.Action == "restart" ? "Reinicia" : "Desliga") + " em instantes" : $"Desliga às {end:HH:mm}") + (text.Length > 0 ? " · " + text : "");
+        }
         try
         {
             var nm = (NotificationManager)GetSystemService(NotificationService)!;
-            nm.Notify(Notifications.MonitorId, Notifications.Monitor(this, title, text, live: ConnectionStore.PersistentTemps && text0 == null));
+            nm.Notify(Notifications.MonitorId, Notifications.Monitor(this, title, text, live: ConnectionStore.PersistentTemps && text0 == null, countdownTo: end));
         }
         catch { }
     }

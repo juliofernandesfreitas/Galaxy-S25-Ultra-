@@ -23,6 +23,7 @@ public sealed class MorePage : LivePage
             ("✣", "Montagem", "Onde pôr cada ventoinha", Ui.Good, "montagem"),
             ("📈", "Gráficos", "Temperaturas e rotação ao vivo", Ui.Blue, "graficos"),
             ("⏱", "Linha do tempo", "Quedas de FPS, calor e travamentos", Ui.Yellow, "linha"),
+            ("♥", "Saúde", "Barulho, antes e depois, desgaste", Ui.Danger, "saude"),
             ("●", "Sessões", "Gravações de jogo, datalog e PDF", Ui.Good, "sessoes"),
             ("⚡", "Overclock", "Placa de vídeo, teste de estabilidade", Ui.Orange, "overclock"),
             ("🎮", "Modo jogo", "FPS e medidores em tela cheia", Ui.Warn, "jogo"),
@@ -37,7 +38,9 @@ public sealed class MorePage : LivePage
             ("⏼", "Ligar e desligar", "Suspender, desligar, ligar pela rede", Ui.Danger, "ligar"),
             ("🖥", "PCs pareados", "Trocar de PC sem parear de novo", Ui.Slate, "pcs"),
             ("🌐", "Fora de casa", "Pelos dados móveis, com o Tailscale", Ui.Teal, "fora"),
+            ("👥", "Visitas", "QR temporário só para ver o PC", Ui.Blue, "visitas"),
             ("⚙", "Configurações", "Segurança, avisos, celular, sobre", Ui.Slate, "config"),
+            ("🏷", "Versões", "Tudo o que mudou em cada versão", Ui.Teal, "versoes"),
         };
         for (int i = 0; i < tiles.Length; i++)
         {

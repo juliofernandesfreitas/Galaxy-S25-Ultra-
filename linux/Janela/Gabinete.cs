@@ -145,6 +145,14 @@ sealed class SkiaHudCanvas : IHudCanvas
         }
     }
 
+    public float MeasureText(string s, float size, HudFont font)
+    {
+        if (string.IsNullOrEmpty(s)) return 0;
+        _text.Typeface = Font(font);
+        _text.TextSize = size * (font is HudFont.Title or HudFont.Body ? 1.12f : 1f);
+        return _text.MeasureText(s);
+    }
+
     // ---- Caminhos rápidos do gabinete 3D (centenas de peças por quadro, sem criar arrays) ----
 
     public float PixelScale => K;

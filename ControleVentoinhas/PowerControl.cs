@@ -33,6 +33,34 @@ public sealed class PowerControl : IDisposable
     public bool AfterIdleNetwork { get; private set; }
     /// <summary>Download agora (KB/s), medido só com "desligar quando terminar o download" ligado.</summary>
     public double? DownKBps { get; private set; }
+    /// <summary>Timer "desligar daqui a N minutos" (null = desligado). Vale só até desligar (não fica salvo).</summary>
+    public DateTime? TimerAt { get; private set; }
+    public int? TimerMinutes { get; private set; }
+
+    /// <summary>Reiniciar no outro sistema (3.26): entrada do firmware que será armada só no fim do aviso de 30 s.</summary>
+    BootEntry? _boot;
+    string? _bootLabel;
+    /// <summary>"linux" ou "windows" quando o reinício pendente é para o outro sistema (null = reinício normal).</summary>
+    public string? PendingTarget => _boot == null ? null : BootSwitch.OsKey == "windows" ? "linux" : "windows";
+    public string? PendingTargetLabel => _boot == null ? null : _bootLabel;
+
+    /// <summary>Reinicia no outro sistema depois do aviso de 30 s (que dá para cancelar; só no fim o BootNext é armado).</summary>
+    public void RestartInto(BootEntry entry, string label, string reason) => StartCountdown("restart", reason, entry, label, fromCommand: true);
+
+    /// <summary>Espera antes de executar quando "sem aviso de 30 s" está ligado: dá tempo da resposta HTTP chegar e de cancelar.</summary>
+    public const int ImmediateMs = 2000;
+
+    /// <summary>Aviso para a tela (bandeja): título e texto. Sempre na thread da interface.</summary>
+    public event Action<string, string>? Notice;
+    readonly SynchronizationContext? _ui = SynchronizationContext.Current;
+
+    /// <summary>Liga (minutos) ou desliga (null) o timer de desligar.</summary>
+    public void SetTimer(int? minutes)
+    {
+        TimerMinutes = minutes;
+        TimerAt = minutes is int m ? DateTime.Now.AddMinutes(m) : null;
+    }
+
     public int? NetworkIdleSec => AfterIdleNetwork ? (int)Math.Max(0, (DateTime.Now - _idleSince).TotalSeconds) : null;
 
     public PowerControl(AppConfig cfg, Func<bool> gameRunning)
@@ -51,8 +79,8 @@ public sealed class PowerControl : IDisposable
             case "cancel": Cancel(); break;
             case "lock": LockWorkStation(); break;
             case "sleep": Later(1500, () => Application.SetSuspendState(PowerState.Suspend, false, false)); break;
-            case "restart": StartCountdown("restart", "Pedido pelo celular."); break;
-            case "shutdown": StartCountdown("shutdown", "Pedido pelo celular."); break;
+            case "restart": StartCountdown("restart", "Pedido pelo celular.", fromCommand: true); break;
+            case "shutdown": StartCountdown("shutdown", "Pedido pelo celular.", fromCommand: true); break;
         }
     }
 
@@ -83,6 +111,12 @@ public sealed class PowerControl : IDisposable
                 if (!(_cfg.Power.SkipIfGame && _gameRunning()))
                     StartCountdown("shutdown", $"Desligamento agendado para as {_cfg.Power.ShutdownAt}.");
             }
+        }
+        if (TimerAt is DateTime ta && now >= ta)
+        {
+            int min = TimerMinutes ?? 0;
+            SetTimer(null);
+            StartCountdown("shutdown", $"O timer de {min} min terminou.");
         }
         if (AfterIdleNetwork) SampleNetwork(now);
     }
@@ -123,10 +157,32 @@ public sealed class PowerControl : IDisposable
         return sum;
     }
 
-    void StartCountdown(string action, string reason)
+    void StartCountdown(string action, string reason, BootEntry? boot = null, string? bootLabel = null, bool fromCommand = false)
     {
-        if (PendingAction == action) return;   // já está contando
+        // Já está contando o mesmo pedido (com "sem aviso" ligado e um aviso de 30 s em andamento, o pedido novo vale)
+        if (PendingAction == action && _boot?.Id == boot?.Id && !(fromCommand && _cfg.Power.SkipTimer && _win != null)) return;
         CloseWindow();
+        _boot = boot; _bootLabel = bootLabel;
+        if (fromCommand && _cfg.Power.SkipTimer)
+        {
+            // Sem a janela de 30 s: executa em 2 s (a resposta ao celular sai antes da rede cair; "cancelar" ainda vale nesse tempo)
+            PendingAction = action;
+            PendingAt = DateTime.Now.AddMilliseconds(ImmediateMs);
+            PendingReason = reason;
+            var at = PendingAt;
+            Later(ImmediateMs, () => { if (PendingAction == action && PendingAt == at) Execute(action); });
+            return;
+        }
+        if (Program.BeforeLogin)
+        {
+            // Sem janela (antes do login, conta SYSTEM, sessão 0): o aviso de 30 s existe só na API, e cancelar pelo celular vale
+            PendingAction = action;
+            PendingAt = DateTime.Now.AddSeconds(CountdownSec);
+            PendingReason = reason;
+            var due = PendingAt;
+            Later(CountdownSec * 1000, () => { if (PendingAction == action && PendingAt == due) Execute(action); });
+            return;
+        }
         PendingAction = action;
         PendingAt = DateTime.Now.AddSeconds(CountdownSec);
         PendingReason = reason;
@@ -144,6 +200,7 @@ public sealed class PowerControl : IDisposable
         PendingAction = null;
         PendingAt = null;
         PendingReason = null;
+        _boot = null; _bootLabel = null;
     }
 
     void CloseWindow()
@@ -155,8 +212,31 @@ public sealed class PowerControl : IDisposable
 
     void Execute(string action)
     {
+        var boot = _boot; var label = _bootLabel;
         CloseWindow();
         PendingAction = null; PendingAt = null; PendingReason = null;
+        _boot = null; _bootLabel = null;
+        if (boot != null)
+        {
+            // Só agora arma o BootNext (cancelar o aviso nunca deixa o boot armado). Programas lentos: fora da interface.
+            _ = Task.Run(() =>
+            {
+                string? err = BootSwitch.Prepare(boot);
+                if (err != null)
+                {
+                    void Fail() => Notice?.Invoke("Não reiniciei no " + label, err);
+                    if (_ui != null) _ui.Post(_ => Fail(), null); else Fail();
+                    return;
+                }
+                try
+                {
+                    Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 3")
+                        { UseShellExecute = false, CreateNoWindow = true });
+                }
+                catch { }
+            });
+            return;
+        }
         // Sem /f: programa com trabalho não salvo pode segurar o desligamento (melhor do que perder o trabalho)
         try
         {

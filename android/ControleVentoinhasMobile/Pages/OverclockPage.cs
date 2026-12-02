@@ -171,6 +171,7 @@ public sealed class OverclockPage : LivePage
         };
         apply.Clicked += async (_, _) =>
         {
+            if (!await SecureConfirm.AskAsync($"Aplicar o overclock {p.Name}?", "Confirme com a digital")) return;
             var r = await Call(a => a.PostAsync<GpuOcDto>("/api/gpuoc/apply", new { key = p.Key }));
             if (r != null) { _profilesKey = ""; Show(r); }
         };

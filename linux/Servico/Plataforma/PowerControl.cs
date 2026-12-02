@@ -29,6 +29,31 @@ public sealed class PowerControl : IDisposable
     public string? PendingReason { get; private set; }
     public bool AfterIdleNetwork { get; private set; }
     public double? DownKBps { get; private set; }
+    /// <summary>Timer "desligar daqui a N minutos" (null = desligado). Vale só até desligar (não fica salvo).</summary>
+    public DateTime? TimerAt { get; private set; }
+    public int? TimerMinutes { get; private set; }
+
+    /// <summary>Reiniciar no outro sistema (3.26): entrada do firmware que será armada só no fim do aviso de 30 s.</summary>
+    BootEntry? _boot;
+    string? _bootLabel;
+    /// <summary>"linux" ou "windows" quando o reinício pendente é para o outro sistema (null = reinício normal).</summary>
+    public string? PendingTarget => _boot == null ? null : BootSwitch.OsKey == "windows" ? "linux" : "windows";
+    public string? PendingTargetLabel => _boot == null ? null : _bootLabel;
+
+    /// <summary>Reinicia no outro sistema depois do aviso de 30 s (que dá para cancelar; só no fim o BootNext é armado).</summary>
+    public void RestartInto(BootEntry entry, string label, string reason) => StartCountdown("restart", reason, entry, label, fromCommand: true);
+
+    /// <summary>Espera antes de executar quando "sem aviso de 30 s" está ligado: dá tempo da resposta HTTP chegar e de cancelar.</summary>
+    public const int ImmediateMs = 2000;
+
+
+    /// <summary>Liga (minutos) ou desliga (null) o timer de desligar.</summary>
+    public void SetTimer(int? minutes)
+    {
+        TimerMinutes = minutes;
+        TimerAt = minutes is int m ? DateTime.Now.AddMinutes(m) : null;
+    }
+
     public int? NetworkIdleSec => AfterIdleNetwork ? (int)Math.Max(0, (DateTime.Now - _idleSince).TotalSeconds) : null;
 
     /// <summary>Avisos para a área de trabalho (título, texto).</summary>
@@ -53,8 +78,8 @@ public sealed class PowerControl : IDisposable
             case "cancel": Cancel(); break;
             case "lock": Run("loginctl", "lock-sessions"); break;
             case "sleep": Later(1500, () => Run("systemctl", "suspend")); break;
-            case "restart": StartCountdown("restart", "Pedido pelo celular."); break;
-            case "shutdown": StartCountdown("shutdown", "Pedido pelo celular."); break;
+            case "restart": StartCountdown("restart", "Pedido pelo celular.", fromCommand: true); break;
+            case "shutdown": StartCountdown("shutdown", "Pedido pelo celular.", fromCommand: true); break;
         }
     }
 
@@ -84,6 +109,12 @@ public sealed class PowerControl : IDisposable
                 if (!(_cfg.Power.SkipIfGame && _gameRunning()))
                     StartCountdown("shutdown", $"Desligamento agendado para as {_cfg.Power.ShutdownAt}.");
             }
+        }
+        if (TimerAt is DateTime ta && now >= ta)
+        {
+            int min = TimerMinutes ?? 0;
+            SetTimer(null);
+            StartCountdown("shutdown", $"O timer de {min} min terminou.");
         }
         if (AfterIdleNetwork) SampleNetwork(now);
     }
@@ -124,11 +155,24 @@ public sealed class PowerControl : IDisposable
         return sum;
     }
 
-    void StartCountdown(string action, string reason)
+    void StartCountdown(string action, string reason, BootEntry? boot = null, string? bootLabel = null, bool fromCommand = false)
     {
-        if (PendingAction == action) return;
+        bool now = fromCommand && _cfg.Power.SkipTimer;
+        // Mesmo pedido já contando: ignora (com "sem aviso" ligado, o pedido novo troca o aviso de 30 s pela execução)
+        if (PendingAction == action && _boot?.Id == boot?.Id && !(now && PendingAt is DateTime p && p > DateTime.Now.AddMilliseconds(ImmediateMs + 500))) return;
+        _boot = boot; _bootLabel = bootLabel;
         PendingAction = action;
-        PendingAt = DateTime.Now.AddSeconds(CountdownSec);
+        if (now)
+        {
+            // Sem aviso de 30 s: executa em 2 s (a resposta ao celular sai antes da rede cair; "cancelar" ainda vale nesse tempo)
+            PendingAt = DateTime.Now.AddMilliseconds(ImmediateMs);
+            PendingReason = reason;
+            _countdown.Start();
+            return;
+        }
+        // CENTRALDOPC_COUNTDOWN: só para os testes (aviso mais curto)
+        int sec = int.TryParse(Environment.GetEnvironmentVariable("CENTRALDOPC_COUNTDOWN"), out var t) && t is >= 1 and <= 30 ? t : CountdownSec;
+        PendingAt = DateTime.Now.AddSeconds(sec);
         PendingReason = reason;
         _countdown.Start();
         string what = action == "restart" ? "reiniciar" : "desligar";
@@ -142,13 +186,24 @@ public sealed class PowerControl : IDisposable
         PendingAction = null;
         PendingAt = null;
         PendingReason = null;
+        _boot = null; _bootLabel = null;
         if (had) Notify?.Invoke("Cancelado", "O PC não vai mais desligar.");
     }
 
     void Execute(string action)
     {
+        var boot = _boot; var label = _bootLabel;
         _countdown.Stop();
         PendingAction = null; PendingAt = null; PendingReason = null;
+        _boot = null; _bootLabel = null;
+        if (boot != null)
+        {
+            // Só agora arma o BootNext (cancelar o aviso nunca deixa o boot armado)
+            string? err = BootSwitch.Prepare(boot);
+            if (err != null) Notify?.Invoke("Não reiniciei no " + label, err);
+            else BootSwitch.Reboot();
+            return;
+        }
         Run("systemctl", action == "restart" ? "reboot" : "poweroff");
     }
 

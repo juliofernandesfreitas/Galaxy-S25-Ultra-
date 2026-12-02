@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Temperaturas, uso e perfil do PC</string>
+    <string name="widget_shutdown_description">Contagem regressiva até o PC desligar, com timer de 30 min, 1 h e 2 h</string>
     <string name="widget_chart_description">Gráfico da temperatura de CPU e GPU na última hora</string>
     <string name="atalho_voz">Comando de voz</string>
     <string name="atalho_voz_longo">Falar com a Central do PC</string>

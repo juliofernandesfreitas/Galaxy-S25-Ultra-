@@ -16,6 +16,10 @@ public sealed class SavedPc
     public string? Id { get; set; }
     /// <summary>"Windows" ou "Linux".</summary>
     public string? Os { get; set; }
+    /// <summary>Identidade do PC físico (programa 3.27+): igual nos pareamentos do Windows e do Debian do mesmo computador.</summary>
+    public string? PcId { get; set; }
+    /// <summary>Acesso de visita (QR de visita): vale até aqui; null = pareamento normal.</summary>
+    public DateTime? GuestUntil { get; set; }
     /// <summary>Outros endereços em que este PC já respondeu (cabo e Wi‑Fi, IP antigo), o mais novo primeiro.</summary>
     public List<string>? Hosts { get; set; }
     /// <summary>
@@ -32,7 +36,7 @@ public sealed class SavedPc
     public DateTime LastSeen { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public string Key => KeyOf(Id, Host, Port);
     /// <summary>"MEU-PC · Linux" (o sistema só aparece quando o PC informa).</summary>
-    [System.Text.Json.Serialization.JsonIgnore] public string Title => Os is { Length: > 0 } os ? $"{Name} · {os}" : Name;
+    [System.Text.Json.Serialization.JsonIgnore] public string Title => (Os is { Length: > 0 } os ? $"{Name} · {os}" : Name) + (GuestUntil != null ? " (visita)" : "");
 
     public static string KeyOf(string? id, string host, int port) => id is { Length: > 0 } ? "id:" + id : $"{host}:{port}";
 
@@ -57,7 +61,8 @@ public static class ConnectionStore
     public static string Title => CurrentOs is { } os ? $"{Name} · {os}" : Name;
 
     /// <summary>Passa a usar este PC (ou sistema) e guarda o pareamento dele.</summary>
-    public static async Task SaveAsync(string host, int port, string name, string? token, string? id = null, string? os = null)
+    public static async Task SaveAsync(string host, int port, string name, string? token, string? id = null, string? os = null,
+        string? pcId = null, DateTime? guestUntil = null)
     {
         await Gate.WaitAsync();
         try
@@ -86,6 +91,8 @@ public static class ConnectionStore
             pc.Port = port;
             if (name.Length > 0) pc.Name = name;
             if (os != null) pc.Os = os;
+            if (pcId != null) pc.PcId = pcId;
+            if (guestUntil != null) pc.GuestUntil = guestUntil;
             pc.LastSeen = DateTime.Now;
             SaveList(list);
             await SetSecretAsync("pc_token_" + pc.Key, token ?? "");
@@ -217,13 +224,26 @@ public static class ConnectionStore
     /// <summary>Todos os pareamentos, para o <see cref="PcFinder"/>.</summary>
     public static List<PairedPc> Paired() => SavedPcs().Select(p => p.ToPaired()).ToList();
 
-    /// <summary>Guarda dados do PC atual (MAC para ligar pela rede).</summary>
+    /// <summary>Todos os pareamentos do mesmo computador (mesmo PcId), o atual incluído. Sem PcId: só o próprio.</summary>
+    public static List<SavedPc> SameComputer(SavedPc pc) =>
+        pc.PcId is { Length: > 0 } id ? SavedPcs().Where(p => p.PcId == id || p.Key == pc.Key).ToList() : new List<SavedPc> { pc };
+
+    /// <summary>Placa de rede para o Wake-on-LAN: a do pareamento atual ou, se este sistema ainda não a viu, a do outro sistema do mesmo PC.</summary>
+    public static SavedPc? WakeTarget() =>
+        Current is { } cur ? SameComputer(cur).OrderByDescending(p => p.Key == cur.Key).FirstOrDefault(p => WakeOnLan.TryParseMac(p.Mac, out _)) : null;
+
+    /// <summary>Guarda dados do PC atual (MAC para ligar pela rede). O MAC vale para o computador todo: vai para os dois sistemas.</summary>
     public static void UpdateCurrent(Action<SavedPc> change)
     {
         var list = SavedPcs();
         var pc = list.FirstOrDefault(p => p.Key == CurrentKey);
         if (pc == null) return;
         change(pc);
+        if (pc.PcId is { Length: > 0 } same && WakeOnLan.TryParseMac(pc.Mac, out _))
+            foreach (var other in list.Where(p => p != pc && p.PcId == same))
+            {
+                other.Mac = pc.Mac; other.Broadcast = pc.Broadcast; other.Wired = pc.Wired; other.Adapter = pc.Adapter;
+            }
         SaveList(list);
     }
 
@@ -312,6 +332,10 @@ public static class ConnectionStore
     public static bool AlertDisk { get => Preferences.Get("al_disk", true); set => Preferences.Set("al_disk", value); }
     public static bool AlertOffline { get => Preferences.Get("al_off", false); set => Preferences.Set("al_off", value); }
     public static bool AlertSessionEnd { get => Preferences.Get("al_ses", true); set => Preferences.Set("al_ses", value); }
+    /// <summary>Resumo quando um jogo fecha (tempo, temperatura máxima, FPS médio e energia), mesmo sem gravar sessão.</summary>
+    /// <summary>Avisa quando outro aparelho for pareado com o PC (PC 3.25+).</summary>
+    public static bool AlertPaired { get => Preferences.Get("al_par", true); set => Preferences.Set("al_par", value); }
+    public static bool AlertGameEnd { get => Preferences.Get("al_jogo", true); set => Preferences.Set("al_jogo", value); }
     /// <summary>Notificação fixa com as temperaturas (mantém o app ligado ao PC com a tela desligada).</summary>
     public static bool PersistentTemps { get => Preferences.Get("al_fixa", false); set => Preferences.Set("al_fixa", value); }
     /// <summary>O app deve continuar ligado ao PC em segundo plano.</summary>

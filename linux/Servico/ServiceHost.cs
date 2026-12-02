@@ -60,6 +60,7 @@ sealed class ServiceHost : IRemoteHost
     readonly SessionController _sessions;
     readonly EventTimeline _timeline;
     readonly EnergyTracker _energy;
+    readonly CoolingHealth _saude;
     readonly PowerControl _power;
     readonly ClimaService _clima;
     readonly RgbService _rgb;
@@ -96,6 +97,11 @@ sealed class ServiceHost : IRemoteHost
         _energy = new EnergyTracker(_cfg, _hw);
         _power = new PowerControl(_cfg, () => _sessions.GameRunning);
         _clima = new ClimaService(_cfg, _hw);
+        _saude = new CoolingHealth(_cfg, _hw, _energy, () => _cfg.Clima.Enabled ? _clima.Last?.Temp : null);
+        _remote.Saude = _saude;
+        _saude.Warn += (t, x) => OnLoop(() => Desktop.Notify(t, x, page: "saude"));
+        _saude.TestFinished += (t, x) => OnLoop(() => Desktop.Notify(t, x, page: "saude"));
+        _saude.PrefsChanged += () => _saver.Request();
         _power.Notify += (t, x) => Desktop.Notify(t, x, urgent: true, page: "power");
         _rgb = new RgbService(_hw, _cfg.Rgb);
 
@@ -138,6 +144,7 @@ sealed class ServiceHost : IRemoteHost
                 n == 0 ? $"{r.Duration} gravados. Tudo certo, nada fora do normal." : $"{r.Duration} gravados. {n} ponto(s) de atenção: veja as recomendações na aba Sessões.",
                 page: "sessoes");
         };
+        _sessions.GameChanged += RememberGame;
         _sessions.GameChanged += EvaluateAutoProfile;
         _energy.Warn += (title, text) => Desktop.Notify(title, text, page: "energia");
         _energy.PrefsChanged += () => _saver.Request();
@@ -194,12 +201,34 @@ sealed class ServiceHost : IRemoteHost
         _clima.Dispose();
         _rgb.Dispose();
         _timeline.Dispose();
+        _saude.Dispose();
         _sessions.Dispose();
         _energy.Save();
         _history.Save(_cfg.IntervalMs);
         _saver.Flush();
         _remote.Dispose();
         _hw.Shutdown();
+    }
+
+    /// <summary>
+    /// Backup vindo do celular: espera a resposta chegar, fecha tudo (as ventoinhas voltam à BIOS), grava o backup
+    /// e sai com erro de propósito: o systemd (Restart=on-failure) abre o serviço de novo em 5 s, já com o backup.
+    /// </summary>
+    public void RestoreConfig(AppConfig imported)
+    {
+        _saver.Cancel();
+        var t = new UiTimer { Interval = 1500 };
+        t.Tick += (_, _) =>
+        {
+            t.Dispose();
+            if (_stopping) return;
+            Console.WriteLine("[backup] restaurando o backup do celular e reiniciando o serviço.");
+            Stop();
+            imported.SaveTo(AppConfig.FilePath);
+            Environment.ExitCode = 75;
+            Program.Loop.Complete();
+        };
+        t.Start();
     }
 
     void OnLoop(Action a) => Program.Loop.Post(_ => { if (!_stopping) a(); }, null);
@@ -239,6 +268,7 @@ sealed class ServiceHost : IRemoteHost
         _history.Push(_sample);
         _sessions.OnSnapshot(snap, pw);
         _timeline.OnSnapshot(snap, pw);
+        _saude.OnSnapshot(snap);
         if (!ReferenceEquals(_hw.Disks, _seenDisks)) { _seenDisks = _hw.Disks; CheckDiskHealth(_seenDisks); }
         CheckAuxSensors();
         _remote.Publish(snap, _energy.HasReading ? _energy.Now : null);
@@ -375,11 +405,7 @@ sealed class ServiceHost : IRemoteHost
         string old = profile.Name;
         profile.Name = newName;
         if (_cfg.ActiveProfile == old) _cfg.ActiveProfile = newName;
-        var a = _cfg.AutoProfile;
-        if (a.Game == old) a.Game = newName;
-        if (a.Night != null && a.Night.Profile == old) a.Night.Profile = newName;
-        if (a.Applied == old) a.Applied = newName;
-        if (a.ReturnTo == old) a.ReturnTo = newName;
+        _cfg.AutoProfile.ProfileRenamed(old, newName);
         ConfigChanged();
     }
 
@@ -387,11 +413,7 @@ sealed class ServiceHost : IRemoteHost
     {
         string name = profile.Name;
         _cfg.Profiles.Remove(profile);
-        var a = _cfg.AutoProfile;
-        if (a.Game == name) a.Game = null;
-        if (a.Night != null && a.Night.Profile == name) a.Night = null;
-        if (a.Applied == name) a.Applied = null;
-        if (a.ReturnTo == name) a.ReturnTo = null;
+        _cfg.AutoProfile.ProfileRemoved(name);
         if (_cfg.ActiveProfile == name) SwitchProfile(_cfg.Profiles[0].Name);
         else ConfigChanged();
     }
@@ -413,6 +435,12 @@ sealed class ServiceHost : IRemoteHost
 
     // ---------- Troca automática (jogo aberto e horário da noite), igual ao Windows ----------
 
+    /// <summary>Guarda o jogo que abriu na lista dos vistos (para escolher o perfil dele sem digitar).</summary>
+    void RememberGame()
+    {
+        if (_sessions.Game is { } g && _cfg.AutoProfile.Remember(g.Exe, g.Name)) _saver.Request();
+    }
+
     bool ProfileExists(string? name) => name != null && _cfg.Profiles.Any(p => p.Name == name);
 
     string? WantedAutoProfile(out string? reason)
@@ -420,7 +448,12 @@ sealed class ServiceHost : IRemoteHost
         reason = null;
         var a = _cfg.AutoProfile;
         if (!a.Enabled) return null;
-        if (ProfileExists(a.Game) && _sessions.GameRunning) { reason = "game"; return a.Game; }
+        if (_sessions.GameRunning)
+        {
+            // Perfil do próprio jogo (3.25) vence o perfil geral de jogo
+            if (a.For(_sessions.Game?.Exe) is { } gp && ProfileExists(gp.Profile)) { reason = "game"; return gp.Profile; }
+            if (ProfileExists(a.Game)) { reason = "game"; return a.Game; }
+        }
         if (a.Night is { } n && ProfileExists(n.Profile) && InWindow(DateTime.Now.TimeOfDay, n.From, n.To)) { reason = "night"; return n.Profile; }
         return null;
     }

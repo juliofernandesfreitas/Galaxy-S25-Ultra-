@@ -23,6 +23,28 @@ public sealed class SettingsPage : LivePage
     readonly Label _climaMax = new() { FontFamily = Ui.FontMono, FontSize = 15, TextColor = Ui.Text, VerticalOptions = LayoutOptions.Center };
     readonly Label _climaAgora = Ui.Sub("", 13);
     ClimaDto? _climaDto;
+    readonly View _queueRow = BuildQueueRow();
+
+    /// <summary>Fila de comandos sem sinal: quanto tempo um pedido de perfil espera o PC voltar.</summary>
+    static View BuildQueueRow()
+    {
+        var btn = new Button { Text = CommandQueue.Describe(CommandQueue.ExpireMinutes) + "  ▾", FontFamily = Ui.FontHudBold, FontSize = 14, CornerRadius = 4, HeightRequest = 40, BackgroundColor = Ui.Surface2, TextColor = Ui.Accent, BorderColor = Ui.Accent, BorderWidth = 1, Padding = new Thickness(12, 0), VerticalOptions = LayoutOptions.Center };
+        btn.Clicked += async (_, _) =>
+        {
+            var page = Ui.CurrentPage;
+            if (page == null) return;
+            var pick = await page.DisplayActionSheetAsync("Guardar pedidos de perfil sem sinal por", "Cancelar", null, CommandQueue.Options.Select(CommandQueue.Describe).ToArray());
+            if (pick == null || pick == "Cancelar") return;
+            int min = CommandQueue.Options.First(o => CommandQueue.Describe(o) == pick);
+            CommandQueue.ExpireMinutes = min;
+            if (min == 0) CommandQueue.Clear();
+            btn.Text = pick + "  ▾";
+        };
+        var g = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 10, Padding = new Thickness(0, 4) };
+        g.Add(new VerticalStackLayout { Children = { Ui.Bold("Fila sem sinal", 16), Ui.Sub("Sem conexão com o PC, o pedido de trocar o perfil de ventoinhas espera aqui e é cumprido quando ele voltar (celular e relógio). Desligar, reiniciar, trocar de sistema e overclock nunca esperam.", 13) } }, 0, 0);
+        g.Add(btn, 1, 0);
+        return g;
+    }
 
     public SettingsPage() : base("Configurações", "Mais")
     {
@@ -67,6 +89,11 @@ public sealed class SettingsPage : LivePage
                 Divider(),
                 Toggle("Vibrar em alerta", "Vibra quando o PC entra no modo de segurança ou uma ventoinha para.",
                     ConnectionStore.VibrateOnAlert, v => ConnectionStore.VibrateOnAlert = v),
+                Divider(),
+                _queueRow,
+                Divider(),
+                Toggle("Digital para comandos perigosos", "Pede a digital, o rosto ou o PIN do celular antes de desligar, reiniciar ou aplicar overclock no PC.",
+                    SecureConfirm.Enabled, v => SecureConfirm.Enabled = v),
             }
         }, 14, Ui.Blue));
 

@@ -56,6 +56,7 @@ public sealed partial class RemoteServer
             if (!PowerControl.Actions.Contains(action))
                 throw Bad("\"action\" precisa ser sleep, lock, restart, shutdown ou cancel.");
             await OnUi(() => { _host.Power.Request(action); return 0; });
+            Audit(ctx, PowerTitle(action), action == "cancel" ? null : action is "restart" or "shutdown" && _cfg.Power.SkipTimer ? "Sem aviso de 30 s (opção ligada): roda em 2 s." : "O PC mostra um aviso de 30 s antes.", action is "restart" or "shutdown" ? 2 : action == "cancel" ? 0 : 1);
             return Accepted(await PowerJson(ctx));
         }));
         app.MapPost("/api/power/schedule", (HttpRequest req) => Api(async () =>
@@ -116,7 +117,26 @@ public sealed partial class RemoteServer
     {
         // Valida tudo antes de mudar qualquer coisa
         bool? enabled = Bool(b, "enabled");
-        bool hasGame = Has(b, "game", out var g), hasNight = Has(b, "night", out var n);
+        bool hasGame = Has(b, "game", out var g), hasNight = Has(b, "night", out var n), hasGames = Has(b, "games", out var gl);
+        List<GameProfile>? games = null;
+        if (hasGames)
+        {
+            if (gl.ValueKind != JsonValueKind.Array) throw Bad("\"games\" precisa ser uma lista [{\"exe\",\"name\",\"profile\"}].");
+            games = new();
+            foreach (var it in gl.EnumerateArray())
+            {
+                string exe = (StrOf(it, "exe") ?? "").Trim();
+                if (exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) exe = exe[..^4];
+                if (exe.Length is 0 or > 80 || exe.Any(c => char.IsControl(c) || c is '/' or '\\')) throw Bad("Cada jogo precisa do \"exe\" (nome do programa, sem pasta).");
+                var prof = FindProfile(StrOf(it, "profile")) ?? throw Bad($"O perfil do jogo \"{exe}\" não existe.");
+                string name = (StrOf(it, "name") ?? "").Trim();
+                if (name.Length == 0) name = _cfg.AutoProfile.Seen.FirstOrDefault(x => x.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase))?.Name ?? exe;
+                if (name.Length > 60) name = name[..60];
+                games.RemoveAll(x => x.Exe.Equals(exe, StringComparison.OrdinalIgnoreCase));
+                games.Add(new GameProfile { Exe = exe, Name = name, Profile = prof.Name });
+            }
+            if (games.Count > AutoProfilePrefs.MaxGames) throw Bad($"No máximo {AutoProfilePrefs.MaxGames} jogos com perfil próprio.");
+        }
         string? game = null;
         NightProfile? night = null;
         if (hasGame && g.ValueKind != JsonValueKind.Null)
@@ -137,6 +157,7 @@ public sealed partial class RemoteServer
         if (enabled is bool e) a.Enabled = e;
         if (hasGame) a.Game = game;
         if (hasNight) a.Night = night;
+        if (games != null) a.Games = games;
         _host.AutoProfileChanged();
     }
 
@@ -164,6 +185,9 @@ public sealed partial class RemoteServer
                 night = a.Night == null ? null : new { profile = a.Night.Profile, from = a.Night.From, to = a.Night.To },
                 applied = now.Profile,
                 reason = now.Reason,
+                // 3.25: perfil de cada jogo e os jogos que o PC já viu abrir (para escolher sem digitar)
+                games = a.Games.Select(x => new { exe = x.Exe, name = x.Name, profile = x.Profile }),
+                seen = a.Seen.Select(x => new { exe = x.Exe, name = x.Name, profile = a.For(x.Exe)?.Profile }),
             },
         };
     }
@@ -190,7 +214,7 @@ public sealed partial class RemoteServer
 
     void PowerSchedule(JsonElement b)
     {
-        bool? skip = Bool(b, "skipIfGame"), idle = Bool(b, "afterIdleNetwork");
+        bool? skip = Bool(b, "skipIfGame"), idle = Bool(b, "afterIdleNetwork"), skipTimer = Bool(b, "skipTimer");
         bool hasAt = Has(b, "shutdownAt", out var at);
         string? time = null;
         if (hasAt && at.ValueKind != JsonValueKind.Null)
@@ -198,8 +222,18 @@ public sealed partial class RemoteServer
             if (!PowerPrefs.TryTime(Str(at), out var t)) throw Bad("\"shutdownAt\" precisa ser um horário HH:mm (ou null para não desligar).");
             time = Hm(t);
         }
+        int? timer = null;
+        bool hasTimer = Has(b, "timerMinutes", out var tm);
+        if (hasTimer && tm.ValueKind != JsonValueKind.Null)
+        {
+            if (tm.ValueKind != JsonValueKind.Number || !tm.TryGetInt32(out int m) || m < 1 || m > 24 * 60)
+                throw Bad("\"timerMinutes\" precisa ser de 1 a 1440 minutos (ou null para desligar o timer).");
+            timer = m;
+        }
+        if (hasTimer) _host.Power.SetTimer(timer);
         if (hasAt) _cfg.Power.ShutdownAt = time;
         if (skip is bool s) _cfg.Power.SkipIfGame = s;
+        if (skipTimer is bool st) _cfg.Power.SkipTimer = st;
         if (idle is bool i) _host.Power.SetAfterIdleNetwork(i);
         _save();
     }
@@ -227,13 +261,20 @@ public sealed partial class RemoteServer
                     at = Iso(pw.PendingAt),
                     secondsLeft = pw.PendingAt is DateTime d ? Math.Max(0, (int)Math.Ceiling((d - DateTime.Now).TotalSeconds)) : 0,
                     reason = pw.PendingReason,
+                    target = pw.PendingTarget,              // "linux"/"windows" = reiniciar no outro sistema (3.26)
+                    targetLabel = pw.PendingTargetLabel,
                 },
                 schedule = new
                 {
                     shutdownAt = _cfg.Power.ShutdownAt,
                     skipIfGame = _cfg.Power.SkipIfGame,
+                    skipTimer = _cfg.Power.SkipTimer,         // 3.27: sem o aviso de 30 s nos comandos
                     afterIdleNetwork = pw.AfterIdleNetwork,
+                    timerMinutes = pw.TimerMinutes,
+                    timerAt = Iso(pw.TimerAt),
+                    timerSecondsLeft = pw.TimerAt is DateTime ta ? Math.Max(0, (int)Math.Ceiling((ta - DateTime.Now).TotalSeconds)) : (int?)null,
                 },
+                next = ShutdownPlan.Next(pw, _cfg, _host.Sessions.GameRunning),
                 network = pw.AfterIdleNetwork ? new { downKBps = pw.DownKBps, idleSec = pw.NetworkIdleSec } : null,
             };
         });

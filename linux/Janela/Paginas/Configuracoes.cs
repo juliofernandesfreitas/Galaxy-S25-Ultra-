@@ -55,12 +55,23 @@ public sealed class PaginaConfiguracoes : Pagina
     readonly ToggleSwitch _desligarOn = Hud.Toggle(false, Hud.Danger);
     readonly TextBox _desligarHora = new() { Width = 90, Watermark = "01:00", MaxLength = 5 };
     readonly CheckBox _pularJogo = new() { Content = "Não desligar se um jogo estiver aberto" };
+    readonly CheckBox _semAviso = new() { Content = "Desligar e reiniciar na hora, sem o aviso de 30 s" };
     readonly CheckBox _redeParada = new() { Content = "Só depois que a internet ficar parada (download terminado)" };
     readonly TextBlock _ligado = Hud.T("", 12, Hud.SubText);
     // Clima lá fora
     readonly ToggleSwitch _climaOn = Hud.Toggle(true, Hud.Sky), _climaCurvas = Hud.Toggle(true, Hud.Orange);
     readonly NumericUpDown _climaLimite = Num(18, 40), _climaMax = Num(0, 30);
     readonly TextBlock _climaAgora = Hud.T("", 12.5, Hud.Text, wrap: true);
+    // Reiniciar no outro sistema (3.26)
+    readonly ComboBox _bootEntrada = new() { Width = 320, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock _bootStatus = Hud.T("Procurando as entradas do firmware…", 12.5, Hud.SubText, wrap: true);
+    readonly Button _bootIr = Hud.Btn("Reiniciar no Windows", Icone.Tipo.Atualizar, Hud.Danger);
+    JsonElement? _boot;
+    // Perfil por jogo (3.25)
+    readonly ToggleSwitch _autoOn = Hud.Toggle(false, Hud.Teal);
+    readonly ComboBox _jogoGeral = new() { Width = 220, VerticalAlignment = VerticalAlignment.Center };
+    readonly StackPanel _jogos = new() { Spacing = 6 };
+    JsonElement? _perfis;
     // Sobre
     readonly TextBlock _sobre = Hud.T("", 12.5, Hud.Text, wrap: true);
     // A conta da folga do desenho (taxa do monitor, quadros por segundo, gabinetes), a cada segundo enquanto aparece
@@ -213,7 +224,7 @@ public sealed class PaginaConfiguracoes : Pagina
             string action = a, nome = t.ToLowerInvariant();
             b.Click += async (_, _) =>
             {
-                if (perigo && !await Dialogo.Confirmar(JanelaPrincipal.Atual, t + " o PC", $"{t} o PC daqui a 60 segundos? Dá para cancelar na faixa que aparece em cima.", t, perigo: true)) return;
+                if (perigo && !await Dialogo.Confirmar(JanelaPrincipal.Atual, t + " o PC", _semAviso.IsChecked == true ? $"{t} o PC agora? Roda em 2 segundos, sem o aviso." : $"{t} o PC daqui a 60 segundos? Dá para cancelar na faixa que aparece em cima.", t, perigo: true)) return;
                 await Acao.Rodar(api => api.PostAsync<PowerDto>("/api/power", new { action }), "Não consegui " + nome);
             };
             acoes.Children.Add(b);
@@ -221,7 +232,39 @@ public sealed class PaginaConfiguracoes : Pagina
         var energia = new Cartao(Hud.Col(10,
             Hud.CardTitle("Ligar e desligar", "Horário para desligar sozinho e atalhos", Hud.Danger),
             Hud.Field("Desligar todo dia às", Hud.Row(8, _desligarOn, _desligarHora)),
-            _pularJogo, _redeParada, Hud.Row(8, salvarAg), Hud.Separator(), acoes, _ligado), Hud.Danger);
+            _pularJogo, _redeParada, Hud.Row(8, salvarAg), Hud.Separator(), _semAviso,
+            Hud.Sub("Com isto ligado, Desligar, Reiniciar e Reiniciar no outro sistema (daqui, do celular e do relógio) rodam logo depois da confirmação do aparelho. O horário e o timer continuam avisando.", 12),
+            Hud.Separator(), acoes, _ligado), Hud.Danger);
+        _semAviso.IsCheckedChanged += (_, _) =>
+        {
+            if (_loading) return;
+            bool on = _semAviso.IsChecked == true;
+            _ = Acao.Rodar(async api => Power(await api.PostAsync<PowerDto>("/api/power/schedule", new { skipTimer = on })), "Não salvei a opção");
+        };
+
+        // ----- Reiniciar no outro sistema (3.26) -----
+        var bootDeNovo = Hud.Btn("Procurar de novo", Icone.Tipo.Atualizar);
+        bootDeNovo.Click += (_, _) => _ = LerBoot();
+        _bootIr.IsEnabled = false;
+        _bootIr.Click += async (_, _) =>
+        {
+            if (_boot is not JsonElement b || !b.B("available")) return;
+            string alvo = b.S("targetLabel") ?? "o outro sistema";
+            if (!await Dialogo.Confirmar(JanelaPrincipal.Atual, "Reiniciar no " + alvo, _semAviso.IsChecked == true ? $"Reiniciar o PC no {alvo}? Salve o que estiver aberto. Reinicia em 2 segundos, sem o aviso." : $"Reiniciar o PC no {alvo}? Salve o que estiver aberto. Aparece um aviso de 30 segundos que dá para cancelar.", "Reiniciar", perigo: true)) return;
+            await Acao.Rodar(api => api.PostAsync<JsonElement>("/api/bootswitch", new { confirm = true }), "Não consegui reiniciar no " + alvo);
+        };
+        _bootEntrada.SelectionChanged += (_, _) =>
+        {
+            if (_loading || _boot is not JsonElement b) return;
+            var ids = b.A("entries").Select(e => e.S("id")).ToList();
+            string? id = _bootEntrada.SelectedIndex <= 0 || _bootEntrada.SelectedIndex - 1 >= ids.Count ? null : ids[_bootEntrada.SelectedIndex - 1];
+            _ = Acao.Rodar(async api => { await api.PostAsync<JsonElement>("/api/bootswitch/entry", new { id }); await LerBoot(); }, "Não guardei a entrada");
+        };
+        var boot = new Cartao(Hud.Col(10,
+            Hud.CardTitle("Reiniciar no outro sistema", "Reinicia direto no Windows só desta vez (BootNext do UEFI), sem mexer na ordem de boot", Hud.Warn),
+            Hud.Field("Entrada do outro sistema", _bootEntrada, "Normalmente achada sozinha pelo efibootmgr"),
+            _bootStatus, Hud.Row(8, _bootIr, bootDeNovo),
+            Hud.Sub("Antes de reiniciar aparece o aviso de 30 s, que dá para cancelar aqui, no celular ou no relógio. O serviço já roda como administrador, então não precisa de sudo.", 12)), Hud.Warn);
 
         // ----- Clima lá fora -----
         var climaBtn = Hud.Btn("Atualizar agora", Icone.Tipo.Atualizar);
@@ -237,6 +280,21 @@ public sealed class PaginaConfiguracoes : Pagina
         _climaCurvas.IsCheckedChanged += (_, _) => { if (!_loading) Clima(new JsonObject { ["adjustCurves"] = _climaCurvas.IsChecked == true }); };
         _climaLimite.ValueChanged += (_, _) => { if (!_loading) Clima(new JsonObject { ["threshold"] = (double)(_climaLimite.Value ?? 28) }); };
         _climaMax.ValueChanged += (_, _) => { if (!_loading) Clima(new JsonObject { ["maxBoost"] = (double)(_climaMax.Value ?? 15) }); };
+
+        // ----- Perfil por jogo (3.25) -----
+        var jogos = new Cartao(Hud.Col(10,
+            Hud.CardTitle("Perfil por jogo", "Cada jogo com o próprio perfil de ventoinhas; volta ao anterior quando ele fecha", Hud.Teal),
+            Hud.Field("Trocar o perfil sozinho", _autoOn, "Quando um jogo abre e no horário da noite (a noite se escolhe no celular)"),
+            Hud.Field("Perfil geral de jogo", _jogoGeral, "Para os jogos sem perfil próprio"),
+            new TituloHud("Perfil de cada jogo", Hud.Teal), _jogos,
+            Hud.Sub("Os jogos aparecem aqui depois de abrir uma vez com a Central ligada. Se você trocar o perfil na mão no meio do jogo, a Central respeita.", 12)), Hud.Teal);
+        _autoOn.IsCheckedChanged += (_, _) => { if (!_loading) Auto(new JsonObject { ["enabled"] = _autoOn.IsChecked == true }); };
+        _jogoGeral.SelectionChanged += (_, _) =>
+        {
+            if (_loading) return;
+            string? sel = _jogoGeral.SelectedIndex <= 0 ? null : _jogoGeral.SelectedItem as string;
+            Auto(new JsonObject { ["game"] = sel });
+        };
 
         // ----- Sobre -----
         var github = Hud.Btn("Página do projeto", Icone.Tipo.Download);
@@ -262,7 +320,7 @@ public sealed class PaginaConfiguracoes : Pagina
             MostrarAtualizacao(u);
         };
 
-        var esq = Hud.Col(14, leitura, clima, aparencia, energia);
+        var esq = Hud.Col(14, leitura, jogos, clima, aparencia, energia, boot);
         var dir = Hud.Col(14, celular, ia, sobre);
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
         grid.Children.Add(esq);
@@ -311,8 +369,93 @@ public sealed class PaginaConfiguracoes : Pagina
         if (p != null) Power(p);
         var c = await Acao.Pegar(api => api.GetAsync<ClimaDto>("/api/clima"), silencioso: true);
         if (c != null) ClimaMostrar(c);
+        if (await Acao.Json(api => api.GetAsync<JsonElement>("/api/profiles"), silencioso: true) is JsonElement pf) Jogos(pf);
+        await LerBoot();
         await Info();
         if (!_atuOcupado) MostrarAtualizacao(await Acao.Json(api => api.GetAsync<JsonElement>("/api/local/update"), silencioso: true));
+    }
+
+    /// <summary>GET /api/bootswitch: entradas do firmware e se dá para reiniciar no outro sistema.</summary>
+    async Task LerBoot()
+    {
+        if (await Acao.Json(api => api.GetAsync<JsonElement>("/api/bootswitch"), silencioso: true) is not JsonElement b) return;
+        _boot = b;
+        var entradas = b.A("entries").ToList();
+        _loading = true;
+        try
+        {
+            _bootEntrada.ItemsSource = new[] { "Automático (achar sozinho)" }.Concat(entradas.Select(e => $"{e.S("name")}  Boot{e.S("id")}")).ToList();
+            var atual = b.O("entry") ?? default;
+            int i = atual.ValueKind == JsonValueKind.Object && !atual.B("auto") ? entradas.FindIndex(e => e.S("id") == atual.S("id")) + 1 : 0;
+            _bootEntrada.SelectedIndex = Math.Max(0, i);
+        }
+        finally { _loading = false; }
+        string alvo = b.S("targetLabel") ?? "o outro sistema";
+        bool ok = b.B("available");
+        _bootIr.IsEnabled = ok;
+        if (_bootIr.Content is StackPanel sp && sp.Children.OfType<TextBlock>().FirstOrDefault() is { } tb) tb.Text = "Reiniciar no " + alvo;
+        _bootStatus.Foreground = ok ? Hud.B(Hud.Good) : Hud.B(Hud.Warn);
+        _bootStatus.Text = ok
+            ? $"● Pronto: reinicia em \"{(b.O("entry") ?? default).S("name")}\" ({((b.O("entry") ?? default).B("auto") ? "achei sozinho" : "escolhida por você")})."
+            : "● " + (b.S("reason") ?? "Não dá para reiniciar no outro sistema agora.");
+    }
+
+    void Auto(JsonObject body) =>
+        _ = Acao.Rodar(async api => Jogos(await api.PostAsync<JsonElement>("/api/profiles/auto", body)), "Não mudei a troca de perfil");
+
+    /// <summary>Cartão "Perfil por jogo" a partir de GET /api/profiles (auto.games e auto.seen).</summary>
+    void Jogos(JsonElement pf)
+    {
+        _perfis = pf;
+        var nomes = pf.A("profiles").Select(p => p.S("name") ?? "").Where(n => n.Length > 0).ToList();
+        var auto = pf.O("auto") ?? default;
+        var proprios = auto.A("games").ToList();
+        _loading = true;
+        try
+        {
+            _autoOn.IsChecked = auto.B("enabled");
+            _jogoGeral.ItemsSource = new[] { "(não trocar)" }.Concat(nomes).ToList();
+            string? geral = auto.S("game");
+            _jogoGeral.SelectedIndex = geral != null && nomes.Contains(geral) ? nomes.IndexOf(geral) + 1 : 0;
+
+            _jogos.Children.Clear();
+            var lista = proprios.Select(g => (exe: g.S("exe") ?? "", name: g.S("name") ?? ""))
+                .Concat(auto.A("seen").Select(g => (exe: g.S("exe") ?? "", name: g.S("name") ?? "")))
+                .Where(g => g.exe.Length > 0).DistinctBy(g => g.exe.ToLowerInvariant()).ToList();
+            if (lista.Count == 0) _jogos.Children.Add(Hud.Sub("Nenhum jogo ainda. Abra um jogo e ele aparece aqui.", 12));
+            foreach (var (exe, name) in lista)
+            {
+                string? atual = proprios.FirstOrDefault(g => string.Equals(g.S("exe"), exe, StringComparison.OrdinalIgnoreCase)).S("profile");
+                var combo = new ComboBox
+                {
+                    Width = 220, VerticalAlignment = VerticalAlignment.Center,
+                    ItemsSource = new[] { "(perfil geral de jogo)" }.Concat(nomes).ToList(),
+                    SelectedIndex = atual != null && nomes.Contains(atual) ? nomes.IndexOf(atual) + 1 : 0,
+                };
+                string gExe = exe, gName = name.Length > 0 ? name : exe;
+                combo.SelectionChanged += (_, _) =>
+                {
+                    if (_loading || _perfis is not JsonElement cur) return;
+                    var arr = new JsonArray();
+                    foreach (var g in (cur.O("auto") ?? default).A("games"))
+                        if (!string.Equals(g.S("exe"), gExe, StringComparison.OrdinalIgnoreCase))
+                            arr.Add(new JsonObject { ["exe"] = g.S("exe"), ["name"] = g.S("name"), ["profile"] = g.S("profile") });
+                    var body = new JsonObject();
+                    if (combo.SelectedIndex > 0)
+                    {
+                        arr.Add(new JsonObject { ["exe"] = gExe, ["name"] = gName, ["profile"] = combo.SelectedItem as string });
+                        body["enabled"] = true;
+                    }
+                    body["games"] = arr;
+                    Auto(body);
+                };
+                var nome = Hud.T(gName, 12.5, Hud.Text);
+                nome.Width = 220; nome.TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis; nome.VerticalAlignment = VerticalAlignment.Center;
+                _jogos.Children.Add(Hud.Row(10, new Icone(Icone.Tipo.Play, Hud.Teal) { Width = 14, Height = 14 }, nome, combo,
+                    Hud.T(gExe, 11, Hud.SubText, font: Hud.Mono)));
+            }
+        }
+        finally { _loading = false; }
     }
 
     async Task Info()
@@ -447,8 +590,20 @@ public sealed class PaginaConfiguracoes : Pagina
         if (devs.Count == 0) _aparelhos.Children.Add(Hud.Sub("Nenhum ainda.", 12));
         foreach (var d in devs)
         {
-            string when = DateTime.TryParse(d.S("pairedAt"), out var dt) ? dt.ToString("dd/MM/yyyy HH:mm") : "";
-            _aparelhos.Children.Add(Hud.Row(8, new Icone(Icone.Tipo.Celular, Hud.Accent) { Width = 14, Height = 14 }, Hud.T(d.S("name") ?? "Celular", 12.5), Hud.T(when, 11, Hud.SubText, font: Hud.Mono)));
+            string when = DateTime.TryParse(d.S("pairedAt"), out var dt) ? "pareado " + dt.ToString("dd/MM/yyyy") : "";
+            bool online = d.B("online");
+            string seen = online ? "conectado agora" : d.S("seen") is { Length: > 0 } sv ? "último acesso: " + sv : "";
+            if (d.B("lastAway")) seen += " (fora de casa)";
+            string did = d.S("id") ?? "", nome = d.S("name") ?? "Celular";
+            var tirar = Hud.IconBtn(Icone.Tipo.Lixo, "Desconectar só este aparelho", Hud.Danger);
+            tirar.IsVisible = did.Length > 0;
+            tirar.Click += async (_, _) =>
+            {
+                if (!await Dialogo.Confirmar(JanelaPrincipal.Atual, "Desconectar aparelho", $"Desconectar \"{nome}\"? Ele vai precisar ler o QR code de novo. Os outros continuam pareados.", "Desconectar", perigo: true)) return;
+                await Acao.Rodar(async api => { await api.DeleteAsync<JsonElement>("/api/devices/" + Uri.EscapeDataString(did)); await Info(); }, "Não desconectei o aparelho");
+            };
+            _aparelhos.Children.Add(Hud.Row(8, new Icone(Icone.Tipo.Celular, online ? Hud.Good : Hud.Accent) { Width = 14, Height = 14 },
+                Hud.T(nome, 12.5), Hud.T(when + (seen.Length > 0 ? "  ·  " + seen : ""), 11, Hud.SubText, font: Hud.Mono), tirar));
         }
         string name = info.S("name") ?? Environment.MachineName;
         // id: identidade deste sistema (o celular guarda um pareamento para o Linux e outro para o Windows do mesmo PC)
@@ -503,6 +658,7 @@ public sealed class PaginaConfiguracoes : Pagina
         _desligarOn.IsChecked = s?.ShutdownAt != null;
         if (!_desligarHora.IsFocused) _desligarHora.Text = s?.ShutdownAt ?? "01:00";
         _pularJogo.IsChecked = s?.SkipIfGame ?? true;
+        _semAviso.IsChecked = s?.SkipTimer ?? false;
         _redeParada.IsChecked = s?.AfterIdleNetwork ?? false;
         _loading = false;
         string up = p.UptimeSec is long u ? $"{u / 86400} d {u % 86400 / 3600} h {u % 3600 / 60} min" : "—";

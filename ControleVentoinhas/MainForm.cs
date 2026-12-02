@@ -62,6 +62,8 @@ public partial class MainForm : Form, IRemoteHost
     SessionsPage? _sessionsPage;
     GpuOcPage? _ocPage;
     readonly EnergyTracker _energy;
+    readonly CoolingHealth _saude;
+    SaudePage? _saudePage;
     readonly ClimaService _clima;
     EnergyPage? _energyPage;
     GabinetePage? _gabPage;
@@ -97,6 +99,8 @@ public partial class MainForm : Form, IRemoteHost
         _remote.Timeline = _timeline;
         _energy = new EnergyTracker(_cfg, _hw);
         _clima = new ClimaService(_cfg, _hw);
+        _saude = new CoolingHealth(_cfg, _hw, _energy, () => _cfg.Clima.Enabled ? _clima.Last?.Temp : null);
+        _remote.Saude = _saude;
         Text = "Central do PC";
         Font = Ui.F(9f);
         ClientSize = new Size(1360, 860);
@@ -124,12 +128,15 @@ public partial class MainForm : Form, IRemoteHost
         AddPage("Sessões", _sessionsPage);
         _energyPage = new EnergyPage(_cfg, _hw, _energy, _history, () => _saver.Request());
         AddPage("Energia", _energyPage);
+        _saudePage = new SaudePage(_saude, () => _saver.Request());
+        AddPage("Saúde", _saudePage);
         _ocPage = new GpuOcPage(_cfg, _hw, () => _saver.Request(), ApplyGpuFanCurve);
         AddPage("Overclock", _ocPage);
         BuildRgbPage();
         // Antes de qualquer jogo abrir: se o PC travou com overclock da última vez, volta ao padrão e registra.
         string? ocMsg = _ocPage.CheckLastRun();
         BuildSettingsPage();
+        AddPage("Versões", new VersionsPage());
         ShowPage(startPage != null && _pages.ContainsKey(startPage) ? startPage : "Ventoinhas");
         Shown += (_, _) =>
         {
@@ -150,7 +157,12 @@ public partial class MainForm : Form, IRemoteHost
 
         BuildTray();
         // O exe mudou de nome (CentralDoPC.exe): se a inicialização com o Windows está ligada, aponta para o exe atual.
-        Task.Run(() => { try { if (Autostart.IsEnabled()) Autostart.Enable(); } catch { } });
+        Task.Run(() =>
+        {
+            try { if (Autostart.IsEnabled()) Autostart.Enable(); } catch { }
+            // A tarefa "antes do login" também aponta para o exe e para a pasta deste usuário: atualiza depois de atualizar o programa
+            try { if (!Program.BeforeLogin && PreLogin.IsEnabled()) PreLogin.Enable(); } catch { }
+        });
         // Estes eventos chegam pela thread de hardware: passam para a thread da interface com BeginInvoke.
         _hw.SafetyTriggered += () => OnUi(() =>
         {
@@ -197,6 +209,9 @@ public partial class MainForm : Form, IRemoteHost
         };
         _energy.Warn += (title, text) => ShowBalloon(7000, title, text, ToolTipIcon.Warning, "Energia");
         _energy.PrefsChanged += () => _saver.Request();
+        _saude.PrefsChanged += () => _saver.Request();
+        _saude.Warn += (title, text) => ShowBalloon(9000, title, text, ToolTipIcon.Warning, "Saúde");
+        _saude.TestFinished += (title, text) => ShowBalloon(9000, title, text, ToolTipIcon.Info, "Saúde");
         _tray.BalloonTipClicked += (_, _) =>
         {
             if (_balloonPage == UpdatePage) { ApplyUpdateNow(); return; }
@@ -207,7 +222,7 @@ public partial class MainForm : Form, IRemoteHost
         _updTimer.Tick += (_, _) =>
         {
             var u = _cfg.Update;
-            if (!u.Auto || !Installer.IsInstalled || (DateTime.UtcNow - _startedAt).TotalMinutes < 2) return;
+            if (Program.BeforeLogin || !u.Auto || !Installer.IsInstalled || (DateTime.UtcNow - _startedAt).TotalMinutes < 2) return;
             if (Installer.Pending() != null) { ApplyWhenIdle(); return; }
             if (u.LastCheck is DateTime last && last <= DateTime.Now && (DateTime.Now - last).TotalHours < 6) return;
             _ = CheckUpdatesAsync(manual: false);
@@ -229,7 +244,7 @@ public partial class MainForm : Form, IRemoteHost
 
         if (ocMsg != null && _startHidden) _tray.ShowBalloonTip(8000, "Overclock desligado", ocMsg, ToolTipIcon.Warning);
         if (_ocPage != null) _ocPage.Notify += (title, text) => _tray.ShowBalloonTip(5000, title, text, ToolTipIcon.Info);
-        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); StopRgb(); _timeline.Dispose(); _sessions.Dispose(); _energy.Save(); SaveHistory(); _saver.Flush(); _hw.Shutdown(); };
+        SystemEvents.SessionEnding += (_, _) => { _ocPage?.Shutdown(); StopRgb(); _timeline.Dispose(); _saude.Dispose(); _sessions.Dispose(); _energy.Save(); SaveHistory(); _saver.Flush(); _hw.Shutdown(); };
         RefreshUi(_hw.Latest, pushHistory: false);
         _clima.Changed += () => { if (IsHandleCreated && !IsDisposed) BeginInvoke(ShowClima); };
         _clima.Start();
@@ -371,7 +386,7 @@ public partial class MainForm : Form, IRemoteHost
             using (var pen = new Pen(Theme.Alpha(Theme.Accent, 80))) g.DrawPath(pen, path);
         };
         int nx = 10;
-        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gabinete", Icon2.Eye), ("Gráficos", Icon2.Chart), ("Linha do tempo", Icon2.Clock), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Overclock", Icon2.Bolt), ("RGB", Icon2.Bulb), ("Configurações", Icon2.Gear) })
+        foreach (var (name, icon) in new[] { ("Ventoinhas", Icon2.Fan), ("Gabinete", Icon2.Eye), ("Gráficos", Icon2.Chart), ("Linha do tempo", Icon2.Clock), ("Sensores", Icon2.Thermo), ("Sessões", Icon2.Play), ("Energia", Icon2.Plug), ("Saúde", Icon2.Heart), ("Overclock", Icon2.Bolt), ("RGB", Icon2.Bulb), ("Configurações", Icon2.Gear), ("Versões", Icon2.Tag) })
         {
             var b = new NavItem(name, icon) { Tint = NavTint(name), Location = new Point(nx, 6) };
             if (name is "Configurações" or "Linha do tempo") b.Width = 104;
@@ -455,6 +470,7 @@ public partial class MainForm : Form, IRemoteHost
         _profile.SelectedItem = _cfg.ActiveProfile;
         _profile.EndUpdate();
         RefreshProfileChips();
+        _gamesReload?.Invoke();
     }
 
     /// <summary>Botões dos perfis acima das ventoinhas (atalho para trocar de perfil).</summary>
@@ -511,7 +527,7 @@ public partial class MainForm : Form, IRemoteHost
     static Color NavTint(string page) => page switch
     {
         "Ventoinhas" => Theme.Sky, "Gabinete" => Theme.Red, "Gráficos" => Theme.Blue, "Sensores" => Theme.Orange,
-        "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, "RGB" => Theme.Lime, "Linha do tempo" => Theme.Orange, _ => Theme.Slate
+        "Sessões" => Theme.Lime, "Energia" => Theme.Teal, "Overclock" => Theme.Yellow, "RGB" => Theme.Lime, "Linha do tempo" => Theme.Orange, "Saúde" => Theme.Red, "Versões" => Theme.Teal, _ => Theme.Slate
     };
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -974,6 +990,17 @@ public partial class MainForm : Form, IRemoteHost
             if (!ok) Warn("Não foi possível alterar a inicialização automática.");
         };
         RowOf(t2, "Inicialização", auto);
+        var preLogin = Check("Servir o celular antes do login (tela de entrada do Windows)", false);
+        try { preLogin.Checked = PreLogin.IsEnabled(); } catch { }
+        preLogin.CheckedChanged += (_, _) =>
+        {
+            if (_remoteSync) return;
+            bool ok = preLogin.Checked ? PreLogin.Enable() : PreLogin.Disable();
+            if (!ok) Warn("Não foi possível alterar a inicialização antes do login.");
+        };
+        RowOf(t2, "Antes do login", preLogin,
+            "Liga a Central na inicialização do PC, sem janela, para o celular e o relógio mandarem desligar, reiniciar ou trocar de sistema já na tela de entrada. " +
+            "Quando você entra no Windows a Central normal assume. Depois de SAIR da conta (logoff) ela só volta no próximo boot.");
 
         var t3 = Section("Segurança & notificações", "Vale sempre, em qualquer perfil. Avisos de outros sensores (VRM, chipset) ficam na aba Sensores.");
         var safety = Num(60, 100, _cfg.SafetyTemp);
@@ -1100,6 +1127,8 @@ public partial class MainForm : Form, IRemoteHost
         var remote = new RemotePanel(_cfg, _remote, () => _saver.Request());
         t6.Controls.Add(remote); t6.SetColumnSpan(remote, 2);
 
+        BuildGameProfilesSection(Section("Perfil por jogo", "Cada jogo pode ter o próprio perfil de ventoinhas. Quando ele abre, a Central troca sozinha.", labelW: 170), RowOf, Check);
+        BuildBootSwitchSection(Section("Reiniciar no outro sistema", "Reinicia o PC direto no Debian (Linux) só desta vez, sem mexer na ordem de boot.", labelW: 190), RowOf, Check);
         BuildClimaSection(Section("Clima lá fora", "A temperatura de Santa Luzia/MG (Open-Meteo, grátis). Nos dias quentes o ar do quarto já entra quente: as curvas sobem um pouco.", labelW: 190), RowOf, Num, Check);
 
         var t7 = Section($"Sobre · Central do PC · versão {AppInfo.Version}", "Backup dos perfis e ajustes, informações do PC e imagens para enviar.", full: true);
@@ -1208,7 +1237,7 @@ public partial class MainForm : Form, IRemoteHost
     {
         _tray.Icon = MakeFanIcon(16);
         _tray.Text = "Central do PC";
-        _tray.Visible = true;
+        _tray.Visible = !Program.BeforeLogin;   // sem janela e sem ícone antes do login
         var menu = new ContextMenuStrip();
         menu.Opening += (_, _) =>
         {
@@ -1345,6 +1374,7 @@ public partial class MainForm : Form, IRemoteHost
             _history.Push(_sample);
             _sessions.OnSnapshot(snap, pw);
             _timeline.OnSnapshot(snap, pw);
+            _saude.OnSnapshot(snap);
             if (!ReferenceEquals(_hw.Disks, _seenDisks)) { _seenDisks = _hw.Disks; CheckDiskHealth(_seenDisks); }
         }
 
@@ -1614,7 +1644,7 @@ public partial class MainForm : Form, IRemoteHost
         }
         // Abre a instalada (com os mesmos perfis) e fecha esta
         _saver.Flush();
-        _energy.Save();
+        _energy.Save(); _saude.Save();
         try { Installer.StartInstalled(Array.Empty<string>()); }
         catch (Exception ex) { Warn("Instalei, mas não consegui abrir a versão instalada: " + ex.Message); return; }
         _noSave = true;
@@ -1681,7 +1711,7 @@ public partial class MainForm : Form, IRemoteHost
     {
         if (_updBusy || _exiting || _sessions.Current != null || _sessions.GameRunning || _ocPage?.RunningTest != null) return;
         // "Desligar quando terminar o download" não sobrevive ao reinício, e um aviso de desligar pode estar contando
-        if (_power is { } pw && (pw.AfterIdleNetwork || pw.PendingAction != null)) return;
+        if (_power is { } pw && (pw.AfterIdleNetwork || pw.PendingAction != null || pw.TimerAt != null)) return;
         if (Installer.UserIdle() < TimeSpan.FromMinutes(10)) return;
         if (Installer.Pending() == null) return;
         Restart(hidden: !Visible || WindowState == FormWindowState.Minimized);
@@ -1691,12 +1721,15 @@ public partial class MainForm : Form, IRemoteHost
     {
         // Grava antes de abrir a nova instância, senão ela pode ler o arquivo antigo.
         if (!skipSave) _saver.Flush(); else _saver.Cancel();
-        _energy.Save();
+        _energy.Save(); _saude.Dispose();
         SaveHistory();
         _noSave = true;
         Process.Start(new ProcessStartInfo(Application.ExecutablePath, hidden ? "--reiniciar --minimizado" : "--reiniciar") { UseShellExecute = false });
         ExitApp();
     }
+
+    /// <summary>Passagem de turno (3.27): a Central do usuário pediu a vez à instância sem janela, que sai como o "Sair" da bandeja.</summary>
+    public void QuitForHandoff() { if (!_exiting) ExitApp(); }
 
     void ExitApp()
     {
@@ -1744,7 +1777,7 @@ public partial class MainForm : Form, IRemoteHost
         _clima.Dispose();
         _sessions.Dispose();
         StopRgb();
-        _energy.Save();
+        _energy.Save(); _saude.Dispose();
         SaveHistory();
         _remote.Dispose();
         _hw.Shutdown();

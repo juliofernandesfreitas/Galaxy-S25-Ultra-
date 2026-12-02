@@ -297,6 +297,13 @@ sealed class AndroidHudCanvas : IHudCanvas, IDisposable
 
     // ---- Texto ----
 
+    public float MeasureText(string s, float size, HudFont font)
+    {
+        if (string.IsNullOrEmpty(s)) return 0;
+        TextStyle(new Rgba(255, 255, 255), size, font);
+        return _text.MeasureText(s);
+    }
+
     void TextStyle(Rgba c, float size, HudFont font)
     {
         int v = Argb(c);

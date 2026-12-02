@@ -226,11 +226,22 @@ public sealed partial class RemoteServer
             {
                 var page = _host.GpuOc ?? throw Conflict("Overclock indisponível neste PC.");
                 if (page.RemoteApply(key) is string err) throw Conflict(err);
+                Audit(req.HttpContext, "Overclock da GPU aplicado", $"Perfil \"{key}\".");
                 return GpuOcJson();
             }));
         }));
-        app.MapPost("/api/gpuoc/reset", () => Api(async () => Ok(await OnUi(() => { _host.GpuOc?.RemoteReset(); return GpuOcJson(); }))));
-        app.MapPost("/api/gpuoc/stop", () => Api(async () => Ok(await OnUi(() => { _host.GpuOc?.RemoteStop(); return GpuOcJson(); }))));
+        app.MapPost("/api/gpuoc/reset", (HttpRequest req) => Api(async () => Ok(await OnUi(() =>
+        {
+            _host.GpuOc?.RemoteReset();
+            Audit(req.HttpContext, "Overclock da GPU voltou ao padrão", null, 0);
+            return GpuOcJson();
+        }))));
+        app.MapPost("/api/gpuoc/stop", (HttpRequest req) => Api(async () => Ok(await OnUi(() =>
+        {
+            _host.GpuOc?.RemoteStop();
+            Audit(req.HttpContext, "Teste de overclock parado", null, 0);
+            return GpuOcJson();
+        }))));
 
         // ---------- Configurações ----------
         app.MapGet("/api/settings", () => Api(async () => Ok(await SettingsJson())));
@@ -279,6 +290,15 @@ public sealed partial class RemoteServer
         MapRgbApi(app);
         MapTimelineApi(app);
         MapDiagnosticoApi(app);
+        MapSaudeApi(app);
+        // ---------- Backup, tela do PC e avisos (3.21) ----------
+        MapBackupApi(app);
+        // ---------- Aparelhos pareados (3.25) ----------
+        MapDevicesApi(app);
+        // ---------- Reiniciar no outro sistema (3.26) ----------
+        MapBootApi(app);
+        MapTailscaleApi(app);
+        MapGuestsApi(app);
     }
 
     // ================= JSON: leitura do corpo =================

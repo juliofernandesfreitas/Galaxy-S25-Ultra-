@@ -187,7 +187,7 @@ public class EnergyLast30Dto
 {
     public float Kwh { get; set; }
     public float Cost { get; set; }
-    public int TrackedDays { get; set; }
+    public float TrackedDays { get; set; }
     public float? PerDayKwh { get; set; }
     public float? PerDayCost { get; set; }
     public float? OnHoursPerDay { get; set; }
@@ -493,6 +493,31 @@ public class PowerPendingDto
     public DateTime? At { get; set; }
     public int? SecondsLeft { get; set; }
     public string? Reason { get; set; }
+    /// <summary>Reinício para o outro sistema: "linux" ou "windows" (servidor 3.26+); null num reinício normal.</summary>
+    public string? Target { get; set; }
+    public string? TargetLabel { get; set; }
+}
+
+/// <summary>Reiniciar no outro sistema (servidor 3.26+): GET /api/bootswitch.</summary>
+public class BootSwitchDto
+{
+    public string? Os { get; set; }
+    public string? Target { get; set; }
+    public string? TargetLabel { get; set; }
+    public bool Available { get; set; }
+    public string? Reason { get; set; }
+    public string? Bitlocker { get; set; }
+    /// <summary>Entrada do firmware usada como o outro sistema (null = não achou). Auto = achada sozinha.</summary>
+    public BootEntryDto? Entry { get; set; }
+    /// <summary>Todas as entradas do firmware, para escolher na mão quando há mais de uma candidata.</summary>
+    public List<BootEntryDto> Entries { get; set; } = new();
+}
+
+public class BootEntryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool Auto { get; set; }
 }
 
 public class PowerScheduleDto
@@ -500,6 +525,11 @@ public class PowerScheduleDto
     public string? ShutdownAt { get; set; }
     public bool SkipIfGame { get; set; }
     public bool AfterIdleNetwork { get; set; }
+    /// <summary>Sem o aviso de 30 s nos comandos Desligar, Reiniciar e Reiniciar no outro sistema (servidor 3.27+).</summary>
+    public bool SkipTimer { get; set; }
+    /// <summary>Timer "desligar daqui a N min" (servidor 3.21+).</summary>
+    public int? TimerMinutes { get; set; }
+    public int? TimerSecondsLeft { get; set; }
 }
 
 public class PowerNetworkDto
@@ -521,6 +551,8 @@ public class PowerDto
     public PowerPendingDto? Pending { get; set; }
     public PowerScheduleDto? Schedule { get; set; }
     public PowerNetworkDto? Network { get; set; }
+    /// <summary>O próximo desligamento, igual ao do status (servidor 3.21+).</summary>
+    public ShutdownDto? Next { get; set; }
 }
 
 // ---------- Processos (PC 3.15.0) ----------
@@ -667,4 +699,80 @@ public class TailscaleDto
     public bool Running { get; set; }
     public string? Ip { get; set; }
     public string? Ipv6 { get; set; }
+}
+
+
+/// <summary>Avisos do PC: quais estão ligados e os últimos (servidor 3.21+).</summary>
+public class NoticesDto
+{
+    public bool Download { get; set; }
+    public bool Render { get; set; }
+    public bool GameUpdate { get; set; }
+    public List<string> ExtraRenderApps { get; set; } = new();
+    public List<string> DownloadDirs { get; set; } = new();
+    public int SteamLibraries { get; set; }
+    public List<NoticeDto> Recent { get; set; } = new();
+}
+
+public class ScreenInfoDto
+{
+    public int Index { get; set; }
+    public string Name { get; set; } = "";
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool Primary { get; set; }
+}
+
+public class ScreensDto
+{
+    public bool Supported { get; set; }
+    public string? Problem { get; set; }
+    public List<ScreenInfoDto> Screens { get; set; } = new();
+}
+
+public class RestoreResultDto
+{
+    public bool Restarting { get; set; }
+    public int Profiles { get; set; }
+    public string? Message { get; set; }
+}
+
+/// <summary>GET /api/tailscale (servidor 3.27+): diagnóstico do Tailscale no PC, no Windows e no Debian.</summary>
+public class TailscaleDiagDto
+{
+    public bool Installed { get; set; }
+    public bool DaemonRunning { get; set; }
+    public bool Authenticated { get; set; }
+    public string? State { get; set; }
+    public string? Ip { get; set; }
+    public string? HostName { get; set; }
+    public bool Ok { get; set; }
+    /// <summary>0 tudo certo, 1 atenção, 2 problema.</summary>
+    public int Level { get; set; }
+    public string? Summary { get; set; }
+    public string? AuthUrl { get; set; }
+    public bool Reachable { get; set; }
+    public string? Os { get; set; }
+}
+
+/// <summary>Acesso de visita (servidor 3.27+): POST /api/guests devolve o token e o link do QR; GET lista sem o token.</summary>
+public class GuestDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public DateTime? CreatedAt { get; set; }
+    public DateTime? ExpiresAt { get; set; }
+    public int? SecondsLeft { get; set; }
+    public DateTime? LastSeen { get; set; }
+    public string? LastIp { get; set; }
+    public bool Online { get; set; }
+    // Só na criação (POST /api/guests)
+    public string? Token { get; set; }
+    public int? Hours { get; set; }
+    public string? Link { get; set; }
+}
+
+public class GuestListDto
+{
+    public List<GuestDto> Guests { get; set; } = new();
 }

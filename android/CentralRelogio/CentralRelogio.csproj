@@ -5,9 +5,10 @@
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<RootNamespace>CentralRelogio</RootNamespace>
-		<ApplicationId>com.juliofreitas.controleventoinhas.relogio</ApplicationId>
-		<ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
-		<ApplicationVersion>1</ApplicationVersion>
+		<!-- Igual ao do celular: o Wear Data Layer (relógio ↔ celular) só fala entre apps com o mesmo pacote e a mesma assinatura -->
+		<ApplicationId>com.juliofreitas.controleventoinhas</ApplicationId>
+		<ApplicationDisplayVersion>1.14.0</ApplicationDisplayVersion>
+		<ApplicationVersion>20</ApplicationVersion>
 		<SupportedOSPlatformVersion>30.0</SupportedOSPlatformVersion>
 		<AndroidPackageFormat>apk</AndroidPackageFormat>
 		<!-- Relógios Galaxy podem rodar 32 ou 64 bits -->
@@ -16,6 +17,19 @@
 	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
 		<TrimMode>partial</TrimMode>
 	</PropertyGroup>
+	<!-- Bloco (Tile) e complicação do mostrador -->
+	<ItemGroup>
+		<PackageReference Include="Xamarin.AndroidX.Wear.Tiles" Version="1.6.2" />
+		<PackageReference Include="Xamarin.GooglePlayServices.Wearable" Version="119.0.0.6" />
+		<PackageReference Include="Xamarin.AndroidX.Wear.WatchFace.Complications.Data.Source" Version="1.3.0.2" />
+		<PackageReference Include="Xamarin.AndroidX.Wear.Ongoing" Version="1.1.0.3" />
+	</ItemGroup>
+	<!-- O desenho do Bloco é em Java (a ligação C# da ProtoLayout devolvia nulos no aparelho); o proguard guarda as classes dela -->
+	<ItemGroup>
+		<AndroidJavaSource Include="Java/PcTile.java" />
+		<AndroidJavaSource Include="Java/PcPowerTile.java" />
+		<ProguardConfiguration Include="proguard-rules.pro" />
+	</ItemGroup>
 	<!-- Mesmo cliente do PC que o app do celular usa -->
 	<ItemGroup>
 		<Compile Include="../ControleVentoinhasMobile/Services/Models.cs" Link="Shared/Models.cs" />

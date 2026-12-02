@@ -492,6 +492,13 @@ sealed class GdiHudCanvas : IHudCanvas, IDisposable
         TextRenderer.DrawText(_g, s, FontFor(font, size), r, color, flags);
     }
 
+    public float MeasureText(string s, float size, HudFont font)
+    {
+        if (string.IsNullOrEmpty(s)) return 0;
+        var sz = TextRenderer.MeasureText(_g, s, FontFor(font, size), new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        return _k > 0 ? sz.Width / _k : sz.Width;
+    }
+
     // ---- Caminhos rápidos do gabinete 3D ----
 
     public float PixelScale => _k;

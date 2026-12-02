@@ -608,7 +608,7 @@ public sealed class TimelineScene
         }
 
         // Gráfico do trecho
-        if (e.Kind is not (TimelineKinds.Crash or TimelineKinds.Sleep or TimelineKinds.Boot or TimelineKinds.GameStart or TimelineKinds.GameEnd))
+        if (e.Kind is not (TimelineKinds.Crash or TimelineKinds.Sleep or TimelineKinds.Boot or TimelineKinds.GameStart or TimelineKinds.GameEnd or TimelineKinds.Remote))
         {
             Section(c, "TEMPERATURA EM VOLTA DO EVENTO", cx, ref y, cw, p);
             TimelineDraw.Trace(c, cx, y, cw, 160, e, p);

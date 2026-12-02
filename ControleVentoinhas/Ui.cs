@@ -5,7 +5,7 @@ using System.Drawing.Text;
 namespace ControleVentoinhas;
 
 /// <summary>Ícones desenhados à mão (não dependem de fonte de ícones instalada).</summary>
-public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone, Bolt, Plug, Bulb, Clock }
+public enum Icon2 { None, Fan, Chart, Thermo, Gear, Spark, Pause, Play, Plus, Edit, Trash, Search, Eye, EyeOff, Copy, Wand, Phone, Bolt, Plug, Bulb, Clock, Heart, Tag }
 
 public static class Ui
 {
@@ -281,6 +281,15 @@ public static class Ui
                 using (var p2 = Round(new RectangleF(x + w * .25f, y + 1, w * .5f, h - 2), 3)) g.DrawPath(pen, p2);
                 g.DrawLine(pen, cx - 1, y + h * .82f, cx + 1, y + h * .82f);
                 break;
+            case Icon2.Tag:
+            {
+                // Versões: etiqueta com o furo
+                var pts = new[] { new PointF(x + w * .1f, y + h * .1f), new PointF(x + w * .52f, y + h * .1f), new PointF(x + w * .92f, y + h * .5f),
+                    new PointF(x + w * .52f, y + h * .9f), new PointF(x + w * .1f, y + h * .48f) };
+                g.DrawPolygon(pen, pts);
+                g.DrawEllipse(pen, x + w * .23f, y + h * .23f, w * .14f, h * .14f);
+                break;
+            }
             case Icon2.Clock:
                 // Linha do tempo: relógio com os ponteiros e uma seta de volta
                 g.DrawArc(pen, x + w * .12f, y + h * .12f, w * .76f, h * .76f, -60, 300);
@@ -288,6 +297,18 @@ public static class Ui
                 g.DrawLine(pen, cx, cy, cx + w * .18f, cy + h * .1f);
                 g.DrawLine(pen, x + w * .62f, y + h * .13f, x + w * .8f, y + h * .16f);
                 g.DrawLine(pen, x + w * .8f, y + h * .16f, x + w * .76f, y + h * .34f);
+                break;
+            case Icon2.Heart:
+                // Saúde: coração com o pulso no meio
+                {
+                    float[] hx = { .5f, .12f, .08f, .18f, .34f, .5f, .66f, .82f, .92f, .88f, .5f };
+                    float[] hy = { .9f, .52f, .32f, .16f, .13f, .27f, .13f, .16f, .32f, .52f, .9f };
+                    var pts = new PointF[hx.Length];
+                    for (int i = 0; i < hx.Length; i++) pts[i] = new PointF(x + w * hx[i], y + h * hy[i]);
+                    g.DrawLines(pen, pts);
+                    g.DrawLines(pen, new[] { new PointF(x + w * .22f, y + h * .5f), new PointF(x + w * .38f, y + h * .5f), new PointF(x + w * .45f, y + h * .34f),
+                        new PointF(x + w * .55f, y + h * .66f), new PointF(x + w * .62f, y + h * .5f), new PointF(x + w * .78f, y + h * .5f) });
+                }
                 break;
         }
         g.Restore(st);

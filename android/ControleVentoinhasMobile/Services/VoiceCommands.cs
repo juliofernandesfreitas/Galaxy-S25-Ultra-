@@ -37,6 +37,8 @@ public static class VoiceCommands
     static readonly (string[] Words, string Route, string Name)[] Screens =
     {
         (new[] { "processo", "gerenciador", "tarefa" }, "//mais/processos", "Processos"),
+        (new[] { "tela do pc", "ver a tela", "mostrar a tela", "print" }, "//mais/tela", "Tela do PC"),
+        (new[] { "backup", "copia de seguranca" }, "//mais/backup", "Backup"),
         (new[] { "ventoinha", "fan", "cooler" }, "//ventoinhas", "Ventoinhas"),
         (new[] { "sensor", "temperatura" }, "//sensores", "Sensores"),
         (new[] { "energia", "consumo", "conta de luz" }, "//energia", "Energia"),
@@ -72,7 +74,7 @@ public static class VoiceCommands
         {
             // Ligar o PC: o PC está desligado, então não passa pela conexão
             if (Has(t, "ligar o pc", "ligar pc", "ligue o pc", "liga o pc", "acordar", "acorda"))
-                return await WakeAsync();
+                return await WakeAsync(confirm);
 
             if (Has(t, "jogar no pc", "pc gamer", "modo jogo", "modo game", "modo gamer", "vou jogar", "hora do jogo", "jogar"))
                 return await GameModeAsync();
@@ -232,6 +234,8 @@ public static class VoiceCommands
             _ => ("", "", "", "Desligamento cancelado."),
         };
         if (title.Length > 0 && !await confirm(title, msg, ok)) return new("Tudo bem, não fiz nada.");
+        if (action is "restart" or "shutdown" && !await SecureConfirm.AskAsync(title, "Confirme com a digital"))
+            return new("Sem a digital, não fiz nada.", false);
         await LiveService.CallAnyAsync((a, ct) => a.PostAsync<PowerDto>("/api/power", new { action }, ct));
         return new(done);
     }
@@ -242,13 +246,16 @@ public static class VoiceCommands
         return new(on ? "Gravando a sessão." : "Gravação parada. O relatório está em Sessões.");
     }
 
-    static async Task<Result> WakeAsync()
+    static async Task<Result> WakeAsync(Confirm confirm)
     {
-        var pc = ConnectionStore.Current;
+        var pc = ConnectionStore.WakeTarget();
         if (pc?.Mac == null || !WakeOnLan.TryParseMac(pc.Mac, out _))
             return new("Ainda não sei o endereço da placa de rede. Abra Ligar e desligar o PC uma vez com o PC ligado.", false);
+        if (!await confirm($"Ligar {ConnectionStore.Name}?", "O celular manda o sinal de Wake-on-LAN e espera o PC responder.", "Ligar"))
+            return new("Tudo bem, não liguei.");
         await WakeOnLan.SendAsync(pc.Mac, pc.Broadcast);
-        return new("Sinal enviado. O PC deve ligar em alguns segundos.");
+        BootSwitch.BeginWake();
+        return new("Sinal enviado. O PC deve ligar em alguns segundos; o app avisa qual sistema subiu.");
     }
 }
 

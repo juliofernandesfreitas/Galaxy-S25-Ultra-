@@ -205,7 +205,11 @@ public sealed partial class RemoteServer
 
     async Task<object> LocalInfo()
     {
-        var devices = await OnUi(() => _cfg.RemoteDevices.Select(d => new { name = d.Name, pairedAt = Iso(d.PairedAt) }).ToList());
+        var devices = await OnUi(() => _cfg.PairedDevices.OrderByDescending(d => d.LastSeen ?? d.PairedAt).Select(d => new
+        {
+            id = d.Id, name = d.Name, pairedAt = Iso(d.PairedAt), lastSeen = Iso(d.LastSeen), seen = SeenText(d.LastSeen),
+            lastAway = d.LastAway, online = DeviceOnline(d.Id),
+        }).ToList());
         var host = Host;
         string[] notes, drivers;
         try { notes = LinuxHardware.Notes.ToArray(); drivers = LinuxHardware.Drivers.ToArray(); }

@@ -79,6 +79,18 @@
     <Compile Include="../../ControleVentoinhas/Diagnostico.cs" Link="Comum/Diagnostico.cs" />
     <Compile Include="../../ControleVentoinhas/Montagem.cs" Link="Comum/Montagem.cs" />
     <Compile Include="../../ControleVentoinhas/RemoteApiDiagnostico.cs" Link="Comum/RemoteApiDiagnostico.cs" />
+    <Compile Include="../../ControleVentoinhas/SaudeModel.cs" Link="Comum/SaudeModel.cs" />
+    <Compile Include="../../ControleVentoinhas/Saude.cs" Link="Comum/Saude.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiSaude.cs" Link="Comum/RemoteApiSaude.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiBackup.cs" Link="Comum/RemoteApiBackup.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiDevices.cs" Link="Comum/RemoteApiDevices.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiBoot.cs" Link="Comum/RemoteApiBoot.cs" />
+    <Compile Include="../../ControleVentoinhas/BootSwitch.cs" Link="Comum/BootSwitch.cs" />
+    <Compile Include="../../ControleVentoinhas/PcIdentity.cs" Link="Comum/PcIdentity.cs" />
+    <Compile Include="../../ControleVentoinhas/TailscaleDiag.cs" Link="Comum/TailscaleDiag.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiTailscale.cs" Link="Comum/RemoteApiTailscale.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiGuests.cs" Link="Comum/RemoteApiGuests.cs" />
+    <Compile Include="../../ControleVentoinhas/PcNotices.cs" Link="Comum/PcNotices.cs" />
   </ItemGroup>
 
   <ItemGroup>

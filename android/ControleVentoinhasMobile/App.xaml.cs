@@ -74,11 +74,12 @@ public partial class App : Application
     /// <summary>Link cventoinhas://pair?... (QR lido pela câmera do próprio celular).</summary>
     public static void HandlePairLink(string? uri)
     {
-        if (!QrPairing.TryParse(uri, out var qr)) return;
+        bool isGuest = QrPairing.TryParseGuest(uri, out var guest);
+        if (!isGuest && !QrPairing.TryParse(uri, out var qr)) return;
         LiveService.Instance.Stop();
         var nav = new NavigationPage(new ConnectPage());
         SetRoot(nav);
-        _ = nav.PushAsync(new QrScanPage(qr));
+        _ = nav.PushAsync(isGuest ? new QrScanPage(null, guest) : new QrScanPage(QrPairing.TryParse(uri, out var q2) ? q2 : null));
     }
 
     /// <summary>Token recusado: pede o código para quem está respondendo no endereço (o mesmo PC ou o outro sistema dele).</summary>

@@ -56,7 +56,9 @@ public record StatusDto(string App, string Version, string Name, bool SafetyActi
     string ActiveProfile, List<string> Profiles, List<TempDto> Temps, List<FanDto> Fans,
     int? IntervalMs = null, PerfDto? Perf = null, List<DiskDto>? Disks = null,
     RecordingDto? Recording = null, HardwareDto? Hardware = null, long? UptimeSec = null,
-    CaseSetup? Case = null, RgbLookDto? Rgb = null, ClimaDto? Clima = null);
+    CaseSetup? Case = null, RgbLookDto? Rgb = null, ClimaDto? Clima = null,
+    ShutdownDto? Shutdown = null, List<NoticeDto>? Notices = null,
+    string? Os = null, string? PcId = null);
 
 record PairRequest(string? Code, string? Device);
 record NameRequest(string? Name);
@@ -115,6 +117,10 @@ public interface IRemoteHost
     ClimaService Clima { get; }
     /// <summary>As preferências do clima mudaram (já validadas): salva, recalcula o reforço e atualiza a janela.</summary>
     void ClimaChanged();
+
+    // ---- Backup pelo celular (3.21) ----
+    /// <summary>Troca toda a configuração (já validada, com o pareamento e a rede daqui) e reabre o programa/serviço.</summary>
+    void RestoreConfig(AppConfig imported);
 }
 
 /// <summary>Configurações gerais pedidas pelo celular; null = não muda.</summary>
@@ -155,7 +161,7 @@ public sealed partial class RemoteServer : IDisposable
     WebApplication? _app;
     CancellationTokenSource? _stopping;
     Task? _discovery;
-    volatile HashSet<string> _tokenHashes = new();
+    volatile Dictionary<string, RemoteDevice> _tokenHashes = new();
     volatile StatusDto? _last;
     volatile string? _lastMessage;
     volatile string _code = "";
@@ -205,6 +211,12 @@ public sealed partial class RemoteServer : IDisposable
             _saveNow();
         }
         ServerId = _cfg.RemoteId;
+        PcIdentity.Warm();
+        _guestSweep = new System.Threading.Timer(_ => SweepGuests(), null, 30_000, 30_000);
+        Notices = new PcNotices(cfg, () => _host.Sessions.GameRunning, () => _hw.Latest.GpuLoad)
+        {
+            Active = () => _app != null && !LoopbackOnly,
+        };
         _away = _cfg.RemoteAway;
         NewPairingCode();
         ReloadTokens();
@@ -303,6 +315,8 @@ public sealed partial class RemoteServer : IDisposable
         var app = _app; _app = null;
         if (app != null) _ = app.StopAsync(new CancellationTokenSource(TimeSpan.FromSeconds(1)).Token);
         _fps.Dispose();
+        Notices.Dispose();
+        _guestSweep.Dispose();
     }
 
     // ================= Pareamento =================
@@ -324,8 +338,56 @@ public sealed partial class RemoteServer : IDisposable
         RaiseChanged();
     }
 
-    void ReloadTokens() =>
-        _tokenHashes = _cfg.RemoteDevices.Select(d => d.TokenHash).ToHashSet(StringComparer.Ordinal);
+    /// <summary>Esquece um aparelho só (os outros continuam pareados). Chamar na thread da interface.</summary>
+    public bool ForgetDevice(string id)
+    {
+        var d = _cfg.RemoteDevices.FirstOrDefault(x => x.Id == id);
+        if (d == null) return false;
+        _cfg.RemoteDevices.Remove(d);
+        _saveNow();
+        ReloadTokens();
+        foreach (var c in _clients.Keys) if (c.DeviceId == id) c.Abort();
+        RaiseChanged();
+        return true;
+    }
+
+    /// <summary>Aparelhos com o WebSocket aberto agora (pelo id).</summary>
+    public bool DeviceOnline(string id) => _clients.Keys.Any(c => c.DeviceId == id);
+
+    void ReloadTokens()
+    {
+        var map = new Dictionary<string, RemoteDevice>(StringComparer.Ordinal);
+        foreach (var d in _cfg.RemoteDevices) map.TryAdd(d.TokenHash, d);
+        _tokenHashes = map;
+    }
+
+    const string CallerKey = "cv.device";
+    readonly ConcurrentDictionary<string, long> _touched = new();
+
+    /// <summary>O aparelho pareado que fez este pedido (null = a janela do próprio PC no Linux).</summary>
+    static RemoteDevice? Caller(HttpContext ctx) => ctx.Items.TryGetValue(CallerKey, out var d) ? d as RemoteDevice : null;
+
+    /// <summary>Nome do aparelho que fez o pedido, para a linha do tempo ("Galaxy S25 Ultra" ou "a janela do PC").</summary>
+    static string CallerName(HttpContext ctx) => Caller(ctx)?.Name is { Length: > 0 } n ? n : "a janela do PC";
+
+    /// <summary>Guarda o último acesso (no máximo 1 vez por minuto, na thread da interface, gravação com atraso).</summary>
+    void Touch(RemoteDevice d, HttpContext ctx)
+    {
+        long tick = Environment.TickCount64;
+        if (_touched.TryGetValue(d.Id, out var last) && tick - last < 60_000) return;
+        _touched[d.Id] = tick;   // marca já para não postar de novo no mesmo minuto
+        var now = DateTime.Now;
+        var ip = ctx.Connection.RemoteIpAddress;
+        string? ipText = ip == null ? null : (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+        bool away = Tailnet.InRange(ip);
+        _ui.Post(_ =>
+        {
+            d.LastSeen = now;
+            d.LastIp = ipText;
+            d.LastAway = away;
+            _save();
+        }, null);
+    }
 
     static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
@@ -335,7 +397,17 @@ public sealed partial class RemoteServer : IDisposable
         if (string.IsNullOrEmpty(token)) token = ctx.Request.Query["token"].FirstOrDefault();
         if (string.IsNullOrEmpty(token) || token.Length > 200) return false;
         string hash = Hash(token);
-        if (_tokenHashes.Contains(hash)) return true;
+        if (_tokenHashes.TryGetValue(hash, out var dev))
+        {
+            if (dev.Guest && (dev.ExpiresAt is not DateTime exp || exp <= DateTime.Now))
+            {
+                ctx.Items["cv.guestExpired"] = true;   // a visita acabou: 401 com mensagem própria
+                return false;
+            }
+            ctx.Items[CallerKey] = dev;
+            Touch(dev, ctx);
+            return true;
+        }
         bool other = false;
         PlatformAuthorized(ctx, hash, ref other);
         return other;
@@ -361,7 +433,11 @@ public sealed partial class RemoteServer : IDisposable
             if (!CryptographicOperations.FixedTimeEquals(given, expected)) return null;
 
             string t = Base64Url(RandomNumberGenerator.GetBytes(32));
-            _cfg.RemoteDevices.Add(new RemoteDevice { Name = device, TokenHash = Hash(t), PairedAt = DateTime.Now });
+            _cfg.RemoteDevices.Add(new RemoteDevice
+            {
+                Name = device, TokenHash = Hash(t), PairedAt = DateTime.Now, LastSeen = DateTime.Now,
+                Id = Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant(),
+            });
             // Grava já: antes esperava 1,5 s, e reiniciar no outro sistema logo depois de parear perdia o pareamento
             _saveNow();
             ReloadTokens();
@@ -379,7 +455,10 @@ public sealed partial class RemoteServer : IDisposable
             return Error(401, "Código de pareamento errado.");
         }
         _failures.TryRemove(ip, out _);
-        return Results.Json(new { token, name = PcName, id = ServerId, os = OsFamily }, Json);
+        // Os outros celulares pareados recebem o aviso (campo "notices" do status) e a linha do tempo registra
+        Notices.Add("paired", "Novo celular pareado", $"{device} às {DateTime.Now:HH:mm}");
+        _ui.Post(_ => { try { Timeline?.RemoteCommand("Novo aparelho pareado: " + device, $"Pareado pelo código, do endereço {ip}.", 1); } catch { } }, null);
+        return Results.Json(new { token, name = PcName, id = ServerId, os = OsFamily, pcId = PcIdentity.Id }, Json);
     }
 
     static string Base64Url(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -423,7 +502,10 @@ public sealed partial class RemoteServer : IDisposable
             Environment.TickCount64 / 1000,
             _cfg.Case ?? DefaultCase,
             RgbLookDto.From(_host.Rgb?.CaseLook),
-            _host.Clima.ToDto());
+            _host.Clima.ToDto(),
+            ShutdownPlan.Next(_host.Power, _cfg, _host.Sessions.GameRunning),
+            Notices.Recent() is { Count: > 0 } n ? n : null,
+            BootSwitch.OsKey, PcIdentity.Id);
     }
 
     HardwareDto? _hardware;
@@ -516,12 +598,20 @@ public sealed partial class RemoteServer : IDisposable
             // o celular vê que é o outro sistema e usa o pareamento dele, sem pedir o código de novo.
             ctx.Response.Headers["X-CV-Id"] = ServerId;
             ctx.Response.Headers["X-CV-Os"] = OsFamily;
+            if (PcIdentity.Id is { } pc) ctx.Response.Headers["X-CV-Pc"] = pc;   // o mesmo no Windows e no Linux do mesmo PC
             var path = ctx.Request.Path;
             bool open = path.Equals("/api/info", StringComparison.OrdinalIgnoreCase)
                         || path.Equals("/api/pair", StringComparison.OrdinalIgnoreCase);
             if (!open && !IsAuthorized(ctx))
             {
-                await Error(401, "Celular não pareado. Digite o código que aparece no PC.").ExecuteAsync(ctx);
+                await Error(401, ctx.Items.ContainsKey("cv.guestExpired") ? "O acesso de visita acabou. Peça um QR code novo."
+                    : "Celular não pareado. Digite o código que aparece no PC.").ExecuteAsync(ctx);
+                return;
+            }
+            // Visita: só ver e trocar o perfil (nada de desligar, trocar de sistema, curvas, configurações, lista de aparelhos)
+            if (!open && Caller(ctx) is { Guest: true } && !GuestAllowed(ctx.Request.Method, ctx.Request.Path))
+            {
+                await Error(403, "Acesso de visita: só dá para ver o PC e trocar o perfil de ventoinhas.").ExecuteAsync(ctx);
                 return;
             }
             await next(ctx);
@@ -529,7 +619,7 @@ public sealed partial class RemoteServer : IDisposable
         app.UseResponseCompression();
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 
-        app.MapGet("/api/info", () => Results.Json(new { app = AppId, version = Version, name = PcName, pairingRequired = true, id = ServerId, os = OsFamily }, Json));
+        app.MapGet("/api/info", () => Results.Json(new { app = AppId, version = Version, name = PcName, pairingRequired = true, id = ServerId, os = OsFamily, pcId = PcIdentity.Id }, Json));
         app.MapPost("/api/pair", Pair);
         app.MapGet("/api/status", async () => Results.Json(_last ?? await OnUi(BuildStatus), Json));
 
@@ -589,6 +679,8 @@ public sealed partial class RemoteServer : IDisposable
         {
             Local = remoteIp != null && System.Net.IPAddress.IsLoopback(remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp),
             ViaTailscale = Tailnet.InRange(remoteIp),
+            DeviceId = Caller(ctx)?.Id,
+            Guest = Caller(ctx)?.Guest == true,
         };
         _clients[client] = 0;
         _fps.Acquire();
@@ -641,6 +733,8 @@ public sealed partial class RemoteServer : IDisposable
 
         string? Str(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
+        if (client.Guest && Str("type") is not ("setProfile" or "cycleProfile" or "setRate" or "ping"))
+            return "Acesso de visita: só dá para ver o PC e trocar o perfil de ventoinhas.";
         switch (Str("type"))
         {
             case "setProfile":
@@ -679,6 +773,10 @@ public sealed partial class RemoteServer : IDisposable
         public bool Local { get; init; }
         /// <summary>Celular fora de casa, pelo Tailscale (cai se o "fora de casa" for desligado).</summary>
         public bool ViaTailscale { get; init; }
+        /// <summary>Aparelho pareado desta conexão (null = janela do próprio PC). Desconectar o aparelho derruba a conexão.</summary>
+        public string? DeviceId { get; init; }
+        /// <summary>Conexão de uma visita (3.27): só vê e troca o perfil.</summary>
+        public bool Guest { get; init; }
         /// <summary>Intervalo mínimo entre status (setRate); 0 = a cada leitura do PC.</summary>
         public volatile int MinMs;
         public long LastSent;
@@ -713,7 +811,7 @@ public sealed partial class RemoteServer : IDisposable
                 }
                 udp.Client.Bind(new IPEndPoint(IPAddress.Any, DiscoveryPort));
                 byte[] reply = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
-                    new { app = AppId, name = PcName, port = Port, version = Version, id = ServerId, os = OsFamily }, Json));
+                    new { app = AppId, name = PcName, port = Port, version = Version, id = ServerId, os = OsFamily, pcId = PcIdentity.Id }, Json));
                 attempt = 0;
                 int errors = 0;
                 while (!ct.IsCancellationRequested)

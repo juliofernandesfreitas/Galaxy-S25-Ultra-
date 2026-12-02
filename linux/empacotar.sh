@@ -71,6 +71,9 @@ cp -a "$TRAB/janela" "$D/opt/centraldopc/janela"
 )
 ln -s /opt/centraldopc/janela/centraldopc "$D/usr/bin/centraldopc"
 cp "$TRAB/centraldopc.desktop" "$D/usr/share/applications/centraldopc.desktop"
+# Script de firewall (ufw): só é instalado, nunca executado pelo pacote. Uso em /usr/share/doc/centraldopc/LEIA-ME-firewall.md
+install -Dm755 "$RAIZ/linux/firewall/centraldopc-firewall.sh" "$D/usr/bin/centraldopc-firewall"
+cp "$RAIZ/linux/firewall/LEIA-ME.md" "$D/usr/share/doc/centraldopc/LEIA-ME-firewall.md"
 cp "$ICONE" "$D/usr/share/icons/hicolor/512x512/apps/centraldopc.png"
 "$TRAB/servico/centraldopc-servico" --unidade > "$D/usr/lib/systemd/system/centraldopc.service"
 cat > "$D/usr/share/doc/centraldopc/copyright" <<EOF
@@ -85,7 +88,7 @@ Architecture: amd64
 Maintainer: Central do PC <noreply@github.com>
 Installed-Size: $(du -sk --apparent-size "$D" | cut -f1)
 Depends: libc6, libgcc-s1, libstdc++6, zlib1g, libssl3t64 | libssl3 | libssl1.1, libicu76 | libicu75 | libicu74 | libicu73 | libicu72 | libicu71 | libicu70 | libicu69 | libicu67 | libicu66, libx11-6, libice6, libsm6, libfontconfig1, kmod, pkexec | policykit-1, systemd
-Recommends: lm-sensors
+Recommends: lm-sensors, efibootmgr
 Section: utils
 Priority: optional
 Homepage: $REPO_URL

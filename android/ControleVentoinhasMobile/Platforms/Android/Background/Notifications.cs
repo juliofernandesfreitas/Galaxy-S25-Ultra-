@@ -24,7 +24,7 @@ static class Notifications
         // Um canal por tipo de alerta, cada um com a sua vibração (dá para saber o que é sem olhar)
         foreach (var (kind, name, pattern) in Kinds)
         {
-            var ch = new NotificationChannel(ChannelAlerts + "_" + kind, name, kind == "ses" ? NotificationImportance.Default : NotificationImportance.High)
+            var ch = new NotificationChannel(ChannelAlerts + "_" + kind, name, kind is "ses" or "pc" ? NotificationImportance.Default : NotificationImportance.High)
             {
                 Description = "Vibração própria: " + name.ToLowerInvariant(),
             };
@@ -47,6 +47,9 @@ static class Notifications
         ("off", "PC desconectado", new long[] { 0, 800, 400, 800 }),                  // duas longas e lentas
         ("disk", "Disco com problema", new long[] { 0, 200, 150, 700 }),              // curta e longa
         ("ses", "Fim de sessão", new long[] { 0, 120 }),                              // um toque leve
+        ("pc", "Avisos do PC (download, render, jogo)", new long[] { 0, 120, 120, 120 }), // dois toques leves
+        ("pair", "Novo aparelho pareado", new long[] { 0, 300, 150, 300, 150, 300 }),    // três médias: segurança
+        ("rel", "Relatórios de erro do relógio", new long[] { 0, 100, 80, 100 }),        // dois toques curtos
     };
 
     public static PendingIntent OpenApp(Context ctx)
@@ -76,20 +79,25 @@ static class Notifications
         try { NotificationManagerCompat.From(ctx).Notify(_next++, n); } catch { } // sem permissão: ignora
     }
 
-    public static Notification Monitor(Context ctx, string title, string text, bool live = false)
+    public static Notification Monitor(Context ctx, string title, string text, bool live = false, DateTime? countdownTo = null)
     {
         EnsureChannels(ctx);
         // Android 16 / One UI 8: "atualização ao vivo" promovida = aparece na Now Bar da tela de bloqueio
         var extras = new Bundle();
         if (live) extras.PutBoolean("android.requestPromotedOngoing", true);
-        return new NotificationCompat.Builder(ctx, ChannelMonitor)
+        var b = new NotificationCompat.Builder(ctx, ChannelMonitor);
+        // Desligamento agendado: a contagem regressiva anda sozinha na notificação (e na Now Bar)
+        if (countdownTo is DateTime end)
+            b.SetShowWhen(true).SetWhen(new DateTimeOffset(end).ToUnixTimeMilliseconds()).SetUsesChronometer(true).SetChronometerCountDown(true);
+        else
+            b.SetShowWhen(false);
+        return b
             .AddExtras(extras)
             .SetSmallIcon(Resource.Drawable.ic_stat_fan)
             .SetContentTitle(title)
             .SetContentText(text)
             .SetOngoing(true)
             .SetOnlyAlertOnce(true)
-            .SetShowWhen(false)
             .SetColor(unchecked((int)0xFF38BDF8))
             .SetContentIntent(OpenApp(ctx))
             .Build();

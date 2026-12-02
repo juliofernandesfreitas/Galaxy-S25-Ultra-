@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- O PC fala HTTP puro (na rede de casa e dentro do túnel do Tailscale, 100.64.0.0/10). O Android não aceita faixa de IP
+     aqui, então o texto claro vale para o app todo; o servidor só atende quem está na rede local ou no Tailscale. -->
+<network-security-config>
+	<base-config cleartextTrafficPermitted="true" />
+</network-security-config>
