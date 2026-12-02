@@ -49,6 +49,7 @@ static class Notifications
         ("ses", "Fim de sessão", new long[] { 0, 120 }),                              // um toque leve
         ("pc", "Avisos do PC (download, render, jogo)", new long[] { 0, 120, 120, 120 }), // dois toques leves
         ("pair", "Novo aparelho pareado", new long[] { 0, 300, 150, 300, 150, 300 }),    // três médias: segurança
+        ("rel", "Relatórios de erro do relógio", new long[] { 0, 100, 80, 100 }),        // dois toques curtos
     };
 
     public static PendingIntent OpenApp(Context ctx)
