@@ -49,15 +49,14 @@ sealed class DiagPage(Context ctx, HudState st) : RoundPage(ctx, st)
             : "Celular: desligado do relógio";
         Hud.Line(canvas, phone, c, w * 0.35f, w * 0.045f, Diag.NodeKnown && !Diag.NodeConnected ? Pal.Warn : Pal.Text, Pal.Body, maxW);
 
-        bool vpn = Diag.VpnNetwork(_ctx) != null;
-        Hud.Line(canvas, vpn ? "Túnel VPN (Tailscale): detectado" : "Túnel VPN (Tailscale): não detectado", c, w * 0.41f, w * 0.045f,
-            vpn ? Pal.Good : Pal.Warn, Pal.Body, maxW);
+        var (vpnText, vpnOk) = Diag.VpnState(_ctx);
+        Hud.Line(canvas, vpnText, c, w * 0.41f, w * 0.045f, vpnOk ? Pal.Good : Pal.Warn, Pal.Body, maxW);
 
         string? host = p.GetString("host", null), ts = p.GetString("host_ts", null);
         string? target = PcStore.DirectKind(host ?? "") == "tailscale" ? host : ts;
-        string dest = target != null ? $"http://{target}:{p.GetInt("port", 5577)}"
-            : p.GetString("token", null) == null ? "Sem pareamento direto (Ajustes › Parear)" : "Endereço do Tailscale ainda não conhecido";
-        Hud.Line(canvas, dest, c, w * 0.47f, w * 0.042f, target != null ? Pal.Text : Pal.Warn, Pal.Body, maxW);
+        string? why = Diag.DirectReason(_ctx);
+        string dest = why ?? $"http://{target}:{p.GetInt("port", 5577)}";
+        Hud.Line(canvas, dest, c, w * 0.47f, w * 0.042f, why == null ? Pal.Text : Pal.Warn, Pal.Body, maxW);
 
         Hud.Line(canvas, Mark(PcStore.PhoneKind(), PcStore.PhoneKind() == "bt" ? "BT" : "Nuvem") + "   " + Mark("wifi", "Wi‑Fi") + "   " + Mark("tailscale", "TS"),
             c, w * 0.53f, w * 0.042f, Pal.Sub, Pal.Body, maxW);

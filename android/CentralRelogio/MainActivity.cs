@@ -402,6 +402,12 @@ public class MainActivity : Activity
         Flash("Testando…", Pal.Sub, 30000);
         Task.Run(async () =>
         {
+            if (Diag.DirectReason(this) is { } why)
+            {
+                // Sem pareamento direto nada é tentado: o Diagnóstico mostra o motivo em vez de "·".
+                Diag.Fail("wifi", "Wi‑Fi", why);
+                Diag.Fail("tailscale", "Tailscale", why);
+            }
             foreach (var l in PcStore.Paths(this))
             {
                 try
@@ -574,7 +580,8 @@ public class MainActivity : Activity
         {
             string host = (ip.Text ?? "").Trim();
             if (PcStore.DirectKind(host) != "tailscale") { msg.Text = "Use o endereço 100.x.x.x do Tailscale."; return; }
-            AskCode(new DiscoveredPc { Name = "PC (Tailscale)", Host = host, Port = Discovery.DefaultPort });
+            int saved = _prefs.GetInt("port", Discovery.DefaultPort);
+            AskCode(new DiscoveredPc { Name = "PC (Tailscale)", Host = host, Port = saved > 0 ? saved : Discovery.DefaultPort });
         });
         Choice("Voltar", Pal.Sub, ShowPair);
     }
@@ -598,8 +605,19 @@ public class MainActivity : Activity
             msg.Text = "Pareando…";
             try
             {
-                var api = new ApiClient(pc.Host, pc.Port);
-                var r = await Task.Run(() => api.PairAsync(code.Text ?? "", "Galaxy Watch"));
+                bool ts = PcStore.DirectKind(pc.Host) == "tailscale";
+                string typed = code.Text ?? "";
+                // Pelo Tailscale o pedido tem de passar pelo túnel (rede móvel + VPN), como as leituras; se a porta guardada não
+                // responde, tenta a padrão.
+                async Task<PairResult> Pair(int port)
+                {
+                    var a = new ApiClient(pc.Host, port);
+                    return ts ? await DirectLink.OnTailscale(this, _ => Task.Run(() => a.PairAsync(typed, "Galaxy Watch")))
+                              : await Task.Run(() => a.PairAsync(typed, "Galaxy Watch"));
+                }
+                PairResult r;
+                try { r = await Pair(pc.Port); }
+                catch (ApiException ex) when (ts && !ex.Unauthorized && pc.Port != Discovery.DefaultPort) { pc.Port = Discovery.DefaultPort; r = await Pair(pc.Port); }
                 _prefs.Edit()!.PutString("host", pc.Host)!.PutInt("port", pc.Port)!.PutString("token", r.Token)!
                     .PutString("name", string.IsNullOrEmpty(r.Name) ? pc.Name : r.Name)!.PutLong("notice_last", 0)!.Apply();
                 // Um token por sistema do PC (Windows e Debian têm pareamentos separados): o direto troca sozinho entre eles.

@@ -1,3 +1,4 @@
+using Android.Net;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
@@ -203,7 +204,27 @@ sealed class DirectLink(Context ctx, string host, int port, string token, string
     /// para o tráfego não ficar na interface antiga (Bluetooth ou Wi‑Fi) nem fora do túnel. Um pedido por vez (Gate), porque
     /// a amarra vale para o app inteiro; ao terminar volta ao que estava (o Wi‑Fi do relógio, se preso, ou a rede padrão).
     /// </summary>
-    async Task<JsonElement> RunTailscale(Func<CancellationToken, Task<JsonElement>> call)
+    Task<JsonElement> RunTailscale(Func<CancellationToken, Task<JsonElement>> call) => OnTailscale(ctx, async vpn =>
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(6500);
+            var r = await call(cts.Token);
+            PcStore.Channel = "tailscale";
+            return r;
+        }
+        catch (ApiException ex) when (ex.Unauthorized) { throw new UnauthorizedLinkException("O PC não reconhece mais o relógio. Pareie de novo.") { ServerId = ex.ServerId, ServerOs = ex.ServerOs }; }
+        catch (ApiException ex) when (vpn == null && ex.Status == null)
+        {
+            throw new ApiException(null, ex.Message + " (o Android não enxerga o túnel VPN do Tailscale no relógio)") { Failure = ex.Failure };
+        }
+    });
+
+    /// <summary>
+    /// Roda <paramref name="call"/> pelo túnel do Tailscale: pede a rede móvel e amarra o app à rede VPN que o Android enxerga só durante
+    /// o pedido (um por vez, por causa do Gate); ao terminar volta ao que estava. Serve às leituras e ao pareamento "Pelo Tailscale".
+    /// </summary>
+    public static async Task<T> OnTailscale<T>(Context ctx, Func<Network?, Task<T>> call)
     {
         await Gate.WaitAsync();
         try
@@ -211,18 +232,7 @@ sealed class DirectLink(Context ctx, string host, int port, string token, string
             await PcStore.CellularReadyAsync(ctx, 2500);
             var vpn = Diag.VpnNetwork(ctx);
             PcStore.BindTo(ctx, vpn);
-            try
-            {
-                using var cts = new CancellationTokenSource(6500);
-                var r = await call(cts.Token);
-                PcStore.Channel = "tailscale";
-                return r;
-            }
-            catch (ApiException ex) when (ex.Unauthorized) { throw new UnauthorizedLinkException("O PC não reconhece mais o relógio. Pareie de novo.") { ServerId = ex.ServerId, ServerOs = ex.ServerOs }; }
-            catch (ApiException ex) when (vpn == null && ex.Status == null)
-            {
-                throw new ApiException(null, ex.Message + " (o Android não enxerga o túnel VPN do Tailscale no relógio)") { Failure = ex.Failure };
-            }
+            try { return await call(vpn); }
             finally { PcStore.BindTo(ctx, PcStore.WifiNet); }
         }
         finally { Gate.Release(); }
