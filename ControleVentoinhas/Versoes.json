@@ -267,6 +267,13 @@
       "sub": "Central do PC no celular",
       "versoes": [
         {
+          "v": "2.27.0", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema",
+          "novo": [
+            "Ligar e desligar › Reiniciar no Linux (ou no Windows, conforme o sistema em uso): o PC reinicia já no outro sistema, só desta vez. Confirma no diálogo e com a digital, e o aviso de 30 s do PC ainda pode ser cancelado.",
+            "Mostra Reiniciando no Debian 13 ou no Windows, reconecta sozinho quando o outro sistema sobe e avisa por notificação (precisa da Central do PC 3.26 ou mais nova)."
+          ]
+        },
+        {
           "v": "2.26.0", "data": "2026-12-01", "titulo": "Aviso de aparelho pareado",
           "novo": [
             "Aviso com vibração própria quando outro celular for pareado com o PC, para saber na hora se não foi você (precisa da Central do PC 3.25 ou mais nova). Chave em Alertas."

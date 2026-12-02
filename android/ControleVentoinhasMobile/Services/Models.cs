@@ -83,6 +83,8 @@ public class StatusDto
     public bool SafetyActive { get; set; }
     public bool Paused { get; set; }
     public string ActiveProfile { get; set; } = "";
+    /// <summary>Sistema em execução: "windows" ou "linux" (servidor 3.26+).</summary>
+    public string? Os { get; set; }
     public List<string> Profiles { get; set; } = new();
     public List<TempDto> Temps { get; set; } = new();
     public List<FanDto> Fans { get; set; } = new();
