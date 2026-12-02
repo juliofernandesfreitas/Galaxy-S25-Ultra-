@@ -52,9 +52,10 @@ static class Diag
         return m.Length > 120 ? m[..120] : m;
     }
 
-    /// <summary>A rede VPN (o túnel do Tailscale) que o Android enxerga, ou null se não há.</summary>
+    /// <summary>A rede VPN (o túnel do Tailscale) que o Android enxerga, ou null se não há. Prefere a que tem internet; aceita qualquer VPN.</summary>
     public static Network? VpnNetwork(Context ctx)
     {
+        Network? any = null;
         try
         {
             var cm = (ConnectivityManager?)ctx.ApplicationContext!.GetSystemService(Context.ConnectivityService);
@@ -63,11 +64,66 @@ static class Diag
             foreach (var n in cm.GetAllNetworks() ?? Array.Empty<Network>())
             {
                 var c = cm.GetNetworkCapabilities(n);
-                if (c != null && c.HasTransport(TransportType.Vpn) && c.HasCapability(NetCapability.Internet)) return n;
+                if (c == null || !c.HasTransport(TransportType.Vpn)) continue;
+                if (c.HasCapability(NetCapability.Internet)) return n;
+                any ??= n;
             }
+            // A rede padrão do app pode ser a própria VPN sem aparecer na lista.
+            var act = cm.ActiveNetwork;
+            if (any == null && act != null && cm.GetNetworkCapabilities(act) is { } ac && ac.HasTransport(TransportType.Vpn)) any = act;
 #pragma warning restore CA1422
         }
         catch { }
+        return any;
+    }
+
+    /// <summary>Existe uma interface de túnel (tun/tailscale) no sistema, mesmo que o Android não liste a rede VPN?</summary>
+    public static bool TunnelInterface()
+    {
+        try
+        {
+            var all = Java.Net.NetworkInterface.NetworkInterfaces;
+            while (all != null && all.HasMoreElements)
+            {
+                var ni = (Java.Net.NetworkInterface?)all.NextElement();
+                string n = ni?.Name ?? "";
+                if ((n.StartsWith("tun") || n.StartsWith("tailscale")) && ni!.IsUp) return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    /// <summary>O app Tailscale está instalado no relógio? (null = não deu para saber)</summary>
+    public static bool? TailscaleInstalled(Context ctx)
+    {
+        try { ctx.PackageManager!.GetPackageInfo("com.tailscale.ipn", 0); return true; }
+        catch (Android.Content.PM.PackageManager.NameNotFoundException) { return false; }
+        catch { return null; }
+    }
+
+    /// <summary>Texto do estado do túnel: o que o Android vê e, se não vê, o que fazer.</summary>
+    public static (string Text, bool Ok) VpnState(Context ctx)
+    {
+        if (VpnNetwork(ctx) != null) return ("Túnel VPN (Tailscale): ligado", true);
+        if (TunnelInterface()) return ("Túnel VPN: existe, mas o Android não o lista", false);
+        return TailscaleInstalled(ctx) switch
+        {
+            false => ("Tailscale não está instalado no relógio", false),
+            true => ("Tailscale desligado: ligue no app Tailscale do relógio", false),
+            _ => ("Túnel VPN (Tailscale): não detectado", false),
+        };
+    }
+
+    /// <summary>Por que os caminhos diretos (Wi‑Fi e Tailscale) nem são tentados, ou null se estão em condições de tentar.</summary>
+    public static string? DirectReason(Context ctx)
+    {
+        var p = PcStore.P(ctx);
+        if (p.GetString("token", null) == null || p.GetString("host", null) == null)
+            return "Sem pareamento direto: Ajustes › Parear › Pelo Tailscale";
+        string host = p.GetString("host", "") ?? "";
+        string? ts = (p.GetString("pc_id", null) is { } id ? p.GetString("host_ts_" + id, null) : null) ?? p.GetString("host_ts", null);
+        if (PcStore.DirectKind(host) != "tailscale" && string.IsNullOrEmpty(ts)) return "Sem endereço do PC no Tailscale: Parear › Pelo Tailscale";
         return null;
     }
 

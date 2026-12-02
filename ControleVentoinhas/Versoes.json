@@ -531,6 +531,16 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.13.2",
+          "data": "2026-12-02",
+          "titulo": "Diagnóstico mostra por que o 4G não conecta",
+          "corrigido": [
+            "O Diagnóstico agora diz o motivo de cada caminho: sem pareamento direto, sem endereço do PC no Tailscale, Tailscale desligado ou não instalado no relógio. Antes aparecia só um ponto mudo em Wi‑Fi e TS.",
+            "O pareamento \"Pelo Tailscale\" agora passa pelo túnel (rede móvel + VPN), como as leituras, e usa a porta já conhecida do PC antes da padrão.",
+            "A detecção do túnel aceita a VPN mesmo sem o sinal de internet e avisa se existe uma interface de túnel que o Android não lista."
+          ]
+        },
+        {
           "v": "1.13.1",
           "data": "2026-12-02",
           "titulo": "Dados móveis: nuvem e Tailscale correm juntos",
