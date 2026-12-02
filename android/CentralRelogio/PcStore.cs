@@ -55,6 +55,8 @@ static class PcStore
         public bool Online;
         public float? Cpu, Gpu;
         public string Profile = "", Name = "PC";
+        /// <summary>Sistema do PC em execução: "windows" ou "linux" ("" = servidor antigo ou nunca lido).</summary>
+        public string Os = "";
         public bool Alert, Paused;
         /// <summary>Por onde veio a última leitura: bt (celular), wifi (Wi‑Fi do relógio) ou tailscale.</summary>
         public string Channel = "";
@@ -165,6 +167,7 @@ static class PcStore
             Gpu = p.Contains("s_gpu") ? p.GetFloat("s_gpu", 0) : null,
             Profile = p.GetString("s_prof", "") ?? "",
             Name = p.GetString("name", "PC") ?? "PC",
+            Os = p.GetString("s_os", "") ?? "",
             Alert = p.GetBoolean("s_alert", false),
             Paused = p.GetBoolean("s_paused", false),
             Channel = p.GetString("s_chan", "") ?? "",
@@ -189,6 +192,7 @@ static class PcStore
             Put(e, "s_cpu", s.Temp("virtual:cpu")?.Value);
             Put(e, "s_gpu", s.Temp("virtual:gpu")?.Value);
             e.PutString("s_prof", s.ActiveProfile);
+            if (!string.IsNullOrEmpty(s.Os)) e.PutString("s_os", s.Os);
             e.PutBoolean("s_alert", s.SafetyActive || s.Fans.Any(f => f.Alert));
             e.PutBoolean("s_paused", s.Paused);
             if (Channel != "") e.PutString("s_chan", Channel);

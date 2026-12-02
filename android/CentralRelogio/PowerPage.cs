@@ -48,10 +48,16 @@ sealed class PowerPage(Context ctx, HudState st) : RoundPage(ctx, st)
     {
         float c = w / 2f, bw = w * 0.205f, gap = w * 0.02f, total = 3 * bw + 2 * gap;
         float left = c - total / 2f + i * (bw + gap);
-        return new RectF(left, w * 0.578f, left + bw, w * 0.578f + w * 0.128f);
+        return new RectF(left, w * 0.535f, left + bw, w * 0.535f + w * 0.11f);
     }
 
-    RectF PanelRect(float w) => new(w * 0.173f, w * 0.52f, w * 0.827f, w * 0.725f);
+    /// <summary>Com o aviso de 30 s ou um desligamento marcado, o painel ocupa também o lugar do botão de reiniciar no outro sistema.</summary>
+    RectF PanelRect(float w) => new(w * 0.173f, w * 0.52f, w * 0.827f, w * 0.77f);
+
+    /// <summary>"Reiniciar no Linux/Windows": pílula larga abaixo dos tempos; só aparece se o PC tem a rota (3.26+).</summary>
+    RectF SwitchRect(float w) => new(w * 0.2f, w * 0.675f, w * 0.8f, w * 0.77f);
+
+    bool SwitchShown => !Active && St.Boot.Known && St.Switching == null;
 
     static RectF Grow(RectF r, float d) => new(r.Left - d, r.Top - d, r.Right + d, r.Bottom + d);
 
@@ -67,6 +73,25 @@ sealed class PowerPage(Context ctx, HudState st) : RoundPage(ctx, st)
         }
         for (int i = 0; i < Timers.Length; i++)
             if (Grow(TimerRect(i, w), pad).Contains(x, y)) { Press(Timers[i]); return; }
+        if (SwitchShown && Grow(SwitchRect(w), pad).Contains(x, y)) PressSwitch();
+    }
+
+    /// <summary>Confirmação em 2 toques (3 s): o primeiro arma, o segundo pede ao PC; o PC ainda avisa 30 s antes e dá para cancelar.</summary>
+    void PressSwitch()
+    {
+        var b = St.Boot;
+        if (!b.Available)
+        {
+            Hud.Haptic(this);
+            St.Msg = b.Reason ?? "Não dá para reiniciar no outro sistema agora";
+            St.MsgColor = Pal.Warn;
+            St.MsgUntil = HudState.Now + 5000;
+            Invalidate();
+            PostDelayed(Invalidate, 5100);
+            return;
+        }
+        if (St.ArmedNow("bootswitch")) { Hud.Haptic(this, true); St.Armed = null; St.Power?.Invoke("bootswitch"); }
+        else { Hud.Haptic(this); St.Armed = "bootswitch"; St.ArmedUntil = HudState.Now + 3000; Invalidate(); PostDelayed(Invalidate, 3100); }
     }
 
     void Press(Btn b)
@@ -90,8 +115,9 @@ sealed class PowerPage(Context ctx, HudState st) : RoundPage(ctx, st)
         else
         {
             _key = null;
-            Hud.Line(canvas, "Desligar PC em:", c, w * 0.545f, w * 0.047f, Pal.Sub, Pal.Body, w * 0.6f);
-            for (int i = 0; i < Timers.Length; i++) Button(canvas, TimerRect(i, w), Timers[i], w, w * 0.058f);
+            Hud.Line(canvas, "Desligar PC em:", c, w * 0.515f, w * 0.045f, Pal.Sub, Pal.Body, w * 0.6f);
+            for (int i = 0; i < Timers.Length; i++) Button(canvas, TimerRect(i, w), Timers[i], w, w * 0.056f);
+            if (SwitchShown) SwitchButton(canvas, w);
         }
         Status(canvas, w, c);
     }
@@ -118,6 +144,49 @@ sealed class PowerPage(Context ctx, HudState st) : RoundPage(ctx, st)
             Hud.Line(canvas, b.Label.ToLowerInvariant(), r.CenterX(), r.CenterY() + r.Height() * 0.3f, size * 0.7f, Pal.Black, Pal.Body, maxW);
         }
         else Hud.Line(canvas, b.Label, r.CenterX(), r.CenterY() + size * 0.34f, size, Pal.Text, Pal.Body, maxW, bold: true);
+    }
+
+    void SwitchButton(Canvas canvas, float w)
+    {
+        var b = St.Boot;
+        var r = SwitchRect(w);
+        bool armed = St.ArmedNow("bootswitch"), off = !b.Available;
+        var col = off ? Pal.Sub : Pal.Accent;
+        float rad = r.Height() / 2f;
+        P.SetStyle(Paint.Style.Fill);
+        P.Color = armed ? col : Pal.Tint(col, 34);
+        canvas.DrawRoundRect(r, rad, rad, P);
+        if (!armed)
+        {
+            P.SetStyle(Paint.Style.Stroke);
+            P.StrokeWidth = w * 0.006f;
+            P.Color = Pal.Tint(col, off ? 110 : 190);
+            canvas.DrawRoundRect(r, rad, rad, P);
+        }
+        float size = w * 0.05f, maxW = r.Width() - w * 0.1f;
+        // Seta de dois sentidos desenhada: dois traços com ponta, para a esquerda e para a direita.
+        string text = armed ? "Toque de novo" : b.Button;
+        float tw = Math.Min(Hud.Measure(text, size, Pal.Body), maxW - w * 0.06f), iw = w * 0.045f, gap = w * 0.014f;
+        float x0 = r.CenterX() - (iw + gap + tw) / 2f;
+        Swap(canvas, x0 + iw / 2f, r.CenterY(), iw, armed ? Pal.Black : col, w);
+        Hud.Line(canvas, text, x0 + iw + gap + tw / 2f, r.CenterY() + size * 0.34f, size, armed ? Pal.Black : off ? Pal.Sub : Pal.Text, Pal.Body, tw + 2, bold: true);
+    }
+
+    /// <summary>Duas setas opostas (trocar de sistema).</summary>
+    void Swap(Canvas canvas, float cx, float cy, float d, AColor col, float w)
+    {
+        P.SetStyle(Paint.Style.Stroke);
+        P.StrokeCap = Paint.Cap.Round;
+        P.StrokeJoin = Paint.Join.Round;
+        P.StrokeWidth = w * 0.0085f;
+        P.Color = col;
+        float h = d * 0.5f, y = d * 0.2f, k = d * 0.2f;
+        canvas.DrawLine(cx - h, cy - y, cx + h, cy - y, P);
+        canvas.DrawLine(cx + h - k, cy - y - k, cx + h, cy - y, P);
+        canvas.DrawLine(cx + h - k, cy - y + k, cx + h, cy - y, P);
+        canvas.DrawLine(cx + h, cy + y, cx - h, cy + y, P);
+        canvas.DrawLine(cx - h + k, cy + y - k, cx - h, cy + y, P);
+        canvas.DrawLine(cx - h + k, cy + y + k, cx - h, cy + y, P);
     }
 
     /// <summary>Desligamento marcado: o painel mostra quanto falta (e enche conforme o tempo passa). Tocar cancela.</summary>
@@ -151,7 +220,9 @@ sealed class PowerPage(Context ctx, HudState st) : RoundPage(ctx, st)
         P.Color = Pal.Tint(col, 190);
         canvas.DrawRoundRect(r, rad, rad, P);
         float maxW = r.Width() - w * 0.06f;
-        string verb = s.ShutdownAction == "restart" ? "Reinicia em" : "Desliga em";
+        string verb = s.ShutdownAction == "restart"
+            ? St.Switching is { } sw ? $"Reinicia no {BootSwitch.Show(sw.Label)} em" : "Reinicia em"
+            : "Desliga em";
         Hud.Line(canvas, verb, c, r.Top + w * 0.058f, w * 0.044f, Pal.Sub, Pal.Body, maxW);
         Hud.Line(canvas, left is int sec ? PcStore.Clock(sec) : "--", c, r.Top + w * 0.143f, w * 0.095f, Pal.Text, Pal.Num, maxW);
         Hud.Line(canvas, "Toque para cancelar", c, r.Bottom - w * 0.022f, w * 0.04f, col, Pal.Body, maxW);
@@ -164,9 +235,11 @@ sealed class PowerPage(Context ctx, HudState st) : RoundPage(ctx, st)
         var armed = Main.FirstOrDefault(b => St.ArmedNow(b.Id) && b.Confirm);
         string line; AColor col;
         if (armed != null) { line = "Toque de novo para " + armed.Ask; col = Pal.Warn; }
+        else if (St.ArmedNow("bootswitch")) { line = "Toque de novo para " + St.Boot.Button.ToLowerInvariant(); col = Pal.Warn; }
         else if (St.FlashNow is { } flash) { line = flash; col = St.MsgColor; }
+        else if (St.Switching is { } sw) { line = $"Reiniciando {s.Name} no {BootSwitch.Show(sw.Label)}…"; col = Pal.Accent; }
         else if (!s.Online) { line = s.Name + " · Offline"; col = Pal.Bad; }
         else { line = s.Name + " · Online"; col = Pal.Good; }
-        Hud.Line(canvas, line, c, w * 0.815f, w * 0.05f, col, Pal.Body, w * 0.5f);
+        Hud.Block(canvas, line, c, w * 0.848f, w * 0.046f, col, Pal.Body, w * 0.62f);
     }
 }
