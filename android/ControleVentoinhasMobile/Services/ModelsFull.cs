@@ -493,6 +493,20 @@ public class PowerPendingDto
     public DateTime? At { get; set; }
     public int? SecondsLeft { get; set; }
     public string? Reason { get; set; }
+    /// <summary>Reinício para o outro sistema: "linux" ou "windows" (servidor 3.26+); null num reinício normal.</summary>
+    public string? Target { get; set; }
+    public string? TargetLabel { get; set; }
+}
+
+/// <summary>Reiniciar no outro sistema (servidor 3.26+): GET /api/bootswitch.</summary>
+public class BootSwitchDto
+{
+    public string? Os { get; set; }
+    public string? Target { get; set; }
+    public string? TargetLabel { get; set; }
+    public bool Available { get; set; }
+    public string? Reason { get; set; }
+    public string? Bitlocker { get; set; }
 }
 
 public class PowerScheduleDto

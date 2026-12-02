@@ -85,7 +85,7 @@ Architecture: amd64
 Maintainer: Central do PC <noreply@github.com>
 Installed-Size: $(du -sk --apparent-size "$D" | cut -f1)
 Depends: libc6, libgcc-s1, libstdc++6, zlib1g, libssl3t64 | libssl3 | libssl1.1, libicu76 | libicu75 | libicu74 | libicu73 | libicu72 | libicu71 | libicu70 | libicu69 | libicu67 | libicu66, libx11-6, libice6, libsm6, libfontconfig1, kmod, pkexec | policykit-1, systemd
-Recommends: lm-sensors
+Recommends: lm-sensors, efibootmgr
 Section: utils
 Priority: optional
 Homepage: $REPO_URL

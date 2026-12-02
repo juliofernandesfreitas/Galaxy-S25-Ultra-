@@ -7,6 +7,15 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.26.0", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema",
+          "novo": [
+            "Botão Reiniciar no Linux (no Windows) e Reiniciar no Windows (no Debian): o PC reinicia direto no outro sistema só desta vez, sem mexer na ordem de boot do firmware.",
+            "No Windows, a Central acha sozinha a entrada do Debian no firmware (dá para escolher outra em Configurações) e, se o BitLocker estiver ligado em C:, suspende a proteção por 1 reinício para o Windows não pedir a chave de recuperação ao voltar.",
+            "O status do PC agora informa o sistema em uso (windows ou linux), para o celular e o relógio mostrarem o botão certo.",
+            "O pedido do celular passa pelo aviso de 30 s no PC (dá para cancelar) e fica na Linha do tempo com o nome do aparelho."
+          ]
+        },
+        {
           "v": "3.25.0", "data": "2026-12-01", "titulo": "Perfil por jogo e aparelhos pareados",
           "novo": [
             "Perfil por jogo: cada jogo pode ter o próprio perfil de ventoinhas (Configurações › Perfil por jogo). Quando o jogo fecha, volta o perfil de antes.",
@@ -257,6 +266,13 @@
       "nome": "Aplicativo",
       "sub": "Central do PC no celular",
       "versoes": [
+        {
+          "v": "2.27.0", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema",
+          "novo": [
+            "Ligar e desligar › Reiniciar no Linux (ou no Windows, conforme o sistema em uso): o PC reinicia já no outro sistema, só desta vez. Confirma no diálogo e com a digital, e o aviso de 30 s do PC ainda pode ser cancelado.",
+            "Mostra Reiniciando no Debian 13 ou no Windows, reconecta sozinho quando o outro sistema sobe e avisa por notificação (precisa da Central do PC 3.26 ou mais nova)."
+          ]
+        },
         {
           "v": "2.26.0", "data": "2026-12-01", "titulo": "Aviso de aparelho pareado",
           "novo": [

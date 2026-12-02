@@ -79,6 +79,8 @@
     <Compile Include="../../ControleVentoinhas/RemoteApiSaude.cs" Link="Comum/RemoteApiSaude.cs" />
     <Compile Include="../../ControleVentoinhas/RemoteApiBackup.cs" Link="Comum/RemoteApiBackup.cs" />
     <Compile Include="../../ControleVentoinhas/RemoteApiDevices.cs" Link="Comum/RemoteApiDevices.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiBoot.cs" Link="Comum/RemoteApiBoot.cs" />
+    <Compile Include="../../ControleVentoinhas/BootSwitch.cs" Link="Comum/BootSwitch.cs" />
     <Compile Include="../../ControleVentoinhas/PcNotices.cs" Link="Comum/PcNotices.cs" />
   </ItemGroup>
 

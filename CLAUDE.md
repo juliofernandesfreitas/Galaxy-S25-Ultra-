@@ -81,6 +81,10 @@ Hardware do usuário: ROG STRIX B550-F GAMING WIFI II (Nuvoton NCT6798D), Ryzen 
   código, sem XAML), que fala com o serviço pela mesma API (+ `/api/local/*`). O que muda em `MainForm.Phone.cs`
   quase sempre precisa do mesmo em `ServiceHost.cs`.
 - No Linux não há FPS de jogos nem a aba Overclock.
+- Reiniciar no outro sistema (3.26): `BootSwitch.cs` (comum: modelo e leitura do bcdedit/efibootmgr), `BootSwitch.Windows.cs`
+  (bcdedit, BitLocker, `Prepare`), `linux/Servico/Plataforma/BootSwitchLinux.cs`, `RemoteApiBoot.cs` (rotas) e
+  `PowerControl.RestartInto` (só arma o BootNext no fim do aviso de 30 s). Testes do Linux com `linux/teste/efibootmgr-falso.sh`.
+  O Windows não roda aqui: bcdedit/BitLocker só foram compilados e o parser testado com texto de exemplo (inglês e português).
 
 Compilar e testar aqui (sem Windows): `apt-get install -y dotnet-sdk-10.0`; Windows com
 `dotnet build -p:EnableWindowsTargeting=true` em `ControleVentoinhas/` (só compila, não roda). Linux de verdade:

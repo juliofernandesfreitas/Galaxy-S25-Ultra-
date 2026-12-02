@@ -294,6 +294,8 @@ public sealed partial class RemoteServer
         MapBackupApi(app);
         // ---------- Aparelhos pareados (3.25) ----------
         MapDevicesApi(app);
+        // ---------- Reiniciar no outro sistema (3.26) ----------
+        MapBootApi(app);
     }
 
     // ================= JSON: leitura do corpo =================

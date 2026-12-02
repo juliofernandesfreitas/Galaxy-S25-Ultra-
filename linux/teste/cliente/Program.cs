@@ -160,6 +160,79 @@ Check(tlAll.GetProperty("events").EnumerateArray().Any(e => e.GetProperty("title
       && tlAll.GetProperty("events").EnumerateArray().Any(e => e.GetProperty("title").GetString() == "Aparelho desconectado: Tablet da casa"),
     "registro: pareamento e desconexão na linha do tempo");
 
+// ---------- Reiniciar no outro sistema: leitura do bcdedit do Windows (inglês e português) ----------
+const string bcdEn = "Firmware Boot Manager\r\n---------------------\r\nidentifier              {fwbootmgr}\r\ndisplayorder            {bootmgr}\r\n                        {11111111-2222-3333-4444-555555555555}\r\ntimeout                 0\r\n\r\nWindows Boot Manager\r\n--------------------\r\nidentifier              {bootmgr}\r\ndescription             Windows Boot Manager\r\n\r\nFirmware Application (101fffff)\r\n-------------------------------\r\nidentifier              {11111111-2222-3333-4444-555555555555}\r\ndevice                  partition=\\Device\\HarddiskVolume1\r\ndescription             debian\r\n\r\nFirmware Application (101fffff)\r\n-------------------------------\r\nidentifier              {aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}\r\ndescription             UEFI: PXE IPv4\r\n";
+var bcdPt = bcdEn.Replace("identifier ", "identificador").Replace("description", "descrição   ").Replace("Firmware Application", "Aplicativo de firmware");
+foreach (var (nome, txt) in new[] { ("inglês", bcdEn), ("português", bcdPt) })
+{
+    var ents = ControleVentoinhas.BootSwitch.ParseBcd(txt);
+    Check(ents.Count == 2 && ents[0].Name == "debian" && ents[0].Id == "{11111111-2222-3333-4444-555555555555}", $"boot: bcdedit em {nome} (só entradas com GUID)");
+    var stw = ControleVentoinhas.BootSwitch.Build("windows", ents, null, "on", null);
+    Check(stw.Available && stw.Entry!.Name == "debian" && stw.TargetLabel == "Debian" && stw.BitLocker == "on", $"boot: Windows acha o Debian sozinho ({nome})");
+}
+var dois = ControleVentoinhas.BootSwitch.Build("windows", new() { new("{11111111-2222-3333-4444-555555555555}", "debian"), new("{22222222-2222-3333-4444-555555555555}", "Debian GNU/Linux") }, null, null, null);
+Check(!dois.Available && dois.Reason!.Contains("mais de uma"), "boot: duas entradas Debian no Windows -> pede a escolha");
+Check(ControleVentoinhas.BootSwitch.Build("windows", new(), null, null, "erro").Available == false, "boot: sem firmware UEFI -> indisponível com o motivo");
+Check(ControleVentoinhas.BootSwitch.ValidId("{11111111-2222-3333-4444-555555555555}") && ControleVentoinhas.BootSwitch.ValidId("0003") && !ControleVentoinhas.BootSwitch.ValidId("0003; rm -rf /") && !ControleVentoinhas.BootSwitch.ValidId("{x}"),
+    "boot: só aceita id em GUID ou 4 hex (nada vai solto para a linha de comando)");
+
+// ---------- Reiniciar no outro sistema (3.26): só com o efibootmgr falso (CENTRALDOPC_EFI_STATE) ----------
+var efi = Environment.GetEnvironmentVariable("CENTRALDOPC_EFI_STATE");
+if (efi != null)
+{
+    await phone.PostAsync<JsonElement>("/api/bootswitch/entry", new { });   // começa no automático (o config do teste pode ter sobrado)
+    var stOs = await phone.GetAsync<JsonElement>("/api/status");
+    Check(stOs.GetProperty("os").GetString() == "linux", "boot: status informa os = linux");
+    var bs = await phone.GetAsync<JsonElement>("/api/bootswitch");
+    Check(bs.GetProperty("available").GetBoolean() && bs.GetProperty("target").GetString() == "windows"
+          && bs.GetProperty("entry").GetProperty("id").GetString() == "0001" && bs.GetProperty("entry").GetProperty("auto").GetBoolean()
+          && bs.GetProperty("entries").GetArrayLength() == 3, "boot: acha o Windows Boot Manager (0001) sozinho");
+    try { await phone.PostAsync<JsonElement>("/api/bootswitch", new { }); Check(false, "sem confirm"); }
+    catch (ApiException e) { Check(e.Status == HttpStatusCode.BadRequest, "boot: sem confirm -> 400"); }
+    // Pedido: entra no aviso de 30 s com o alvo, vai para a linha do tempo e cancelar não deixa o BootNext armado
+    File.Delete(Path.Combine(efi, "bootnext"));
+    var pw = await phone.PostAsync<JsonElement>("/api/bootswitch", new { confirm = true });
+    var pend = pw.GetProperty("pending");
+    Check(pend.GetProperty("action").GetString() == "restart" && pend.GetProperty("target").GetString() == "windows" && pend.GetProperty("targetLabel").GetString() == "Windows",
+        "boot: pedido vira aviso de reinício com alvo windows");
+    try { await phone.PostAsync<JsonElement>("/api/bootswitch", new { confirm = true }); Check(false, "segundo pedido"); }
+    catch (ApiException e) { Check(e.Status == HttpStatusCode.Conflict, "boot: segundo pedido com aviso contando -> 409"); }
+    await phone.PostAsync<PowerDto>("/api/power", new { action = "cancel" });
+    Check(!File.Exists(Path.Combine(efi, "bootnext")) && (await phone.GetAsync<JsonElement>("/api/power")).GetProperty("pending").ValueKind == JsonValueKind.Null,
+        "boot: cancelar o aviso não arma o BootNext");
+    JsonElement bev = default;
+    for (int i = 0; i < 20 && bev.ValueKind != JsonValueKind.Object; i++)
+    {
+        await Task.Delay(200);
+        var l = await ui.GetAsync<JsonElement>("/api/timeline?days=1");
+        bev = l.GetProperty("events").EnumerateArray().FirstOrDefault(e => e.GetProperty("kind").GetString() == "remote" && e.GetProperty("title").GetString() == "Pedido para reiniciar no Windows");
+    }
+    Check(bev.ValueKind == JsonValueKind.Object && bev.GetProperty("level").GetInt32() == 2 && (bev.GetProperty("detail").GetString() ?? "").Contains("Galaxy S25 Ultra"),
+        "boot: pedido na linha do tempo (nível 2) com o nome do aparelho");
+    // Escolha na mão
+    var ch = await phone.PostAsync<JsonElement>("/api/bootswitch/entry", new { id = "0000" });
+    Check(ch.GetProperty("entry").GetProperty("id").GetString() == "0000" && !ch.GetProperty("entry").GetProperty("auto").GetBoolean(), "boot: escolher a entrada na mão");
+    try { await phone.PostAsync<JsonElement>("/api/bootswitch/entry", new { id = "ZZZZ" }); Check(false, "entrada que não existe"); }
+    catch (ApiException e) { Check(e.Status == HttpStatusCode.NotFound, "boot: entrada que não existe -> 404"); }
+    var back = await phone.PostAsync<JsonElement>("/api/bootswitch/entry", new { id = (string?)null });
+    Check(back.GetProperty("entry").GetProperty("id").GetString() == "0001", "boot: voltar para automático");
+    // Duas entradas de Windows: não adivinha
+    File.WriteAllText(Path.Combine(efi, "dupla"), "");
+    var amb = await phone.GetAsync<JsonElement>("/api/bootswitch");
+    Check(!amb.GetProperty("available").GetBoolean() && (amb.GetProperty("reason").GetString() ?? "").Contains("mais de uma"), "boot: duas entradas parecidas -> pede a escolha");
+    try { await phone.PostAsync<JsonElement>("/api/bootswitch", new { confirm = true }); Check(false, "entrada ambígua"); }
+    catch (ApiException e) { Check(e.Status == HttpStatusCode.Conflict, "boot: pedido com entrada ambígua -> 409"); }
+    File.Delete(Path.Combine(efi, "dupla"));
+    // Até o fim (aviso curto pelo CENTRALDOPC_COUNTDOWN): arma o BootNext 0001 e reinicia (reinício falso anotado em "reboot")
+    string rb = Path.Combine(efi, "reboot");
+    File.Delete(rb);
+    await phone.PostAsync<JsonElement>("/api/bootswitch", new { confirm = true });
+    bool fim = false;
+    for (int i = 0; i < 40 && !fim; i++) { await Task.Delay(250); fim = File.Exists(rb); }
+    Check(fim && File.ReadAllText(Path.Combine(efi, "bootnext")).Trim() == "0001", "boot: no fim do aviso arma o BootNext 0001 e reinicia");
+    File.Delete(Path.Combine(efi, "bootnext"));
+}
+
 // ---------- Luzes RGB (OpenRGB) ----------
 var rgb = await phone.GetAsync<RgbStateDto>("/api/rgb");
 Check(rgb.Effects.Count == 6 && rgb.Presets.Count >= 8 && rgb.TempSources.Count == 3 && !rgb.Effects.Any(e => e.Name.Contains("Arco")), "celular: RGB (efeitos, cores prontas)");
