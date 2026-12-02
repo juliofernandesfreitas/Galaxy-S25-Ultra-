@@ -279,6 +279,18 @@
       "sub": "Central do PC no celular",
       "versoes": [
         {
+          "v": "2.28.0", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema sem toque mudo",
+          "novo": [
+            "Escolher a entrada do outro sistema pelo celular: quando o PC acha mais de uma entrada de Linux no boot (\"Escolha a certa em Configurações\"), toque em Escolher a entrada e marque a certa."
+          ],
+          "corrigido": [
+            "Reiniciar no outro sistema: o botão não fica mais mudo. Ele confere o boot do PC na hora do toque e, se algo falhar (PC sem poder, erro de leitura, digital recusada), mostra o motivo na tela."
+          ],
+          "mudou": [
+            "O estado do boot só é consultado a cada 20 s (antes a cada 3 s), para não ficar rodando o bcdedit no PC o tempo todo."
+          ]
+        },
+        {
           "v": "2.27.0", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema",
           "novo": [
             "Ligar e desligar › Reiniciar no Linux (ou no Windows, conforme o sistema em uso): o PC reinicia já no outro sistema, só desta vez. Confirma no diálogo e com a digital, e o aviso de 30 s do PC ainda pode ser cancelado.",

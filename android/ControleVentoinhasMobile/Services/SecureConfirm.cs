@@ -6,11 +6,15 @@ namespace ControleVentoinhasMobile.Services;
 /// </summary>
 public static partial class SecureConfirm
 {
+    /// <summary>Motivo da última recusa do Android (vazio = o usuário cancelou ou deu certo).</summary>
+    public static string? LastError { get; internal set; }
+
     public static bool Enabled { get => Preferences.Get("seg_dig", true); set => Preferences.Set("seg_dig", value); }
 
     /// <summary>true = pode seguir (confirmou ou a proteção está desligada).</summary>
     public static async Task<bool> AskAsync(string title, string subtitle)
     {
+        LastError = null;
         if (!Enabled) return true;
         try { return await PlatformAskAsync(title, subtitle); }
         catch { return true; } // aparelho sem suporte: não trava o comando

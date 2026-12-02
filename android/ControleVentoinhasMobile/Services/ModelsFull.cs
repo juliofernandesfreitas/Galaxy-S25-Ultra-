@@ -507,6 +507,17 @@ public class BootSwitchDto
     public bool Available { get; set; }
     public string? Reason { get; set; }
     public string? Bitlocker { get; set; }
+    /// <summary>Entrada do firmware usada como o outro sistema (null = não achou). Auto = achada sozinha.</summary>
+    public BootEntryDto? Entry { get; set; }
+    /// <summary>Todas as entradas do firmware, para escolher na mão quando há mais de uma candidata.</summary>
+    public List<BootEntryDto> Entries { get; set; } = new();
+}
+
+public class BootEntryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool Auto { get; set; }
 }
 
 public class PowerScheduleDto
