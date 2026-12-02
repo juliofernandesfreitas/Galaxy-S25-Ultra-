@@ -57,6 +57,9 @@ static class PcStore
         public string Profile = "", Name = "PC";
         /// <summary>Sistema do PC em execução: "windows" ou "linux" ("" = servidor antigo ou nunca lido).</summary>
         public string Os = "";
+        /// <summary>Rotação do exaustor traseiro (RPM) e o nome dele; null = sem leitura.</summary>
+        public float? Fan;
+        public string FanName = "";
         public bool Alert, Paused;
         /// <summary>Por onde veio a última leitura: bt (celular), wifi (Wi‑Fi do relógio) ou tailscale.</summary>
         public string Channel = "";
@@ -168,6 +171,8 @@ static class PcStore
             Profile = p.GetString("s_prof", "") ?? "",
             Name = p.GetString("name", "PC") ?? "PC",
             Os = p.GetString("s_os", "") ?? "",
+            Fan = p.Contains("s_fan") ? p.GetFloat("s_fan", 0) : null,
+            FanName = p.GetString("s_fan_name", "") ?? "",
             Alert = p.GetBoolean("s_alert", false),
             Paused = p.GetBoolean("s_paused", false),
             Channel = p.GetString("s_chan", "") ?? "",
@@ -193,6 +198,10 @@ static class PcStore
             Put(e, "s_gpu", s.Temp("virtual:gpu")?.Value);
             e.PutString("s_prof", s.ActiveProfile);
             if (!string.IsNullOrEmpty(s.Os)) e.PutString("s_os", s.Os);
+            var fan = RearFan(s);
+            Put(e, "s_fan", fan?.Rpm);
+            e.PutString("s_fan_name", fan?.Name ?? "");
+            e.PutString("s_profs", string.Join("\u001f", s.Profiles));
             e.PutBoolean("s_alert", s.SafetyActive || s.Fans.Any(f => f.Alert));
             e.PutBoolean("s_paused", s.Paused);
             if (Channel != "") e.PutString("s_chan", Channel);
@@ -211,6 +220,15 @@ static class PcStore
         else e.Remove("s_sd_kind")!.Remove("s_sd_text")!.Remove("s_sd_action")!.Remove("s_sd_until");
         e.Commit();
         return Load(ctx);
+    }
+
+    /// <summary>O exaustor traseiro: o ventilador de exaustão com "tras"/"rear" no nome; senão o primeiro de exaustão com leitura.</summary>
+    internal static FanDto? RearFan(StatusDto s)
+    {
+        var fans = s.Fans.Where(f => f.Rpm != null && !f.IsGpu).ToList();
+        bool Exh(FanDto f) => f.Role == "exhaust" || f.Name.Contains("exaust", StringComparison.OrdinalIgnoreCase) || f.Name.Contains("rear", StringComparison.OrdinalIgnoreCase);
+        return fans.FirstOrDefault(f => Exh(f) && (f.Name.Contains("tras", StringComparison.OrdinalIgnoreCase) || f.Name.Contains("rear", StringComparison.OrdinalIgnoreCase)))
+            ?? fans.FirstOrDefault(Exh) ?? fans.FirstOrDefault();
     }
 
     static void Put(ISharedPreferencesEditor e, string key, float? v)
@@ -256,13 +274,14 @@ static class PcStore
     public static void NotifyViews(Context ctx, bool force = false)
     {
         var s = Load(ctx);
-        string key = $"{Paired(ctx)}|{s.Online}|{s.Cpu:0}|{s.Gpu:0}|{s.Profile}|{s.Alert}|{s.Paused}|{s.ShutdownKind}|{s.ShutdownUntil / 60_000}";
+        string key = $"{Paired(ctx)}|{s.Online}|{s.Cpu:0}|{s.Gpu:0}|{s.Profile}|{s.Alert}|{s.Paused}|{s.ShutdownKind}|{s.ShutdownUntil / 60_000}|{s.Os}|{s.Fan / 50:0}";
         long now = Java.Lang.JavaSystem.CurrentTimeMillis();
         if (force || key != _lastViewKey || now - _lastViewAt >= 300_000)
         {
             _lastViewKey = key;
             _lastViewAt = now;
-            try { CpuComplicationService.RequestUpdate(ctx); } catch { }
+            try { PcComplicationBase.RequestAll(ctx); } catch { }
+            try { PcPowerTileService.RequestUpdate(ctx); } catch { }
         }
         RequestTile(ctx, force);
     }
@@ -366,6 +385,45 @@ static class PcStore
     }
 
     /// <summary>Próximo perfil de ventoinha (pula o da BIOS), como a coroa e o bloco pedem.</summary>
+    /// <summary>Perfis do PC como o relógio lista: BIOS (auto) primeiro e depois os outros (guardados na última leitura).</summary>
+    public static List<string> ProfileNames(Context ctx)
+    {
+        var raw = P(ctx).GetString("s_profs", "") ?? "";
+        var l = new List<string> { "BIOS (auto)" };
+        l.AddRange(raw.Split('\u001f', StringSplitOptions.RemoveEmptyEntries).Where(n => !n.StartsWith("BIOS", StringComparison.OrdinalIgnoreCase)));
+        return l;
+    }
+
+    /// <summary>Ativa um perfil (BIOS (auto) = pausa o controle do programa). Devolve o status novo.</summary>
+    public static async Task<StatusDto> ApplyProfileAsync(Context ctx, string name)
+    {
+        if (Link(ctx) is not { } link) throw new InvalidOperationException("Relógio não pareado");
+        if (name.StartsWith("BIOS", StringComparison.OrdinalIgnoreCase)) return As<StatusDto>(await link.PostAsync("/api/pause", new { paused = true }));
+        if (Load(ctx).Paused) await link.PostAsync("/api/pause", new { paused = false });
+        return As<StatusDto>(await link.PostAsync("/api/profile", new { name }));
+    }
+
+    /// <summary>Perfil anterior (dir -1) ou próximo (dir +1) da lista do relógio; devolve o nome escolhido.</summary>
+    public static async Task<string> StepProfileAsync(Context ctx, int dir)
+    {
+        var names = ProfileNames(ctx);
+        var s = Load(ctx);
+        int cur = s.Paused ? 0 : Math.Max(0, names.IndexOf(s.Profile));
+        string next = names[((cur + dir) % names.Count + names.Count) % names.Count];
+        Save(ctx, await ApplyProfileAsync(ctx, next));
+        return next;
+    }
+
+    /// <summary>"Executar ações de energia sem o aviso de 30 s" (PC 3.27+): lido do PC e guardado.</summary>
+    public static bool SkipTimer(Context ctx) => P(ctx).GetBoolean("skip_timer", false);
+
+    public static async Task SetSkipTimerAsync(Context ctx, bool on)
+    {
+        if (Link(ctx) is not { } link) throw new InvalidOperationException("Relógio não pareado");
+        await link.PostAsync("/api/power/schedule", new { skipTimer = on });
+        P(ctx).Edit()!.PutBoolean("skip_timer", on)!.Apply();
+    }
+
     public static async Task NextProfileAsync(Context ctx)
     {
         if (Link(ctx) is not { } link) throw new InvalidOperationException("Relógio não pareado");

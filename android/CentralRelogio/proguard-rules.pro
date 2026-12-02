@@ -5,3 +5,4 @@
 -keep class com.juliofreitas.controleventoinhas.relogio.PcTile { *; }
 -dontwarn androidx.wear.protolayout.**
 -dontwarn androidx.wear.tiles.**
+-keep class com.juliofreitas.controleventoinhas.relogio.PcPowerTile { *; }

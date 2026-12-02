@@ -531,6 +531,23 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.13.0",
+          "data": "2026-12-02",
+          "titulo": "Complicações, Bloco de energia e atividade no mostrador",
+          "novo": [
+            "Complicações novas para o mostrador, uma por dado: GPU do PC, Exaustor do PC (rotação do exaustor traseiro), PC online (online ou offline) e Sistema do PC (Win ou Debian). A CPU continua como estava.",
+            "Segundo Bloco, Ventoinhas e energia: perfil anterior e próximo, Suspender, Ligar (Wake-on-LAN) e Reiniciar no outro sistema. Os três botões de energia pedem um segundo toque em 3 s. O Bloco Central do PC continua igual.",
+            "Atividade em andamento no mostrador durante a contagem de desligar ou reiniciar (com o relógio da contagem), ao reiniciar no outro sistema e ao ligar o PC. Toque abre a tela Energia; a notificação traz Cancelar.",
+            "Ligar o PC agora pede confirmação (2 toques) e acompanha até ele responder, dizendo em qual sistema subiu.",
+            "Trava Só no pulso (Ajustes, ligada por padrão): desligar, reiniciar, suspender, reiniciar no outro sistema e os timers de desligar só valem com o relógio no pulso. Sem o sensor, o comando passa.",
+            "Ajustes mostra e muda Aviso de 30 s (PC 3.27+): com Sem aviso, as ações de energia rodam em 2 s. Ligar pede um segundo toque."
+          ],
+          "mudou": [
+            "Ajustes agora tem seis blocos (três linhas de dois). O monitor em segundo plano olha a cada 4 s durante o aviso de 30 s.",
+            "Pinça dupla (double pinch): o Android não tem API pública para o app receber esse gesto. O aviso do PC continua com Cancelar como botão principal, que é o que o sistema usa para o gesto."
+          ]
+        },
+        {
           "v": "1.12.0",
           "data": "2026-12-02",
           "titulo": "Reiniciar no outro sistema",

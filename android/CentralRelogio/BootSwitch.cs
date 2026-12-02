@@ -26,6 +26,9 @@ static class BootSwitch
     /// <summary>Nome para mostrar: o PC chama de "Debian"; para o Júlio é o Debian 13.</summary>
     public static string Show(string label) => label.Equals("Debian", StringComparison.OrdinalIgnoreCase) ? "Debian 13" : label;
 
+    /// <summary>Nome do sistema pelo "os" do status: windows → Windows, linux → Debian 13.</summary>
+    public static string OsName(string? os) => os switch { "windows" => "Windows", "linux" => "Debian 13", _ => "" };
+
     public static BootInfo Load(Context ctx)
     {
         var p = PcStore.P(ctx);
@@ -47,7 +50,7 @@ static class BootSwitch
     /// <summary>Lê /api/bootswitch. 404 (servidor antigo) esconde o botão; falha de rede mantém o que já estava guardado.</summary>
     public static async Task RefreshAsync(Context ctx, IPcLink link)
     {
-        try { Save(ctx, PcStore.As<BootSwitchDto>(await link.GetAsync("/api/bootswitch"))); }
+        try { Save(ctx, PcStore.As<BootSwitchDto>(await link.GetAsync("/api/bootswitch"))); PcStore.P(ctx).Edit()!.PutLong("bs_read", Now)!.Apply(); }
         catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.NotFound) { Save(ctx, null); }
         catch (Exception) { }
     }
@@ -81,6 +84,21 @@ static class BootSwitch
         if (s.Shutdown?.Kind == "pending" || Now - PcStore.P(ctx).GetLong("bs_at", 0) < 60_000) return false;
         End(ctx);
         return true;
+    }
+
+    // ---------- Ligar pelo Wake-on-LAN: espera até o PC responder e diz em qual sistema subiu ----------
+
+    public static void WakeStart(Context ctx) => PcStore.P(ctx).Edit()!.PutLong("wk_until", Now + 4 * 60_000)!.Apply();
+
+    public static bool Waking(Context ctx) => PcStore.P(ctx).GetLong("wk_until", 0) > Now;
+
+    /// <summary>Chamado a cada leitura boa: se estava ligando o PC, encerra a espera e devolve o texto "FREITAS04 ligou no Debian 13".</summary>
+    public static string? WakeArrived(Context ctx, string? name, string? os)
+    {
+        if (!Waking(ctx)) return null;
+        PcStore.P(ctx).Edit()!.Remove("wk_until")!.Apply();
+        string sys = OsName(os);
+        return sys == "" ? $"{name} ligou" : $"{name} ligou no {sys}";
     }
 
     public static void End(Context ctx) => PcStore.P(ctx).Edit()!.Remove("bs_to")!.Remove("bs_tolabel")!.Remove("bs_until")!.Remove("bs_at")!.Apply();
