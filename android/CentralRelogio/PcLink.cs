@@ -30,6 +30,8 @@ sealed class PhoneLink : Java.Lang.Object, IPcLink, MessageClient.IOnMessageRece
     readonly Context _ctx;
     readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> _wait = new();
     bool _listening;
+    string? _node;
+    long _nodeAt;
 
     public static PhoneLink Shared(Context ctx) => _shared ??= new PhoneLink(ctx.ApplicationContext!);
 
@@ -81,10 +83,14 @@ sealed class PhoneLink : Java.Lang.Object, IPcLink, MessageClient.IOnMessageRece
     async Task<JsonElement> SendAsync(object req, string id, int timeoutMs = 12000)
     {
         Start();
-        string node = await NodeAsync() ?? throw new InvalidOperationException("O relógio não está ligado ao celular.");
+        // O nó do celular muda pouco: guarda por 20 s e poupa uma ida ao Google Play Services a cada leitura.
+        long now = Java.Lang.JavaSystem.CurrentTimeMillis();
+        string? node = _node != null && now - _nodeAt < 20_000 ? _node : null;
+        if (node == null) { node = await NodeAsync() ?? throw new InvalidOperationException("O relógio não está ligado ao celular."); _node = node; _nodeAt = now; }
         var tcs = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         _wait[id] = tcs;
-        await WearableClass.GetMessageClient(_ctx).SendMessage(node, PathReq, Encoding.UTF8.GetBytes(JsonSerializer.Serialize(req))).AsAsync<Java.Lang.Object>();
+        try { await WearableClass.GetMessageClient(_ctx).SendMessage(node, PathReq, Encoding.UTF8.GetBytes(JsonSerializer.Serialize(req))).AsAsync<Java.Lang.Object>(); }
+        catch { _node = null; _wait.TryRemove(id, out _); throw; }
         if (await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs)) != tcs.Task)
         {
             _wait.TryRemove(id, out _);
@@ -142,11 +148,30 @@ sealed class AutoLink(IPcLink phone, IPcLink? direct) : IPcLink
 
     public string Name => _last == "" ? phone.Name : _last;
 
+    /// <summary>Bloco à vista: o celular tem 2 s; passou disso, o Wi‑Fi direto entra na corrida e vale quem responder primeiro.</summary>
+    const int LivePhoneMs = 2000;
+
     async Task<T> Try<T>(Func<IPcLink, Task<T>> f)
     {
         if (direct == null) return await f(phone);
         bool directFirst = _last == direct.Name && Java.Lang.JavaSystem.CurrentTimeMillis() - _lastAt < 120_000;
         var (a, b) = directFirst ? (direct, phone) : (phone, direct);
+        if (PcStore.TileLive && !directFirst)
+        {
+            var ta = f(a);
+            if (await Task.WhenAny(ta, Task.Delay(LivePhoneMs)) == ta)
+            {
+                try { var r0 = await ta; Mark(a); return r0; }
+                catch (UnauthorizedLinkException) { throw; }
+                catch { var r1 = await f(b); Mark(b); return r1; }
+            }
+            var tb = f(b);
+            var first = await Task.WhenAny(ta, tb);
+            var other = first == ta ? tb : ta;
+            try { var r = await first; Mark(first == ta ? a : b); Quiet(other); return r; }
+            catch (UnauthorizedLinkException) { Quiet(other); throw; }
+            catch { var r = await other; Mark(first == ta ? b : a); return r; }
+        }
         try { var r = await f(a); Mark(a); return r; }
         catch (UnauthorizedLinkException) { throw; }
         catch
@@ -156,6 +181,9 @@ sealed class AutoLink(IPcLink phone, IPcLink? direct) : IPcLink
             return r;
         }
     }
+
+    /// <summary>A resposta que chegou depois da vencedora é descartada sem estourar erro não observado.</summary>
+    static void Quiet<T>(Task<T> t) => t.ContinueWith(x => { _ = x.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
 
     static void Mark(IPcLink l) { _last = l.Name; _lastAt = Java.Lang.JavaSystem.CurrentTimeMillis(); }
 
