@@ -455,6 +455,20 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.9.1",
+          "data": "2026-12-02",
+          "titulo": "Aba de diagnóstico e Tailscale pelo 4G corrigido",
+          "novo": [
+            "Quarta e última aba, Diagnóstico: versão e build instalados, rota ativa, se o celular está ligado ao relógio, se o Android enxerga o túnel VPN do Tailscale, o destino (http://100.x.x.x:porta), o resultado de cada caminho, o último erro com a mensagem exata e o botão Testar agora."
+          ],
+          "corrigido": [
+            "Tailscale pelo 4G: o prazo de 3,5 s era curto demais para ligar a rede móvel e fechar o túnel, então o caminho era dado como morto antes de responder. Agora o Tailscale tem 7 s, o Wi‑Fi 4,5 s e o Bluetooth continua rápido.",
+            "Durante o pedido pelo Tailscale o app fica amarrado à rede VPN que o Android enxerga (em vez de ficar na interface antiga), um pedido por vez, e volta ao que estava depois.",
+            "A leitura espera até 10 s a mais antes de ser dada como perdida, para não desistir no meio da troca de caminho.",
+            "Texto claro (HTTP) liberado também por network_security_config, além do manifesto."
+          ]
+        },
+        {
           "v": "1.9.0",
           "data": "2026-12-02",
           "titulo": "Tailscale pelo 4G do relógio",
