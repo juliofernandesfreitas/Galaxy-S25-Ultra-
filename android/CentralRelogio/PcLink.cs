@@ -122,7 +122,10 @@ sealed class DirectLink(Context ctx, string host, int port, string token) : IPcL
 
     async Task<JsonElement> Run(Func<CancellationToken, Task<JsonElement>> call)
     {
-        await PcStore.WifiReadyAsync(ctx, 3000);
+        // Tailscale: o relógio fora de casa precisa da rede móvel (4G/LTE) e não pode ficar preso ao Wi‑Fi, que tiraria o
+        // tráfego do túnel. Wi‑Fi Local: pega o Wi‑Fi do relógio e prende o app nele.
+        bool ts = PcStore.DirectKind(host) == "tailscale";
+        if (ts) await PcStore.CellularReadyAsync(ctx, 2500); else await PcStore.WifiReadyAsync(ctx, 3000);
         try
         {
             using var cts = new CancellationTokenSource(8000);
@@ -131,7 +134,7 @@ sealed class DirectLink(Context ctx, string host, int port, string token) : IPcL
             return r;
         }
         catch (ApiException ex) when (ex.Unauthorized) { throw new UnauthorizedLinkException("O PC não reconhece mais o relógio. Pareie de novo."); }
-        finally { PcStore.ReleaseWifi(); }
+        finally { if (!ts) PcStore.ReleaseWifi(); }
     }
 
     public Task<JsonElement> GetAsync(string path) => Run(ct => _api.GetAsync<JsonElement>(path, ct));
