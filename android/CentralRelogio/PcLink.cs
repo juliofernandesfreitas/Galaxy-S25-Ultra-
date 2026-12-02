@@ -81,10 +81,19 @@ sealed class PhoneLink : Java.Lang.Object, IPcLink, MessageClient.IOnMessageRece
             PcStore.PhoneNearby = n.IsNearby;
             if (n.IsNearby) break;
         }
+        Diag.NodeKnown = true;
+        Diag.NodeConnected = id != null;
         return id;
     }
 
     async Task<JsonElement> SendAsync(object req, string id, int timeoutMs = 12000)
+    {
+        try { var r = await SendCore(req, id, timeoutMs); Diag.Ok(Kind); return r; }
+        catch (UnauthorizedLinkException) { Diag.Fail(Kind, "Celular", "o celular perdeu o pareamento com o PC"); throw; }
+        catch (Exception ex) { Diag.Fail(Kind, "Celular", ex); throw; }
+    }
+
+    async Task<JsonElement> SendCore(object req, string id, int timeoutMs)
     {
         Start();
         // O nó do celular muda pouco: guarda por 20 s e poupa uma ida ao Google Play Services a cada leitura.
@@ -120,21 +129,58 @@ sealed class DirectLink(Context ctx, string host, int port, string token) : IPcL
     public string Name => PcStore.DirectKind(host) == "tailscale" ? "Tailscale" : "Wi‑Fi do relógio";
     public string Kind => PcStore.DirectKind(host);
 
+    static readonly SemaphoreSlim Gate = new(1, 1);
+
     async Task<JsonElement> Run(Func<CancellationToken, Task<JsonElement>> call)
     {
-        // Tailscale: o relógio fora de casa precisa da rede móvel (4G/LTE) e não pode ficar preso ao Wi‑Fi, que tiraria o
-        // tráfego do túnel. Wi‑Fi Local: pega o Wi‑Fi do relógio e prende o app nele.
-        bool ts = PcStore.DirectKind(host) == "tailscale";
-        if (ts) await PcStore.CellularReadyAsync(ctx, 2500); else await PcStore.WifiReadyAsync(ctx, 3000);
+        try { var r = await RunCore(call); Diag.Ok(Kind); return r; }
+        catch (UnauthorizedLinkException) { Diag.Fail(Kind, Name, "o PC recusou o token (401): pareie de novo"); throw; }
+        catch (Exception ex) { Diag.Fail(Kind, Name, ex); throw; }
+    }
+
+    async Task<JsonElement> RunCore(Func<CancellationToken, Task<JsonElement>> call)
+    {
+        if (PcStore.DirectKind(host) == "tailscale") return await RunTailscale(call);
+        await PcStore.WifiReadyAsync(ctx, 3000);
         try
         {
             using var cts = new CancellationTokenSource(8000);
             var r = await call(cts.Token);
-            PcStore.Channel = PcStore.DirectKind(host);
+            PcStore.Channel = "wifi";
             return r;
         }
         catch (ApiException ex) when (ex.Unauthorized) { throw new UnauthorizedLinkException("O PC não reconhece mais o relógio. Pareie de novo."); }
-        finally { if (!ts) PcStore.ReleaseWifi(); }
+        finally { PcStore.ReleaseWifi(); }
+    }
+
+    /// <summary>
+    /// Tailscale pelo 4G: pede a rede móvel e amarra o app ao túnel VPN (a rede VPN que o Android enxerga) só durante o pedido,
+    /// para o tráfego não ficar na interface antiga (Bluetooth ou Wi‑Fi) nem fora do túnel. Um pedido por vez (Gate), porque
+    /// a amarra vale para o app inteiro; ao terminar volta ao que estava (o Wi‑Fi do relógio, se preso, ou a rede padrão).
+    /// </summary>
+    async Task<JsonElement> RunTailscale(Func<CancellationToken, Task<JsonElement>> call)
+    {
+        await Gate.WaitAsync();
+        try
+        {
+            await PcStore.CellularReadyAsync(ctx, 2500);
+            var vpn = Diag.VpnNetwork(ctx);
+            PcStore.BindTo(ctx, vpn);
+            try
+            {
+                using var cts = new CancellationTokenSource(6500);
+                var r = await call(cts.Token);
+                PcStore.Channel = "tailscale";
+                return r;
+            }
+            catch (ApiException ex) when (ex.Unauthorized) { throw new UnauthorizedLinkException("O PC não reconhece mais o relógio. Pareie de novo."); }
+            catch (ApiException ex) when (vpn == null && ex.Status == null)
+            {
+                throw new ApiException(null, ex.Message + " (o Android não enxerga o túnel VPN do Tailscale no relógio)") { Failure = ex.Failure };
+            }
+            finally { PcStore.BindTo(ctx, PcStore.WifiNet); }
+        }
+        finally { Gate.Release(); }
     }
 
     public Task<JsonElement> GetAsync(string path) => Run(ct => _api.GetAsync<JsonElement>(path, ct));
@@ -208,7 +254,7 @@ sealed class AutoLink(IPcLink? phone, IReadOnlyList<IPcLink> directs) : IPcLink
         return l;
     }
 
-    async Task<T> Try<T>(Func<IPcLink, Task<T>> f, int timeoutMs)
+    async Task<T> Try<T>(Func<IPcLink, Task<T>> f, bool post)
     {
         var order = Order();
         if (order.Count == 1) return await f(order[0]);
@@ -221,7 +267,8 @@ sealed class AutoLink(IPcLink? phone, IReadOnlyList<IPcLink> directs) : IPcLink
             try
             {
                 var t = f(l);
-                if (await Task.WhenAny(t, Task.Delay(timeoutMs)) != t) { Quiet(t); throw new TimeoutException("O caminho " + l.Name + " não respondeu."); }
+                int ms = TimeoutFor(l, post);
+                if (await Task.WhenAny(t, Task.Delay(ms)) != t) { Quiet(t); throw new TimeoutException($"Timeout: {l.Name} não respondeu em {ms / 1000.0:0.#} s"); }
                 var r = await t;
                 PathHealth.Ok(l.Kind);
                 return r;
@@ -237,7 +284,7 @@ sealed class AutoLink(IPcLink? phone, IReadOnlyList<IPcLink> directs) : IPcLink
         try
         {
             var t = l.GetAsync("/api/status");
-            if (await Task.WhenAny(t, Task.Delay(3000)) == t) { await t; PathHealth.Ok(l.Kind); return; }
+            if (await Task.WhenAny(t, Task.Delay(TimeoutFor(l, false))) == t) { await t; PathHealth.Ok(l.Kind); return; }
             Quiet(t);
         }
         catch (UnauthorizedLinkException) { PathHealth.Ok(l.Kind); return; } // chegou: o caminho vive, só o pareamento é que não vale
@@ -247,9 +294,16 @@ sealed class AutoLink(IPcLink? phone, IReadOnlyList<IPcLink> directs) : IPcLink
 
     static void Quiet(Task t) => t.ContinueWith(x => { _ = x.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
 
-    int Get => PcStore.TileLive ? 2000 : 3500;
+    /// <summary>
+    /// Tempo de cada caminho: o Bluetooth responde rápido; o Wi‑Fi precisa acordar o rádio; o Tailscale pelo 4G precisa ligar a
+    /// rede móvel e fechar o túnel (pode levar alguns segundos na primeira vez), então não pode ter o mesmo prazo curto.
+    /// </summary>
+    static int TimeoutFor(IPcLink l, bool post) => post ? 9000 : l.Kind switch
+    {
+        "tailscale" => 7000, "wifi" => 4500, "cloud" => 5000, _ => PcStore.TileLive ? 2000 : 3500,
+    };
 
-    public Task<JsonElement> GetAsync(string path) => Try(l => l.GetAsync(path), Get);
-    public Task<JsonElement> PostAsync(string path, object body) => Try(l => l.PostAsync(path, body), 8000);
-    public Task WakeAsync() => Try(async l => { await l.WakeAsync(); return 0; }, 8000);
+    public Task<JsonElement> GetAsync(string path) => Try(l => l.GetAsync(path), false);
+    public Task<JsonElement> PostAsync(string path, object body) => Try(l => l.PostAsync(path, body), true);
+    public Task WakeAsync() => Try(async l => { await l.WakeAsync(); return 0; }, true);
 }

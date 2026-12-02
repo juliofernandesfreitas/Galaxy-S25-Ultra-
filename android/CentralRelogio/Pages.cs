@@ -80,6 +80,7 @@ sealed class PagerLayout : FrameLayout
     public float Pos;
     public int Index;
     public Action? Moved, Dismiss;
+    public int Count => _pages.Count;
 
     public PagerLayout(Context ctx) : base(ctx) { _slop = ViewConfiguration.Get(ctx)!.ScaledTouchSlop; }
 
@@ -177,11 +178,11 @@ sealed class DotsView : AView
         if (_st.Clean) return;
         float w = Width, gap = w * 0.05f, y = w * 0.945f, r = w * 0.0105f;
         _p.SetStyle(Paint.Style.Fill);
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < _pager.Count; i++)
         {
             float k = Math.Clamp(1 - Math.Abs(_pager.Pos - i), 0, 1);
             _p.Color = k > 0.5f ? Pal.Accent : Pal.Line;
-            canvas.DrawCircle(w / 2 + (i - 1) * gap, y, r * (1 + 0.6f * k), _p);
+            canvas.DrawCircle(w / 2 + (i - (_pager.Count - 1) / 2f) * gap, y, r * (1 + 0.6f * k), _p);
         }
     }
 }

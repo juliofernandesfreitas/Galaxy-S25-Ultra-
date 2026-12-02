@@ -50,6 +50,7 @@ public class MainActivity : Activity
         _st.Power = Power;
         _st.ToggleClean = ToggleClean;
         _st.Setting = Setting;
+        _st.Test = RunTest;
         if (!Ready) ShowPair(); else ShowMain();
     }
 
@@ -106,7 +107,7 @@ public class MainActivity : Activity
         var root = new FrameLayout(this);
         root.SetBackgroundColor(Pal.Black);
         _pager = new PagerLayout(this) { Dismiss = Finish };
-        var pages = new RoundPage[] { new TelemetryPage(this, _st), new PowerPage(this, _st), new SettingsPage(this, _st) };
+        var pages = new RoundPage[] { new TelemetryPage(this, _st), new PowerPage(this, _st), new SettingsPage(this, _st), new DiagPage(this, _st) };
         foreach (var p in pages) { _pager.Add(p); _pages.Add(p); }
         root.AddView(_pager, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         // Foco ativo no pager: o giro da coroa sempre tem para onde ir.
@@ -317,6 +318,33 @@ public class MainActivity : Activity
                 _ui.Post(() => { Flash(msg, Pal.Good); Buzz(); Poll(++_gen); });
             }
             catch (Exception ex) { _ui.Post(() => Flash("Não deu: " + Short(ex.Message), Pal.Bad, 5000)); }
+        });
+    }
+
+    // ---------- Teste de rede (última aba) ----------
+
+    bool _testing;
+
+    /// <summary>"Testar agora": tenta cada caminho (celular, Wi‑Fi local, Tailscale) com uma consulta simples e deixa o resultado no diagnóstico.</summary>
+    void RunTest()
+    {
+        if (_testing) return;
+        _testing = true;
+        Flash("Testando…", Pal.Sub, 30000);
+        Task.Run(async () =>
+        {
+            foreach (var l in PcStore.Paths(this))
+            {
+                try
+                {
+                    var t = l.GetAsync("/api/info");
+                    if (await Task.WhenAny(t, Task.Delay(12000)) != t) Diag.Fail(l.Kind, l.Name, "Timeout: sem resposta em 12 s");
+                    else await t;
+                }
+                catch { } // cada ligação já anotou o erro exato no Diag
+                _ui.Post(Redraw);
+            }
+            _ui.Post(() => { _testing = false; _st.MsgUntil = 0; Flash("Teste concluído", Pal.Good, 2500); });
         });
     }
 

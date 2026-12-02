@@ -136,4 +136,5 @@ sealed class HudState
     public Action<string>? Power;
     public Action? ToggleClean;
     public Action<string>? Setting;
+    public Action? Test;
 }

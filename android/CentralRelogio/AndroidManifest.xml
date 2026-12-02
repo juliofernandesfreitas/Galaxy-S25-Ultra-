@@ -14,7 +14,7 @@
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 	<uses-permission android:name="android.permission.VIBRATE" />
 	<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-	<application android:label="Central do PC" android:icon="@mipmap/icone" android:usesCleartextTraffic="true"
+	<application android:label="Central do PC" android:icon="@mipmap/icone" android:usesCleartextTraffic="true" android:networkSecurityConfig="@xml/network_security_config"
 	             android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 		<uses-library android:name="com.google.android.wearable" android:required="false" />
 		<!-- Funciona sozinho no relógio (fala direto com o PC pelo Wi‑Fi) -->

@@ -75,6 +75,28 @@ static class PcStore
     /// <summary>Canal da última resposta que chegou (as ligações marcam aqui): bt, wifi ou tailscale.</summary>
     public static volatile string Channel = "";
 
+    /// <summary>Todos os caminhos do relógio até o PC, na ordem de preferência (celular, Wi‑Fi local, Tailscale), para o teste da última aba.</summary>
+    public static List<IPcLink> Paths(Context ctx)
+    {
+        var l = new List<IPcLink> { PhoneLink.Shared(ctx) };
+        var p = P(ctx);
+        string? host = p.GetString("host", null), token = p.GetString("token", null), ts = p.GetString("host_ts", null);
+        int port = p.GetInt("port", Discovery.DefaultPort);
+        if (host != null && token != null && DirectKind(host) != "tailscale") l.Add(new DirectLink(ctx, host, port, token));
+        string? tsHost = DirectKind(host ?? "") == "tailscale" ? host : ts;
+        if (!string.IsNullOrEmpty(tsHost) && token != null) l.Add(new DirectLink(ctx, tsHost, port, token));
+        return l;
+    }
+
+    /// <summary>Amarra o app a uma rede (null = rede padrão do sistema).</summary>
+    public static void BindTo(Context ctx, Network? net)
+    {
+        try { ((ConnectivityManager?)ctx.ApplicationContext!.GetSystemService(Context.ConnectivityService))?.BindProcessToNetwork(net); } catch { }
+    }
+
+    /// <summary>A rede Wi‑Fi a que o app está preso agora (null = nenhuma).</summary>
+    public static volatile Network? WifiNet;
+
     /// <summary>O celular está ao alcance do Bluetooth (nó "nearby" da Data Layer)? Atualizado a cada busca do nó.</summary>
     public static volatile bool PhoneNearby = true;
 
@@ -201,7 +223,7 @@ static class PcStore
         try
         {
             var t = link.GetAsync("/api/status");
-            if (await Task.WhenAny(t, Task.Delay(timeoutMs + 6000)) == t) s = As<StatusDto>(await t);
+            if (await Task.WhenAny(t, Task.Delay(timeoutMs + 10000)) == t) s = As<StatusDto>(await t);
         }
         catch (UnauthorizedLinkException) { unauth = true; }
         catch { }
@@ -358,6 +380,7 @@ static class PcStore
             }
             catch { }
             _net = null;
+            WifiNet = null;
             if (_wifiUp.Task.IsCompleted) _wifiUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
     }
@@ -416,7 +439,7 @@ static class PcStore
     {
         public override void OnAvailable(Network network)
         {
-            try { _cm?.BindProcessToNetwork(network); } catch { }
+            try { _cm?.BindProcessToNetwork(network); WifiNet = network; } catch { }
             _wifiUp.TrySetResult(true);
             _onWifi?.Invoke();
         }
