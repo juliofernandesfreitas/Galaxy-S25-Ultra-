@@ -190,6 +190,13 @@ static class PcStore
         await link.PostAsync(path, body);
     }
 
+    /// <summary>Próximo perfil de ventoinha (pula o da BIOS), como a coroa e o bloco pedem.</summary>
+    public static async Task NextProfileAsync(Context ctx)
+    {
+        if (Link(ctx) is not { } link) throw new InvalidOperationException("Relógio não pareado");
+        await link.PostAsync("/api/profile/next", new { });
+    }
+
     public static string Clock(int sec) => sec >= 3600 ? $"{sec / 3600}h{sec % 3600 / 60:00}" : $"{sec / 60}:{sec % 60:00}";
 
     // ---------- Wi‑Fi do relógio ----------
