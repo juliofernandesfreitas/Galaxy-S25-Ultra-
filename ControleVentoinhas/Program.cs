@@ -10,6 +10,9 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        // Páginas de código do Windows (850, 1252...): o .NET só traz UTF-8/16 por padrão. O bcdedit e outros programas
+        // do sistema escrevem na página OEM; sem isto, Encoding.GetEncoding(850) dá "No data is available for encoding 850".
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
         using var mutex = new Mutex(true, @"Global\ControleVentoinhas_UnicaInstancia", out bool first);
         // "Aplicativos instalados → Desinstalar"
         if (args.Contains("--desinstalar"))
