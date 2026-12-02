@@ -26,6 +26,10 @@ public sealed class PowerPage : LivePage
     readonly Label _timerText = Ui.Sub("Nada agendado", 14);
     readonly Grid _timerButtons = new() { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star), new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 8, Margin = new Thickness(0, 10, 0, 0) };
     readonly Button _timerCancel = Solid("Cancelar o timer", Ui.Text);
+    readonly Label _bootInfo = Ui.Sub("", 13);
+    readonly Button _bootBtn = Solid("⇄  Reiniciar no outro sistema", Ui.Orange);
+    readonly View _bootCard;
+    BootSwitchDto? _boot;
     DateTime? _nextAt;
     IDispatcherTimer? _nextTick;
     PowerDto? _power;
@@ -47,6 +51,20 @@ public sealed class PowerPage : LivePage
                 Ui.Sub("Sempre pede confirmação. Desligar e reiniciar esperam 30 s e mostram um aviso no PC, que pode ser cancelado lá ou aqui.", 13),
             }
         }, 14, Ui.Danger));
+
+        _bootBtn.Margin = new Thickness(0, 10, 0, 0);
+        _bootBtn.Clicked += async (_, _) => await BootSwitchAsync();
+        _bootCard = Ui.Card(new VerticalStackLayout
+        {
+            Children =
+            {
+                Ui.Sub("Reinicia o PC já no outro sistema (Windows ou Debian), só desta vez: a ordem de boot do PC não muda. Confirma aqui e ainda dá para cancelar nos 30 s do aviso.", 13),
+                _bootBtn, _bootInfo,
+            }
+        }, 14, Ui.Orange);
+        _bootCard.IsVisible = false;
+        Body.Add(Ui.Section("Reiniciar no outro sistema", Ui.Orange));
+        Body.Add(_bootCard);
 
         Body.Add(Ui.Section("Ligar o PC pelo celular", Ui.Good));
         var macRow = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, Padding = new Thickness(0, 10, 0, 4) };
@@ -135,6 +153,7 @@ public sealed class PowerPage : LivePage
         {
             Show(await api.GetAsync<PowerDto>("/api/power"));
             SetNotice(null);
+            await LoadBootAsync(api);
         }
         catch (ApiException e) when (e.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
@@ -144,7 +163,46 @@ public sealed class PowerPage : LivePage
             SetNotice("Para desligar, reiniciar e agendar pelo celular, atualize o programa do PC (Central do PC 3.5.1 ou mais nova).");
         }
         catch (ApiException e) when (e.Unauthorized) { }
-        catch (Exception) { /* PC desligado: a tela continua útil para ligar pela rede */ }
+        catch (Exception)
+        {
+            /* PC desligado ou reiniciando: a tela continua útil para ligar pela rede */
+            if (BootSwitch.Message is { } m) _info.Text = m;
+        }
+    }
+
+    async Task LoadBootAsync(ApiClient api)
+    {
+        try { ShowBoot(await api.GetAsync<BootSwitchDto>("/api/bootswitch")); }
+        catch (ApiException e) when (e.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) { _bootCard.IsVisible = false; }
+        catch (Exception) { }
+    }
+
+    void ShowBoot(BootSwitchDto b)
+    {
+        _boot = b;
+        _bootCard.IsVisible = true;
+        _bootBtn.Text = ("⇄  " + BootSwitch.ButtonText(b.Os)).ToUpperInvariant();
+        _bootBtn.IsEnabled = b.Available && _power?.Pending == null;
+        _bootInfo.Text = !b.Available ? b.Reason ?? "Não dá para reiniciar no outro sistema agora."
+            : b.Bitlocker == "on" ? "O BitLocker é suspenso por 1 reinício, para o Windows não pedir a chave de recuperação ao voltar."
+            : "";
+    }
+
+    async Task BootSwitchAsync()
+    {
+        if (_boot is not { Available: true } b || b.Target is not { Length: > 0 } target) return;
+        string to = BootSwitch.TargetName(target), pc = _name.Text;
+        string msg = $"O PC mostra um aviso de 30 s e reinicia já no {to}. Salve o que estiver aberto.";
+        if (_power?.GameRunning == true) msg = "Tem um jogo aberto no PC. " + msg;
+        // Etapa 1: diálogo. Etapa 2: digital/PIN. Depois, os 30 s do PC (cancelável aqui e lá).
+        if (!await DisplayAlertAsync($"Reiniciar {pc} no {to}?", msg, "Continuar", "Cancelar")) return;
+        if (!await SecureConfirm.AskAsync($"Reiniciar no {to}?", "Confirme com a digital")) return;
+        var r = await Call(a => a.PostAsync<PowerDto>("/api/bootswitch", new { confirm = true }));
+        if (r == null) return;
+        BootSwitch.Begin(target);
+        Show(r);
+        ShowBoot(b);
+        await Ui.Toast($"Reiniciando {pc} no {to}…");
     }
 
     protected override void Render(StatusDto s)
@@ -156,7 +214,8 @@ public sealed class PowerPage : LivePage
     protected override void OnAppearing()
     {
         _name.Text = LiveService.Instance.Status?.Name is { Length: > 0 } n ? n : ConnectionStore.Name;
-        _info.Text = LiveService.Instance.State == LinkState.Online ? Info(LiveService.Instance.Status?.UptimeSec, null) : "Sem conexão com o PC (desligado ou fora da rede).";
+        _info.Text = LiveService.Instance.State == LinkState.Online ? Info(LiveService.Instance.Status?.UptimeSec, null)
+            : BootSwitch.Message ?? "Sem conexão com o PC (desligado ou fora da rede).";
         base.OnAppearing();
     }
 
@@ -267,7 +326,7 @@ public sealed class PowerPage : LivePage
 
     void ShowPending(PowerPendingDto p)
     {
-        string what = p.Action == "restart" ? "reiniciar" : "desligar";
+        string what = p.Target is { Length: > 0 } t ? $"reiniciar no {BootSwitch.TargetName(t)}" : p.Action == "restart" ? "reiniciar" : "desligar";
         var cancel = Solid("Cancelar", Ui.Warn);
         cancel.Margin = new Thickness(0, 8, 0, 0);
         cancel.Clicked += async (_, _) => await SendAsync("cancel");
@@ -278,7 +337,7 @@ public sealed class PowerPage : LivePage
             {
                 Children =
                 {
-                    Ui.Bold($"O PC vai {what} em {Math.Max(0, _secondsLeft)} s", 18),
+                    Ui.Bold(p.Target is { Length: > 0 } ? $"Reiniciando {_name.Text} no {BootSwitch.TargetName(p.Target)} em {Math.Max(0, _secondsLeft)} s" : $"O PC vai {what} em {Math.Max(0, _secondsLeft)} s", 18),
                     Ui.Sub(p.Reason ?? "", 13),
                     cancel,
                 }

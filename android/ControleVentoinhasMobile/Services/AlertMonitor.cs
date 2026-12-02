@@ -113,6 +113,8 @@ public static partial class AlertMonitor
             }
 
             GameStep(s);
+            if (BootSwitch.OnStatus(s))
+                Add(0, $"{ConnectionStore.Name} voltou no {BootSwitch.TargetName(s.Os)}", "O outro sistema já está respondendo e o app reconectou.", "pc");
 
             // Fim da sessão gravada
             string? rec = s.Recording?.Name;
