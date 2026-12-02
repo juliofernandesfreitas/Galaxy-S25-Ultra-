@@ -125,6 +125,8 @@ public static partial class BootSwitch
                 // Desempate: só uma com o nome exatamente igual à palavra ("debian" x "Debian GNU/Linux")
                 var exact = hits.Where(e => e.Name.Trim().Equals(word, StringComparison.OrdinalIgnoreCase)).ToList();
                 if (exact.Count == 1) { found = exact[0]; break; }
+                // Cópias: todas com o mesmo nome (ex.: Debian reinstalado deixa duas "debian"). Vale a primeira, que o firmware tenta antes
+                if (hits.Select(e => e.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1) { found = hits[0]; break; }
                 ambiguous = true; names = string.Join(", ", hits.Select(e => $"\"{e.Name}\""));
                 break;
             }
