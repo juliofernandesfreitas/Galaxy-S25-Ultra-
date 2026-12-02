@@ -28,6 +28,7 @@ public sealed class PowerPage : LivePage
     readonly Button _timerCancel = Solid("Cancelar o timer", Ui.Text);
     readonly Label _bootInfo = Ui.Sub("", 13);
     readonly Button _bootBtn = Solid("⇄  Reiniciar no outro sistema", Ui.Orange);
+    readonly Button _bootPick = Ui.Outline("Escolher a entrada do outro sistema");
     readonly View _bootCard;
     BootSwitchDto? _boot;
     DateTime? _nextAt;
@@ -54,12 +55,15 @@ public sealed class PowerPage : LivePage
 
         _bootBtn.Margin = new Thickness(0, 10, 0, 0);
         _bootBtn.Clicked += async (_, _) => await BootSwitchAsync();
+        _bootPick.Margin = new Thickness(0, 8, 0, 0);
+        _bootPick.IsVisible = false;
+        _bootPick.Clicked += async (_, _) => await PickBootEntryAsync();
         _bootCard = Ui.Card(new VerticalStackLayout
         {
             Children =
             {
                 Ui.Sub("Reinicia o PC já no outro sistema (Windows ou Debian), só desta vez: a ordem de boot do PC não muda. Confirma aqui e ainda dá para cancelar nos 30 s do aviso.", 13),
-                _bootBtn, _bootInfo,
+                _bootBtn, _bootInfo, _bootPick,
             }
         }, 14, Ui.Orange);
         _bootCard.IsVisible = false;
@@ -200,10 +204,32 @@ public sealed class PowerPage : LivePage
         _bootBtn.Text = ("⇄  " + BootSwitch.ButtonText(b.Os)).ToUpperInvariant();
         // O botão fica sempre ativo (a não ser com aviso contando): sem poder, o toque explica o motivo em vez de não fazer nada
         _bootBtn.IsEnabled = _power?.Pending == null;
+        // Mais de uma candidata (ou nenhuma achada): o PC pede a escolha na mão. Também dá para trocar a entrada achada.
+        _bootPick.IsVisible = b.Entries.Count > 1 || (!b.Available && b.Entries.Count > 0);
+        _bootPick.Text = b.Entry is { } cur ? $"Entrada: {cur.Name}{(cur.Auto ? " (automática)" : "")}  ▾" : "Escolher a entrada do outro sistema";
         _bootInfo.TextColor = b.Available ? Ui.SubText : Ui.Warn;
         _bootInfo.Text = !b.Available ? b.Reason ?? "Não dá para reiniciar no outro sistema agora."
             : b.Bitlocker == "on" ? "O BitLocker é suspenso por 1 reinício, para o Windows não pedir a chave de recuperação ao voltar."
             : "";
+    }
+
+    async Task PickBootEntryAsync()
+    {
+        try
+        {
+            if (_boot is not { } b || b.Entries.Count == 0) return;
+            var names = b.Entries.Select(e => $"{e.Name}  {e.Id}").ToList();
+            const string auto = "Achar sozinho";
+            var pick = await DisplayActionSheetAsync($"Qual entrada do boot é o {BootSwitch.TargetName(b.Target)}?", "Cancelar", null, names.Append(auto).ToArray());
+            if (pick == null || pick == "Cancelar") return;
+            string? id = pick == auto ? null : b.Entries[names.IndexOf(pick)].Id;
+            var r = await Call(a => a.PostAsync<BootSwitchDto>("/api/bootswitch/entry", new { id }));
+            if (r == null) return;
+            _bootAt = DateTime.Now;
+            ShowBoot(r);
+            await Ui.Toast(r.Available ? $"Entrada escolhida: {r.Entry?.Name}. Agora o botão reinicia no {BootSwitch.TargetName(r.Target)}." : r.Reason ?? "Ainda não dá para reiniciar no outro sistema.");
+        }
+        catch (Exception ex) { await Ui.Toast("Não consegui escolher a entrada: " + ex.Message); }
     }
 
     async Task BootSwitchAsync()
