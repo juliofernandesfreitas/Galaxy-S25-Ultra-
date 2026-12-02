@@ -117,6 +117,11 @@ sealed class HudState
     public long PreviewUntil;
     public bool Clean, Alerts, HasDirect, Paired = true;
     public string Mode = "auto";
+    /// <summary>Duração do perfil escolhido na aba Perfis: 0 = permanente, senão minutos.</summary>
+    public int Duration;
+    /// <summary>Perfil a que o relógio volta e quando (ms desde 1970); null/0 = sem volta marcada.</summary>
+    public string? TimerPrev;
+    public long TimerAt;
     public string? Armed;
     public long ArmedUntil;
     public string? Msg;
@@ -137,4 +142,6 @@ sealed class HudState
     public Action? ToggleClean;
     public Action<string>? Setting;
     public Action? Test;
+    public Action<int>? PickProfile, PickDuration;
+    public Action? KeepProfile;
 }

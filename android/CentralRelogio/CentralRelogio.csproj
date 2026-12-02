@@ -7,8 +7,8 @@
 		<RootNamespace>CentralRelogio</RootNamespace>
 		<!-- Igual ao do celular: o Wear Data Layer (relógio ↔ celular) só fala entre apps com o mesmo pacote e a mesma assinatura -->
 		<ApplicationId>com.juliofreitas.controleventoinhas</ApplicationId>
-		<ApplicationDisplayVersion>1.9.1</ApplicationDisplayVersion>
-		<ApplicationVersion>13</ApplicationVersion>
+		<ApplicationDisplayVersion>1.10.0</ApplicationDisplayVersion>
+		<ApplicationVersion>14</ApplicationVersion>
 		<SupportedOSPlatformVersion>30.0</SupportedOSPlatformVersion>
 		<AndroidPackageFormat>apk</AndroidPackageFormat>
 		<!-- Relógios Galaxy podem rodar 32 ou 64 bits -->

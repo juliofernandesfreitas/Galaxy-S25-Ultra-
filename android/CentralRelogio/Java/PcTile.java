@@ -58,20 +58,15 @@ public final class PcTile {
         }
         if (line.length() > 0) col.addContent(label(line, 12, lineC, false));
 
-        if (mode != 0) {
+        // Só com um desligamento marcado aparecem botões (Cancelar e +15); no resto o bloco fica limpo.
+        if (mode != 0 && (buttons.equals("timer") || buttons.equals("cancel"))) {
             col.addContent(spacer(6, false));
             LayoutElementBuilders.Row.Builder row = new LayoutElementBuilders.Row.Builder();
             if (buttons.equals("timer")) {
                 row.addContent(chip("+15", "plus15", warn));
                 row.addContent(spacer(6, true));
-                row.addContent(chip("Cancelar", "cancel", bad));
-            } else if (buttons.equals("cancel")) {
-                row.addContent(chip("Cancelar", "cancel", bad));
-            } else {
-                row.addContent(chip("Perfil", "next", acc));
-                row.addContent(spacer(6, true));
-                row.addContent(chip("⏻ 30 min", "t30", warn));
             }
+            row.addContent(chip("Cancelar", "cancel", bad));
             col.addContent(row.build());
         }
 
