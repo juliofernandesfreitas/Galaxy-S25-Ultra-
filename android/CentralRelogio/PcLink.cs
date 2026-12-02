@@ -12,6 +12,8 @@ namespace CentralRelogio;
 interface IPcLink
 {
     string Name { get; }
+    /// <summary>Caminho: bt, cloud (celular fora do alcance do Bluetooth), wifi ou tailscale.</summary>
+    string Kind { get; }
     Task<JsonElement> GetAsync(string path);
     Task<JsonElement> PostAsync(string path, object body);
     Task WakeAsync();
@@ -38,6 +40,7 @@ sealed class PhoneLink : Java.Lang.Object, IPcLink, MessageClient.IOnMessageRece
     PhoneLink(Context ctx) { _ctx = ctx; }
 
     public string Name => "celular";
+    public string Kind => PcStore.PhoneKind();
 
     void Start()
     {
@@ -75,6 +78,7 @@ sealed class PhoneLink : Java.Lang.Object, IPcLink, MessageClient.IOnMessageRece
         {
             if (o is not Java.Lang.Object jo || Android.Runtime.Extensions.JavaCast<INode>(jo) is not { } n) continue;
             id = n.Id;
+            PcStore.PhoneNearby = n.IsNearby;
             if (n.IsNearby) break;
         }
         return id;
@@ -97,7 +101,7 @@ sealed class PhoneLink : Java.Lang.Object, IPcLink, MessageClient.IOnMessageRece
             throw new TimeoutException("O celular não respondeu. Veja se o app Central do PC está instalado nele (2.26 ou mais novo).");
         }
         var res = await tcs.Task;
-        PcStore.Channel = "bt";
+        PcStore.Channel = PcStore.PhoneKind();
         return res;
     }
 
@@ -113,7 +117,8 @@ sealed class DirectLink(Context ctx, string host, int port, string token) : IPcL
 {
     readonly ApiClient _api = new(host, port, token);
 
-    public string Name => "Wi‑Fi do relógio";
+    public string Name => PcStore.DirectKind(host) == "tailscale" ? "Tailscale" : "Wi‑Fi do relógio";
+    public string Kind => PcStore.DirectKind(host);
 
     async Task<JsonElement> Run(Func<CancellationToken, Task<JsonElement>> call)
     {
@@ -142,56 +147,106 @@ sealed class DirectLink(Context ctx, string host, int port, string token) : IPcL
 }
 
 /// <summary>
-/// Modo "auto" (padrão): tenta pelo celular e, se ele não estiver por perto ou não responder, vai direto pelo Wi‑Fi
-/// (quando o relógio também foi pareado por código). Lembra o caminho que deu certo por 2 min.
+/// Saúde de cada caminho. Um caminho que falha entra em recuperação: sai da frente da fila e é testado em segundo
+/// plano com espera crescente (3 s, 6 s, 12 s, e assim por diante até 12 s); quando responde, volta ao seu lugar.
 /// </summary>
-sealed class AutoLink(IPcLink phone, IPcLink? direct) : IPcLink
+static class PathHealth
 {
-    static string _last = "";
-    static long _lastAt;
+    static readonly Dictionary<string, (int Fails, long Until, bool Probing)> H = new();
+    static long Now => Java.Lang.JavaSystem.CurrentTimeMillis();
 
-    public string Name => _last == "" ? phone.Name : _last;
+    public static bool Healthy(string kind) { lock (H) return !H.TryGetValue(kind, out var h) || h.Fails == 0; }
 
-    /// <summary>Bloco à vista: o celular tem 2 s; passou disso, o Wi‑Fi direto entra na corrida e vale quem responder primeiro.</summary>
-    const int LivePhoneMs = 2000;
+    public static void Ok(string kind) { lock (H) H.Remove(kind); }
 
-    async Task<T> Try<T>(Func<IPcLink, Task<T>> f)
+    public static void Fail(string kind)
     {
-        if (direct == null) return await f(phone);
-        bool directFirst = _last == direct.Name && Java.Lang.JavaSystem.CurrentTimeMillis() - _lastAt < 120_000;
-        var (a, b) = directFirst ? (direct, phone) : (phone, direct);
-        if (PcStore.TileLive && !directFirst)
+        lock (H)
         {
-            var ta = f(a);
-            if (await Task.WhenAny(ta, Task.Delay(LivePhoneMs)) == ta)
-            {
-                try { var r0 = await ta; Mark(a); return r0; }
-                catch (UnauthorizedLinkException) { throw; }
-                catch { var r1 = await f(b); Mark(b); return r1; }
-            }
-            var tb = f(b);
-            var first = await Task.WhenAny(ta, tb);
-            var other = first == ta ? tb : ta;
-            try { var r = await first; Mark(first == ta ? a : b); Quiet(other); return r; }
-            catch (UnauthorizedLinkException) { Quiet(other); throw; }
-            catch { var r = await other; Mark(first == ta ? b : a); return r; }
-        }
-        try { var r = await f(a); Mark(a); return r; }
-        catch (UnauthorizedLinkException) { throw; }
-        catch
-        {
-            var r = await f(b);
-            Mark(b);
-            return r;
+            H.TryGetValue(kind, out var h);
+            int f = h.Fails + 1;
+            H[kind] = (f, Now + Math.Min(3000L << Math.Min(f - 1, 2), 12000), false);
         }
     }
 
-    /// <summary>A resposta que chegou depois da vencedora é descartada sem estourar erro não observado.</summary>
-    static void Quiet<T>(Task<T> t) => t.ContinueWith(x => { _ = x.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+    /// <summary>O Bluetooth voltou (ou o celular apareceu): esquece as falhas dos caminhos do celular.</summary>
+    public static void Reset(params string[] kinds) { lock (H) foreach (var k in kinds) H.Remove(k); }
 
-    static void Mark(IPcLink l) { _last = l.Name; _lastAt = Java.Lang.JavaSystem.CurrentTimeMillis(); }
+    /// <summary>Caminho em recuperação cuja espera acabou e que ainda não está sendo testado: quem pegar testa.</summary>
+    public static bool TryStartProbe(string kind)
+    {
+        lock (H)
+        {
+            if (!H.TryGetValue(kind, out var h) || h.Fails == 0 || h.Probing || h.Until > Now) return false;
+            H[kind] = (h.Fails, h.Until, true);
+            return true;
+        }
+    }
+}
 
-    public Task<JsonElement> GetAsync(string path) => Try(l => l.GetAsync(path));
-    public Task<JsonElement> PostAsync(string path, object body) => Try(l => l.PostAsync(path, body));
-    public Task WakeAsync() => Try(async l => { await l.WakeAsync(); return 0; });
+/// <summary>
+/// Modo "auto" (padrão): escolhe o melhor caminho vivo, na ordem BT • Celular → Wi‑Fi Local → Tailscale. Se o celular
+/// está fora do alcance do Bluetooth (ou o Bluetooth está desligado) a conversa seria pela nuvem do Google, que é lenta:
+/// então os caminhos diretos vão na frente e a nuvem fica de último recurso. Cada tentativa tem tempo curto; quem
+/// falha sai da fila e é testado em segundo plano até voltar (PathHealth).
+/// </summary>
+sealed class AutoLink(IPcLink? phone, IReadOnlyList<IPcLink> directs) : IPcLink
+{
+    public string Name => PcStore.Channel == "" ? (phone ?? directs[0]).Name : PcStore.Channel;
+    public string Kind => PcStore.Channel;
+
+    List<IPcLink> Order()
+    {
+        var l = new List<IPcLink>();
+        bool bt = phone != null && PcStore.PhoneKind() == "bt";
+        if (phone != null && bt) l.Add(phone);
+        l.AddRange(directs);
+        if (phone != null && !bt) l.Add(phone);
+        return l;
+    }
+
+    async Task<T> Try<T>(Func<IPcLink, Task<T>> f, int timeoutMs)
+    {
+        var order = Order();
+        if (order.Count == 1) return await f(order[0]);
+        // Caminhos em recuperação: se a espera acabou, testa em segundo plano (não atrasa quem está esperando resposta).
+        foreach (var l in order)
+            if (!PathHealth.Healthy(l.Kind) && PathHealth.TryStartProbe(l.Kind)) _ = Probe(l);
+        Exception? last = null;
+        foreach (var l in order.Where(x => PathHealth.Healthy(x.Kind)).Concat(order.Where(x => !PathHealth.Healthy(x.Kind))))
+        {
+            try
+            {
+                var t = f(l);
+                if (await Task.WhenAny(t, Task.Delay(timeoutMs)) != t) { Quiet(t); throw new TimeoutException("O caminho " + l.Name + " não respondeu."); }
+                var r = await t;
+                PathHealth.Ok(l.Kind);
+                return r;
+            }
+            catch (UnauthorizedLinkException) { throw; }
+            catch (Exception ex) { PathHealth.Fail(l.Kind); last = ex; }
+        }
+        throw last ?? new InvalidOperationException("Sem caminho até o PC.");
+    }
+
+    static async Task Probe(IPcLink l)
+    {
+        try
+        {
+            var t = l.GetAsync("/api/status");
+            if (await Task.WhenAny(t, Task.Delay(3000)) == t) { await t; PathHealth.Ok(l.Kind); return; }
+            Quiet(t);
+        }
+        catch (UnauthorizedLinkException) { PathHealth.Ok(l.Kind); return; } // chegou: o caminho vive, só o pareamento é que não vale
+        catch { }
+        PathHealth.Fail(l.Kind);
+    }
+
+    static void Quiet(Task t) => t.ContinueWith(x => { _ = x.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+
+    int Get => PcStore.TileLive ? 2000 : 3500;
+
+    public Task<JsonElement> GetAsync(string path) => Try(l => l.GetAsync(path), Get);
+    public Task<JsonElement> PostAsync(string path, object body) => Try(l => l.PostAsync(path, body), 8000);
+    public Task WakeAsync() => Try(async l => { await l.WakeAsync(); return 0; }, 8000);
 }

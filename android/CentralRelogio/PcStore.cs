@@ -26,14 +26,23 @@ static class PcStore
     public static IPcLink? Link(Context ctx)
     {
         var p = P(ctx);
+        WatchBluetooth(ctx);
         var host = p.GetString("host", null);
         var token = p.GetString("token", null);
-        IPcLink? direct = host != null && token != null ? new DirectLink(ctx, host, p.GetInt("port", Discovery.DefaultPort), token) : null;
+        int port = p.GetInt("port", Discovery.DefaultPort);
+        var directs = new List<IPcLink>();
+        if (host != null && token != null)
+        {
+            directs.Add(new DirectLink(ctx, host, port, token));
+            // Endereço do PC no Tailscale (aprendido com o PC ligado): segundo caminho direto, depois do Wi‑Fi local.
+            var ts = p.GetString("host_ts", null);
+            if (!string.IsNullOrEmpty(ts) && ts != host) directs.Add(new DirectLink(ctx, ts, port, token));
+        }
         return Mode(ctx) switch
         {
-            "wifi" => direct,
+            "wifi" => directs.Count == 0 ? null : directs.Count == 1 ? directs[0] : new AutoLink(null, directs),
             "phone" => PhoneLink.Shared(ctx),
-            _ => new AutoLink(PhoneLink.Shared(ctx), direct),
+            _ => new AutoLink(PhoneLink.Shared(ctx), directs),
         };
     }
 
@@ -49,6 +58,8 @@ static class PcStore
         public bool Alert, Paused;
         /// <summary>Por onde veio a última leitura: bt (celular), wifi (Wi‑Fi do relógio) ou tailscale.</summary>
         public string Channel = "";
+        /// <summary>Quando chegou a última leitura válida (ms desde 1970, 0 = nunca).</summary>
+        public long OkAt;
         /// <summary>Quando foi lida (ms desde 1970).</summary>
         public long At;
         /// <summary>Desligamento marcado: tipo (pending, timer, schedule, download), texto e quando acaba (ms desde 1970, 0 = sem hora).</summary>
@@ -64,6 +75,47 @@ static class PcStore
     /// <summary>Canal da última resposta que chegou (as ligações marcam aqui): bt, wifi ou tailscale.</summary>
     public static volatile string Channel = "";
 
+    /// <summary>O celular está ao alcance do Bluetooth (nó "nearby" da Data Layer)? Atualizado a cada busca do nó.</summary>
+    public static volatile bool PhoneNearby = true;
+
+    /// <summary>O Bluetooth do relógio está ligado? Sem adaptador legível, considera ligado.</summary>
+    public static bool BtOn()
+    {
+        try { return Android.Bluetooth.BluetoothAdapter.DefaultAdapter?.IsEnabled ?? true; } catch { return true; }
+    }
+
+    /// <summary>"bt" só com o Bluetooth ligado E o celular por perto; senão a Data Layer fala pela nuvem do Google ("cloud").</summary>
+    public static string PhoneKind() => PhoneNearby && BtOn() ? "bt" : "cloud";
+
+    static bool _btWatch;
+
+    /// <summary>Escuta ligar/desligar do Bluetooth: quando liga, os caminhos do celular são testados de novo na hora.</summary>
+    static void WatchBluetooth(Context ctx)
+    {
+        lock (typeof(PcStore))
+        {
+            if (_btWatch) return;
+            _btWatch = true;
+        }
+        try
+        {
+            var app = ctx.ApplicationContext!;
+            var f = new IntentFilter(Android.Bluetooth.BluetoothAdapter.ActionStateChanged);
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu) app.RegisterReceiver(new BtReceiver(), f, ReceiverFlags.NotExported);
+            else app.RegisterReceiver(new BtReceiver(), f);
+        }
+        catch { }
+    }
+
+    sealed class BtReceiver : BroadcastReceiver
+    {
+        public override void OnReceive(Context? context, Intent? intent)
+        {
+            int st = intent?.GetIntExtra(Android.Bluetooth.BluetoothAdapter.ExtraState, -1) ?? -1;
+            if (st == (int)Android.Bluetooth.State.On) { PathHealth.Reset("bt", "cloud"); PhoneNearby = true; }
+        }
+    }
+
     /// <summary>Wi‑Fi do relógio ou Tailscale, conforme o endereço do PC (100.64.0.0/10 e *.ts.net são Tailscale).</summary>
     public static string DirectKind(string host)
     {
@@ -75,9 +127,10 @@ static class PcStore
     /// <summary>Texto da gaveta da tela 1: BT • Celular, Wi‑Fi Local, Tailscale ou Offline.</summary>
     public static string ChannelLabel(Context ctx, Snapshot s)
     {
-        if (!s.Online) return "Offline";
+        // Offline só depois de mais de 10 s sem nenhuma leitura válida por nenhum caminho.
+        if (s.OkAt == 0 || Java.Lang.JavaSystem.CurrentTimeMillis() - s.OkAt > 10_000) return "Offline";
         string c = s.Channel != "" ? s.Channel : Mode(ctx) == "wifi" ? "wifi" : "bt";
-        return c switch { "wifi" => "Wi‑Fi Local", "tailscale" => "Tailscale", _ => "BT • Celular" };
+        return c switch { "wifi" => "Wi‑Fi Local", "tailscale" => "Tailscale", "cloud" => "Nuvem • Celular", _ => "BT • Celular" };
     }
 
     public static Snapshot Load(Context ctx)
@@ -93,6 +146,7 @@ static class PcStore
             Alert = p.GetBoolean("s_alert", false),
             Paused = p.GetBoolean("s_paused", false),
             Channel = p.GetString("s_chan", "") ?? "",
+            OkAt = p.GetLong("s_okat", 0),
             At = p.GetLong("s_at", 0),
             ShutdownKind = p.GetString("s_sd_kind", null),
             ShutdownText = p.GetString("s_sd_text", null),
@@ -116,9 +170,11 @@ static class PcStore
             e.PutBoolean("s_alert", s.SafetyActive || s.Fans.Any(f => f.Alert));
             e.PutBoolean("s_paused", s.Paused);
             if (Channel != "") e.PutString("s_chan", Channel);
+            e.PutLong("s_okat", now);
             if (!string.IsNullOrEmpty(s.Name)) e.PutString("name", s.Name);
             if (s.Shutdown is { } sd)
             {
+                e.PutLong("sd_seen", now);
                 e.PutString("s_sd_kind", sd.Kind);
                 e.PutString("s_sd_text", sd.Text);
                 e.PutString("s_sd_action", sd.Action);

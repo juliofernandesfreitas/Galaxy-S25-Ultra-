@@ -21,11 +21,11 @@ public class MonitorService : Service
 {
     public const string PrefOn = "monitor_on";
     const string ChOngoing = "monitor", ChAlert = "alerta", ChNotice = "avisos";
-    const int IdOngoing = 1, IdAlert = 2, IdShutdown = 3, IdNoticeBase = 100;
+    const int IdOngoing = 1, IdAlert = 2, IdShutdown = 3, IdOffline = 4, IdNoticeBase = 100;
     const string ActionCancel = "com.juliofreitas.controleventoinhas.relogio.CANCELAR";
 
     CancellationTokenSource? _cts;
-    bool _lastAlert;
+    bool _lastAlert, _offlineAlerted;
     string? _lastShutdownKey;
     int _noticeSlot;
 
@@ -109,6 +109,7 @@ public class MonitorService : Service
                     var (s, unauth) = await PcStore.RefreshAsync(this, 8000);
                     if (unauth) { StopSelf(); return; }
                     if (s != null) Check(s);
+                    OfflineWatch(s != null);
                 }
                 catch { }
                 var pm = (PowerManager?)GetSystemService(PowerService);
@@ -117,6 +118,27 @@ public class MonitorService : Service
             }
         }
         finally { }
+    }
+
+    /// <summary>
+    /// Nenhum caminho (Bluetooth, Wi‑Fi, Tailscale) entregou leitura por 2 min seguidos: um único aviso, que some sozinho quando
+    /// a conexão volta. Trocas rápidas de rota não avisam nada. Se o PC acabou de ser desligado de propósito (desligamento marcado
+    /// ou comando do relógio nos últimos 20 min), é esperado e não avisa.
+    /// </summary>
+    void OfflineWatch(bool ok)
+    {
+        var nm = Nm(this);
+        if (ok)
+        {
+            if (_offlineAlerted) { nm.Cancel(IdOffline); _offlineAlerted = false; }
+            return;
+        }
+        var p = PcStore.P(this);
+        long now = Java.Lang.JavaSystem.CurrentTimeMillis(), okAt = p.GetLong("s_okat", 0), seen = p.GetLong("sd_seen", 0);
+        if (_offlineAlerted || okAt == 0 || now - okAt < 120_000 || now - seen < 20 * 60_000) return;
+        _offlineAlerted = true;
+        nm.Notify(IdOffline, Note(ChAlert, "PC fora de alcance", "Nenhum caminho (Bluetooth, Wi‑Fi ou Tailscale) responde há mais de 2 minutos.").Build());
+        Vibrate(this, new long[] { 0, 200, 120, 200 });
     }
 
     void Check(StatusDto s)
