@@ -24,7 +24,7 @@ public sealed partial class RemoteServer
             var me = Caller(ctx)?.Id;
             return Ok(await OnUi(() =>
             {
-                var d = _cfg.RemoteDevices.FirstOrDefault(x => x.Id == did) ?? throw NotFound("Esse aparelho já não está pareado.");
+                var d = _cfg.PairedDevices.FirstOrDefault(x => x.Id == did) ?? throw NotFound("Esse aparelho já não está pareado.");
                 string name = d.Name;
                 ForgetDevice(did);
                 Audit(ctx, did == me ? $"{name} saiu do pareamento" : $"Aparelho desconectado: {name}",
@@ -37,7 +37,7 @@ public sealed partial class RemoteServer
     /// <summary>Lista para o celular e a janela do Linux. "you" marca o aparelho que perguntou.</summary>
     object DevicesJson(string? me) => new
     {
-        devices = _cfg.RemoteDevices
+        devices = _cfg.PairedDevices
             .OrderByDescending(d => d.LastSeen ?? d.PairedAt)
             .Select(d => new
             {

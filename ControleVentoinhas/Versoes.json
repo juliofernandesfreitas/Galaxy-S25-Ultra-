@@ -7,6 +7,17 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.27.0", "data": "2026-12-02", "titulo": "Energia sem aviso, antes do login, visita e Tailscale",
+          "novo": [
+            "Opção \"Desligar e reiniciar na hora, sem o aviso de 30 s\": Desligar, Reiniciar e Reiniciar no outro sistema rodam 2 s depois da confirmação do celular, do relógio ou do PC. O desligamento agendado e o timer continuam avisando.",
+            "Servir o celular antes do login (Windows, Configurações › Inicialização): a Central abre sem janela na inicialização e o celular e o relógio já mandam desligar, reiniciar ou trocar de sistema na tela de entrada do Windows. Quando você entra, a Central normal assume.",
+            "Acesso de visita: QR code com token de 1 h, 4 h ou 24 h, revogável. A visita só vê o PC e troca o perfil de ventoinhas.",
+            "Diagnóstico do Tailscale no Windows e no Debian (serviço ativo, login, endereço 100.x), para o celular e o relógio.",
+            "Identificador do PC físico, igual no Windows e no Debian, para o celular ligar os dois pareamentos.",
+            "Debian: script de firewall (ufw) que libera só o Tailscale, a rede de casa nas portas da Central e o SSH, sem derrubar conexões abertas. Vem no .deb e só roda se você mandar."
+          ]
+        },
+        {
           "v": "3.26.3", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema: entradas repetidas",
           "corrigido": [
             "Quando o firmware tem duas entradas com o mesmo nome (por exemplo duas \"debian\" depois de reinstalar o Linux), a Central usa a primeira da lista, que o firmware tenta antes, em vez de pedir para você escolher."

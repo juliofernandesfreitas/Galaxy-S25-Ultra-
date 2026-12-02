@@ -56,7 +56,7 @@ public sealed partial class RemoteServer
             if (!PowerControl.Actions.Contains(action))
                 throw Bad("\"action\" precisa ser sleep, lock, restart, shutdown ou cancel.");
             await OnUi(() => { _host.Power.Request(action); return 0; });
-            Audit(ctx, PowerTitle(action), action == "cancel" ? null : "O PC mostra um aviso de 30 s antes.", action is "restart" or "shutdown" ? 2 : action == "cancel" ? 0 : 1);
+            Audit(ctx, PowerTitle(action), action == "cancel" ? null : action is "restart" or "shutdown" && _cfg.Power.SkipTimer ? "Sem aviso de 30 s (opção ligada): roda em 2 s." : "O PC mostra um aviso de 30 s antes.", action is "restart" or "shutdown" ? 2 : action == "cancel" ? 0 : 1);
             return Accepted(await PowerJson(ctx));
         }));
         app.MapPost("/api/power/schedule", (HttpRequest req) => Api(async () =>
@@ -214,7 +214,7 @@ public sealed partial class RemoteServer
 
     void PowerSchedule(JsonElement b)
     {
-        bool? skip = Bool(b, "skipIfGame"), idle = Bool(b, "afterIdleNetwork");
+        bool? skip = Bool(b, "skipIfGame"), idle = Bool(b, "afterIdleNetwork"), skipTimer = Bool(b, "skipTimer");
         bool hasAt = Has(b, "shutdownAt", out var at);
         string? time = null;
         if (hasAt && at.ValueKind != JsonValueKind.Null)
@@ -233,6 +233,7 @@ public sealed partial class RemoteServer
         if (hasTimer) _host.Power.SetTimer(timer);
         if (hasAt) _cfg.Power.ShutdownAt = time;
         if (skip is bool s) _cfg.Power.SkipIfGame = s;
+        if (skipTimer is bool st) _cfg.Power.SkipTimer = st;
         if (idle is bool i) _host.Power.SetAfterIdleNetwork(i);
         _save();
     }
@@ -267,6 +268,7 @@ public sealed partial class RemoteServer
                 {
                     shutdownAt = _cfg.Power.ShutdownAt,
                     skipIfGame = _cfg.Power.SkipIfGame,
+                    skipTimer = _cfg.Power.SkipTimer,         // 3.27: sem o aviso de 30 s nos comandos
                     afterIdleNetwork = pw.AfterIdleNetwork,
                     timerMinutes = pw.TimerMinutes,
                     timerAt = Iso(pw.TimerAt),

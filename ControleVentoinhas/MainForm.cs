@@ -156,7 +156,12 @@ public partial class MainForm : Form, IRemoteHost
 
         BuildTray();
         // O exe mudou de nome (CentralDoPC.exe): se a inicialização com o Windows está ligada, aponta para o exe atual.
-        Task.Run(() => { try { if (Autostart.IsEnabled()) Autostart.Enable(); } catch { } });
+        Task.Run(() =>
+        {
+            try { if (Autostart.IsEnabled()) Autostart.Enable(); } catch { }
+            // A tarefa "antes do login" também aponta para o exe e para a pasta deste usuário: atualiza depois de atualizar o programa
+            try { if (!Program.BeforeLogin && PreLogin.IsEnabled()) PreLogin.Enable(); } catch { }
+        });
         // Estes eventos chegam pela thread de hardware: passam para a thread da interface com BeginInvoke.
         _hw.SafetyTriggered += () => OnUi(() =>
         {
@@ -216,7 +221,7 @@ public partial class MainForm : Form, IRemoteHost
         _updTimer.Tick += (_, _) =>
         {
             var u = _cfg.Update;
-            if (!u.Auto || !Installer.IsInstalled || (DateTime.UtcNow - _startedAt).TotalMinutes < 2) return;
+            if (Program.BeforeLogin || !u.Auto || !Installer.IsInstalled || (DateTime.UtcNow - _startedAt).TotalMinutes < 2) return;
             if (Installer.Pending() != null) { ApplyWhenIdle(); return; }
             if (u.LastCheck is DateTime last && last <= DateTime.Now && (DateTime.Now - last).TotalHours < 6) return;
             _ = CheckUpdatesAsync(manual: false);
@@ -972,6 +977,17 @@ public partial class MainForm : Form, IRemoteHost
             if (!ok) Warn("Não foi possível alterar a inicialização automática.");
         };
         RowOf(t2, "Inicialização", auto);
+        var preLogin = Check("Servir o celular antes do login (tela de entrada do Windows)", false);
+        try { preLogin.Checked = PreLogin.IsEnabled(); } catch { }
+        preLogin.CheckedChanged += (_, _) =>
+        {
+            if (_remoteSync) return;
+            bool ok = preLogin.Checked ? PreLogin.Enable() : PreLogin.Disable();
+            if (!ok) Warn("Não foi possível alterar a inicialização antes do login.");
+        };
+        RowOf(t2, "Antes do login", preLogin,
+            "Liga a Central na inicialização do PC, sem janela, para o celular e o relógio mandarem desligar, reiniciar ou trocar de sistema já na tela de entrada. " +
+            "Quando você entra no Windows a Central normal assume. Depois de SAIR da conta (logoff) ela só volta no próximo boot.");
 
         var t3 = Section("Segurança & notificações", "Vale sempre, em qualquer perfil. Avisos de outros sensores (VRM, chipset) ficam na aba Sensores.");
         var safety = Num(60, 100, _cfg.SafetyTemp);
@@ -1099,7 +1115,7 @@ public partial class MainForm : Form, IRemoteHost
         t6.Controls.Add(remote); t6.SetColumnSpan(remote, 2);
 
         BuildGameProfilesSection(Section("Perfil por jogo", "Cada jogo pode ter o próprio perfil de ventoinhas. Quando ele abre, a Central troca sozinha.", labelW: 170), RowOf, Check);
-        BuildBootSwitchSection(Section("Reiniciar no outro sistema", "Reinicia o PC direto no Debian (Linux) só desta vez, sem mexer na ordem de boot.", labelW: 190), RowOf);
+        BuildBootSwitchSection(Section("Reiniciar no outro sistema", "Reinicia o PC direto no Debian (Linux) só desta vez, sem mexer na ordem de boot.", labelW: 190), RowOf, Check);
         BuildClimaSection(Section("Clima lá fora", "A temperatura de Santa Luzia/MG (Open-Meteo, grátis). Nos dias quentes o ar do quarto já entra quente: as curvas sobem um pouco.", labelW: 190), RowOf, Num, Check);
 
         var t7 = Section($"Sobre · Central do PC · versão {AppInfo.Version}", "Backup dos perfis e ajustes, informações do PC e imagens para enviar.", full: true);
@@ -1208,7 +1224,7 @@ public partial class MainForm : Form, IRemoteHost
     {
         _tray.Icon = MakeFanIcon(16);
         _tray.Text = "Central do PC";
-        _tray.Visible = true;
+        _tray.Visible = !Program.BeforeLogin;   // sem janela e sem ícone antes do login
         var menu = new ContextMenuStrip();
         menu.Opening += (_, _) =>
         {
@@ -1698,6 +1714,9 @@ public partial class MainForm : Form, IRemoteHost
         Process.Start(new ProcessStartInfo(Application.ExecutablePath, hidden ? "--reiniciar --minimizado" : "--reiniciar") { UseShellExecute = false });
         ExitApp();
     }
+
+    /// <summary>Passagem de turno (3.27): a Central do usuário pediu a vez à instância sem janela, que sai como o "Sair" da bandeja.</summary>
+    public void QuitForHandoff() { if (!_exiting) ExitApp(); }
 
     void ExitApp()
     {

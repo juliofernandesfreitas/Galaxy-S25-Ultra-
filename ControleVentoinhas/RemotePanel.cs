@@ -107,7 +107,7 @@ public class RemotePanel : FlowLayoutPanel
         newCode.Click += (_, _) => _server.NewPairingCode();
         forget.Click += (_, _) =>
         {
-            if (_cfg.RemoteDevices.Count == 0) return;
+            if (!_cfg.PairedDevices.Any()) return;
             if (MessageBox.Show(FindForm(), "Desconectar todos os celulares? Eles vão precisar do código de novo.",
                     "Central do PC", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 _server.ForgetAllDevices();
@@ -153,11 +153,12 @@ public class RemotePanel : FlowLayoutPanel
         _qrRow.Visible = on;
         if (on) UpdateQr();
         RefreshAway();
-        int n = _cfg.RemoteDevices.Count;
+        var paired = _cfg.PairedDevices.ToList();
+        int n = paired.Count;
         _devices.Text = n switch
         {
             0 => "Nenhum celular pareado.",
-            1 => $"1 celular pareado ({_cfg.RemoteDevices[0].Name}).",
+            1 => $"1 celular pareado ({paired[0].Name}).",
             _ => $"{n} celulares pareados."
         };
         RefreshDevices();
@@ -166,7 +167,7 @@ public class RemotePanel : FlowLayoutPanel
     /// <summary>Lista dos aparelhos (refeita só quando algo que aparece mudou, para não piscar).</summary>
     void RefreshDevices()
     {
-        var devs = _cfg.RemoteDevices.OrderByDescending(d => d.LastSeen ?? d.PairedAt).ToList();
+        var devs = _cfg.PairedDevices.OrderByDescending(d => d.LastSeen ?? d.PairedAt).ToList();
         string key = string.Join("|", devs.Select(d => $"{d.Id}:{d.Name}:{RemoteServer.SeenText(d.LastSeen)}:{d.LastAway}:{_server.DeviceOnline(d.Id)}"));
         if (key == _devKey) return;
         _devKey = key;

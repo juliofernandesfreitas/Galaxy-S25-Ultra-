@@ -30,7 +30,7 @@ public sealed partial class RemoteServer
                 _host.Power.RestartInto(entry, st.TargetLabel, $"Reiniciar no {st.TargetLabel}. Pedido por {CallerName(ctx)}.");
                 return 0;
             });
-            Audit(ctx, $"Pedido para reiniciar no {st.TargetLabel}", $"Entrada do firmware: {entry.Name}. O PC avisa 30 s antes.", 2);
+            Audit(ctx, $"Pedido para reiniciar no {st.TargetLabel}", $"Entrada do firmware: {entry.Name}. " + (_cfg.Power.SkipTimer ? "Sem aviso de 30 s (opção ligada): reinicia em 2 s." : "O PC avisa 30 s antes."), 2);
             return Accepted(await PowerJson(ctx));
         }));
 

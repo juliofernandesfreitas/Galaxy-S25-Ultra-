@@ -81,6 +81,12 @@ Hardware do usuário: ROG STRIX B550-F GAMING WIFI II (Nuvoton NCT6798D), Ryzen 
   código, sem XAML), que fala com o serviço pela mesma API (+ `/api/local/*`). O que muda em `MainForm.Phone.cs`
   quase sempre precisa do mesmo em `ServiceHost.cs`.
 - No Linux não há FPS de jogos nem a aba Overclock.
+- Pacote 3.27: `PowerPrefs.SkipTimer` ("sem aviso de 30 s": só nos comandos Desligar/Reiniciar/Reiniciar no outro sistema, executa em 2 s; horário, timer e fim do download mantêm o aviso);
+  `PcIdentity.cs` (`pcId`, igual no Windows e no Linux do mesmo PC, vai em `/api/info`, pareamento, descoberta, status e `X-CV-Pc`); `TailscaleDiag.cs` + `RemoteApiTailscale.cs` (`GET /api/tailscale`);
+  `RemoteApiGuests.cs` (visita: `RemoteDevice.Guest` + `ExpiresAt`, token de 1/4/24 h; escopo em `GuestAllowed`, o resto dá 403; `AppConfig.PairedDevices` é a lista sem visitas, use-a em telas de aparelhos);
+  `linux/firewall/centraldopc-firewall.sh` (ufw, só entregue, nunca executado pelo pacote; teste `bash linux/teste/firewall-teste.sh`);
+  Windows antes do login: `PreLogin.cs` + `PreLoginTask.cs` (tarefa de boot como SYSTEM, `--antes-do-login --config=...`, `Program.BeforeLogin`, `AppConfig.FolderOverride`, passagem de turno por mutex/evento `Global\ControleVentoinhas_*AntesDoLogin`; nunca testado no Windows real).
+  Variáveis só de teste: `CENTRALDOPC_UUID`, `CENTRALDOPC_TAILSCALE` (+ `CENTRALDOPC_TS_STATE`), `CENTRALDOPC_GUEST_SECONDS`.
 - Reiniciar no outro sistema (3.26): `BootSwitch.cs` (comum: modelo e leitura do bcdedit/efibootmgr), `BootSwitch.Windows.cs`
   (bcdedit, BitLocker, `Prepare`), `linux/Servico/Plataforma/BootSwitchLinux.cs`, `RemoteApiBoot.cs` (rotas) e
   `PowerControl.RestartInto` (só arma o BootNext no fim do aviso de 30 s). Testes do Linux com `linux/teste/efibootmgr-falso.sh`.
