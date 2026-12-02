@@ -362,6 +362,56 @@ static class PcStore
         }
     }
 
+    // ---------- Rede móvel do relógio (eSIM) para o Tailscale ----------
+
+    static ConnectivityManager.NetworkCallback? _cell;
+    static long _cellAt;
+    static TaskCompletionSource<bool> _cellUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// Fora de casa o relógio só sai pela rede móvel se alguém pedir: pede o 4G/LTE (sem prender o app nele, para o
+    /// Tailscale continuar no caminho) e o mantém por 15 s depois do último uso, para as leituras seguidas não ligarem
+    /// e desligarem o rádio. Espera até maxMs; sem rede móvel, segue com a rede que houver.
+    /// </summary>
+    public static async Task<bool> CellularReadyAsync(Context ctx, int maxMs = 2500)
+    {
+        Task<bool> up;
+        lock (typeof(PcStore))
+        {
+            _cellAt = Java.Lang.JavaSystem.CurrentTimeMillis();
+            up = _cellUp.Task;
+            if (_cell == null)
+            {
+                try
+                {
+                    var cm = (ConnectivityManager?)ctx.ApplicationContext!.GetSystemService(Context.ConnectivityService);
+                    if (cm == null) return false;
+                    _cell = new CellCallback();
+                    var req = new NetworkRequest.Builder().AddTransportType(TransportType.Cellular)!.AddCapability(NetCapability.Internet)!.Build();
+                    cm.RequestNetwork(req!, _cell);
+                    _ = Task.Run(async () =>
+                    {
+                        while (Java.Lang.JavaSystem.CurrentTimeMillis() - _cellAt < 15_000) await Task.Delay(3000);
+                        lock (typeof(PcStore))
+                        {
+                            try { cm.UnregisterNetworkCallback(_cell); } catch { }
+                            _cell = null;
+                            if (_cellUp.Task.IsCompleted) _cellUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                        }
+                    });
+                }
+                catch { _cell = null; return false; }
+            }
+        }
+        return await Task.WhenAny(up, Task.Delay(maxMs)) == up;
+    }
+
+    sealed class CellCallback : ConnectivityManager.NetworkCallback
+    {
+        public override void OnAvailable(Network network) => _cellUp.TrySetResult(true);
+        public override void OnLost(Network network) { if (_cellUp.Task.IsCompleted) _cellUp = new(TaskCreationOptions.RunContinuationsAsynchronously); }
+    }
+
     sealed class NetCallback : ConnectivityManager.NetworkCallback
     {
         public override void OnAvailable(Network network)

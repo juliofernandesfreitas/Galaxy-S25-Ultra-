@@ -420,12 +420,13 @@ public class MainActivity : Activity
     void ShowPair()
     {
         PairScreen();
-        Note("Parear no Wi‑Fi", 16, Pal.Accent, true);
+        Note("Parear o relógio", 16, Pal.Accent, true);
         var info = Note("Procurando o PC na rede…", 13, Pal.Sub);
         var list = new LinearLayout(this) { Orientation = Orientation.Vertical };
         list.SetGravity(GravityFlags.CenterHorizontal);
         _col!.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         Choice("Procurar de novo", Pal.Accent, ShowPair);
+        Choice("Pelo Tailscale", Pal.Warn, AskTailscale);
         Choice("Usar pelo celular", Pal.Good, () => { SetMode("auto"); if (Ready) ShowMain(); });
         int gen = ++_gen;
         Task.Run(async () =>
@@ -446,6 +447,27 @@ public class MainActivity : Activity
                 }
             });
         });
+    }
+
+    /// <summary>Fora de casa (4G do relógio): pareia pelo endereço do PC no Tailscale (100.x.x.x), sem precisar do Wi‑Fi de casa.</summary>
+    void AskTailscale()
+    {
+        PairScreen();
+        Note("Pelo Tailscale", 16, Pal.Warn, true);
+        Note("Digite o endereço do PC no Tailscale (100.x.x.x). O \"fora de casa\" precisa estar ligado no PC.", 12, Pal.Sub);
+        var ip = new EditText(this) { InputType = InputTypes.ClassNumber | InputTypes.NumberFlagDecimal, Gravity = GravityFlags.Center, TextSize = 20, Hint = "100.x.x.x" };
+        ip.SetTextColor(Pal.Text);
+        ip.SetHintTextColor(Pal.Line);
+        ip.Text = _prefs.GetString("host_ts", "");
+        _col!.AddView(ip, new LinearLayout.LayoutParams((int)(ScreenW * 0.6f), ViewGroup.LayoutParams.WrapContent) { Gravity = GravityFlags.CenterHorizontal });
+        var msg = Note("", 12, Pal.Bad);
+        Choice("Seguir", Pal.Warn, () =>
+        {
+            string host = (ip.Text ?? "").Trim();
+            if (PcStore.DirectKind(host) != "tailscale") { msg.Text = "Use o endereço 100.x.x.x do Tailscale."; return; }
+            AskCode(new DiscoveredPc { Name = "PC (Tailscale)", Host = host, Port = Discovery.DefaultPort });
+        });
+        Choice("Voltar", Pal.Sub, ShowPair);
     }
 
     void AskCode(DiscoveredPc pc)
@@ -471,6 +493,18 @@ public class MainActivity : Activity
                 var r = await Task.Run(() => api.PairAsync(code.Text ?? "", "Galaxy Watch"));
                 _prefs.Edit()!.PutString("host", pc.Host)!.PutInt("port", pc.Port)!.PutString("token", r.Token)!
                     .PutString("name", string.IsNullOrEmpty(r.Name) ? pc.Name : r.Name)!.PutLong("notice_last", 0)!.Apply();
+                // Guarda o endereço do PC no Tailscale: o que acabou de parear, ou o que o PC informa em /api/remote.
+                if (PcStore.DirectKind(pc.Host) == "tailscale") _prefs.Edit()!.PutString("host_ts", pc.Host)!.Apply();
+                else
+                {
+                    try
+                    {
+                        var rm = await Task.Run(() => new ApiClient(pc.Host, pc.Port, r.Token).GetAsync<System.Text.Json.JsonElement>("/api/remote"));
+                        if (rm.TryGetProperty("tailscale", out var tsj) && tsj.TryGetProperty("ip", out var ipv) && ipv.GetString() is { Length: > 0 } tip)
+                            _prefs.Edit()!.PutString("host_ts", tip)!.Apply();
+                    }
+                    catch { }
+                }
                 ShowMain();
                 MonitorService.Sync(this);
             }

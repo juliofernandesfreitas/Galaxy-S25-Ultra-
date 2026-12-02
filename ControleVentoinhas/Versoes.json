@@ -455,6 +455,17 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.9.0",
+          "data": "2026-12-02",
+          "titulo": "Tailscale pelo 4G do relógio",
+          "novo": [
+            "Parear pelo Tailscale: na tela de pareamento, o botão \"Pelo Tailscale\" aceita o endereço do PC (100.x.x.x) e o código de 6 números, sem precisar do Wi‑Fi de casa. Pareando no Wi‑Fi, o relógio já anota sozinho o endereço do PC no Tailscale."
+          ],
+          "mudou": [
+            "Pelo Tailscale o relógio pede a rede móvel (4G/LTE do eSIM) e não fica preso ao Wi‑Fi, para o tráfego seguir pelo túnel; a rede móvel fica ligada por 15 s depois do último uso."
+          ]
+        },
+        {
           "v": "1.8.0",
           "data": "2026-12-02",
           "titulo": "Ponte que se recupera sozinha",
