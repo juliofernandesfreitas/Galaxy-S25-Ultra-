@@ -196,7 +196,16 @@ public class MainActivity : Activity
                     {
                         var rm = await link.GetAsync("/api/remote");
                         if (rm.TryGetProperty("tailscale", out var ts) && ts.TryGetProperty("ip", out var ipv) && ipv.GetString() is { Length: > 0 } ip)
-                            _prefs.Edit()!.PutString("host_ts", ip)!.Apply();
+                        {
+                            // Cada sistema do PC (Windows, Debian) é um nó do Tailscale com o seu 100.x: guarda um por identidade.
+                            string? sid = null;
+                            try { sid = PcStore.As<PcInfo>(await link.GetAsync("/api/info")).Id; } catch { }
+                            var ed = _prefs.Edit()!;
+                            string? cur = _prefs.GetString("pc_id", null);
+                            if (!string.IsNullOrEmpty(sid)) ed.PutString("host_ts_" + sid, ip);
+                            if (string.IsNullOrEmpty(sid) || cur == null || sid == cur) ed.PutString("host_ts", ip);
+                            ed.Apply();
+                        }
                     }
                     catch { }
                 }

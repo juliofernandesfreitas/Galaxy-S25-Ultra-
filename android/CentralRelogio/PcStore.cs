@@ -27,17 +27,7 @@ static class PcStore
     {
         var p = P(ctx);
         WatchBluetooth(ctx);
-        var host = p.GetString("host", null);
-        var token = p.GetString("token", null);
-        int port = p.GetInt("port", Discovery.DefaultPort);
-        var directs = new List<IPcLink>();
-        if (host != null && token != null)
-        {
-            directs.Add(new DirectLink(ctx, host, port, token));
-            // Endereço do PC no Tailscale (aprendido com o PC ligado): segundo caminho direto, depois do Wi‑Fi local.
-            var ts = p.GetString("host_ts", null);
-            if (!string.IsNullOrEmpty(ts) && ts != host) directs.Add(new DirectLink(ctx, ts, port, token));
-        }
+        var directs = Directs(ctx);
         return Mode(ctx) switch
         {
             "wifi" => directs.Count == 0 ? null : directs.Count == 1 ? directs[0] : new AutoLink(null, directs),
@@ -84,12 +74,33 @@ static class PcStore
     public static List<IPcLink> Paths(Context ctx)
     {
         var l = new List<IPcLink> { PhoneLink.Shared(ctx) };
+        l.AddRange(Directs(ctx));
+        return l;
+    }
+
+    /// <summary>
+    /// Caminhos diretos até o PC: o endereço pareado (Wi‑Fi local ou Tailscale) e o Tailscale do sistema em uso. Windows e Debian do
+    /// mesmo PC são dois nós do Tailscale, cada um com o seu 100.x (e o seu token), então o relógio guarda um por sistema
+    /// (host_ts_ID, tok_ID) e, com o PC no outro sistema, tenta também o endereço dele.
+    /// </summary>
+    public static List<IPcLink> Directs(Context ctx)
+    {
+        var l = new List<IPcLink>();
         var p = P(ctx);
-        string? host = p.GetString("host", null), token = p.GetString("token", null), ts = p.GetString("host_ts", null);
+        string? host = p.GetString("host", null), token = p.GetString("token", null), cur = p.GetString("pc_id", null);
+        if (host == null || token == null) return l;
         int port = p.GetInt("port", Discovery.DefaultPort);
-        if (host != null && token != null && DirectKind(host) != "tailscale") l.Add(new DirectLink(ctx, host, port, token));
-        string? tsHost = DirectKind(host ?? "") == "tailscale" ? host : ts;
-        if (!string.IsNullOrEmpty(tsHost) && token != null) l.Add(new DirectLink(ctx, tsHost, port, token));
+        var seen = new HashSet<string> { host };
+        l.Add(new DirectLink(ctx, host, port, token, cur));
+        string? ts = (cur != null ? p.GetString("host_ts_" + cur, null) : null) ?? p.GetString("host_ts", null);
+        if (!string.IsNullOrEmpty(ts) && seen.Add(ts)) l.Add(new DirectLink(ctx, ts, port, token, cur));
+        foreach (var kv in p.All!)
+        {
+            if (!kv.Key.StartsWith("host_ts_") || kv.Value?.ToString() is not { Length: > 0 } ip) continue;
+            string id = kv.Key["host_ts_".Length..];
+            if (id == cur || p.GetString("tok_" + id, null) is not { Length: > 0 } tok || !seen.Add(ip)) continue;
+            l.Add(new DirectLink(ctx, ip, port, tok, id));
+        }
         return l;
     }
 

@@ -531,6 +531,16 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.13.1",
+          "data": "2026-12-02",
+          "titulo": "Dados móveis: nuvem e Tailscale correm juntos",
+          "corrigido": [
+            "Nos dados móveis, a leitura agora tenta ao mesmo tempo o Tailscale direto e o celular pela nuvem do Google, e vale quem responder primeiro. Antes eram um depois do outro (até 16 s), e a nuvem tinha só 5 s, curto para o celular acordar e falar com o PC.",
+            "A nuvem agora tem 9 s para ler (comandos continuam um por vez, para nunca saírem em dobro).",
+            "Windows e Debian do mesmo PC são dois nós do Tailscale, cada um com o seu 100.x. O relógio guarda o endereço e o token de cada sistema e, com o PC no outro sistema, tenta o endereço dele em vez de ficar no do sistema que está desligado."
+          ]
+        },
+        {
           "v": "1.13.0",
           "data": "2026-12-02",
           "titulo": "Complicações, Bloco de energia e atividade no mostrador",

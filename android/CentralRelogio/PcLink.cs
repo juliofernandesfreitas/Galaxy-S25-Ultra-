@@ -127,7 +127,7 @@ sealed class PhoneLink : Java.Lang.Object, IPcLink, MessageClient.IOnMessageRece
 }
 
 /// <summary>Direto pelo Wi‑Fi do relógio, com o pareamento por código do próprio relógio.</summary>
-sealed class DirectLink(Context ctx, string host, int port, string token) : IPcLink
+sealed class DirectLink(Context ctx, string host, int port, string token, string? sysId = null) : IPcLink
 {
     ApiClient _api = new(host, port, token);
 
@@ -174,10 +174,13 @@ sealed class DirectLink(Context ctx, string host, int port, string token) : IPcL
     /// <summary>Primeiro sucesso de um pareamento antigo (sem identidade): guarda de quem é o token que valeu.</summary>
     void Remember()
     {
-        var id = _api.ServerId;
+        var id = _api.ServerId ?? sysId;
         if (id == null) return;
         var p = PcStore.P(ctx);
-        if (p.GetString("pc_id", null) == null) p.Edit()!.PutString("pc_id", id)!.PutString("tok_" + id, _api.Token)!.Apply();
+        var cur = p.GetString("pc_id", null);
+        if (cur == null) p.Edit()!.PutString("pc_id", id)!.PutString("tok_" + id, _api.Token)!.Apply();
+        // Respondeu o sistema que não era o "atual" (o PC reiniciou no outro): passa a ser o atual.
+        else if (cur != id && p.GetString("tok_" + id, null) == _api.Token) p.Edit()!.PutString("pc_id", id)!.PutString("token", _api.Token)!.Apply();
     }
 
     async Task<JsonElement> RunCore(Func<CancellationToken, Task<JsonElement>> call)
@@ -300,6 +303,28 @@ sealed class AutoLink(IPcLink? phone, IReadOnlyList<IPcLink> directs) : IPcLink
     {
         var order = Order();
         if (order.Count == 1) return await f(order[0]);
+        // Longe do celular (a conversa pela nuvem do Google é lenta e às vezes é a única que vale, com o PC fora de casa) e só leitura:
+        // os caminhos diretos e a nuvem correm juntos e vale quem responder primeiro. Comando (POST) nunca corre em dobro.
+        if (!post && phone != null && PcStore.PhoneKind() != "bt" && directs.Count > 0) return await Race(f);
+        return await Chain(order, f, post);
+    }
+
+    /// <summary>Dois grupos ao mesmo tempo: os diretos (um depois do outro, por causa da rede amarrada) e o celular pela nuvem.</summary>
+    async Task<T> Race<T>(Func<IPcLink, Task<T>> f)
+    {
+        var a = Chain(directs.ToList(), f, false);
+        var b = Chain(new List<IPcLink> { phone! }, f, false);
+        var first = await Task.WhenAny(a, b);
+        var other = first == a ? b : a;
+        Exception e1;
+        try { var r = await first; Quiet(other); return r; }
+        catch (Exception ex) { e1 = ex; }
+        try { return await other; }
+        catch (Exception e2) { throw e1 is UnauthorizedLinkException ? e1 : e2; }
+    }
+
+    async Task<T> Chain<T>(List<IPcLink> order, Func<IPcLink, Task<T>> f, bool post)
+    {
         // Caminhos em recuperação: se a espera acabou, testa em segundo plano (não atrasa quem está esperando resposta).
         foreach (var l in order)
             if (!PathHealth.Healthy(l.Kind) && PathHealth.TryStartProbe(l.Kind)) _ = Probe(l);
@@ -342,7 +367,7 @@ sealed class AutoLink(IPcLink? phone, IReadOnlyList<IPcLink> directs) : IPcLink
     /// </summary>
     static int TimeoutFor(IPcLink l, bool post) => post ? 9000 : l.Kind switch
     {
-        "tailscale" => 7000, "wifi" => 4500, "cloud" => 5000, _ => PcStore.TileLive ? 2000 : 3500,
+        "tailscale" => 7000, "wifi" => 4500, "cloud" => 9000, _ => PcStore.TileLive ? 2000 : 3500,
     };
 
     public Task<JsonElement> GetAsync(string path) => Try(l => l.GetAsync(path), false);
