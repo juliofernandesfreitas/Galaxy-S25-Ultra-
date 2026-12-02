@@ -5,22 +5,22 @@ using AColor = Android.Graphics.Color;
 namespace CentralRelogio;
 
 /// <summary>
-/// Tela 1, telemetria: dois anéis concêntricos (CPU por fora, GPU por dentro) abertos embaixo, os dois números
-/// grandes no centro, o seletor de perfil no topo e o estado da conexão na abertura de baixo.
-/// Toque no seletor passa para o próximo perfil; a coroa também. Toque longo troca entre completo e clean.
+/// Tela 1, telemetria: sem anéis, só o que importa e bem alinhado ao eixo do mostrador. Em cima, a pílula do perfil
+/// com os pontos da posição dele; no centro, CPU e GPU lado a lado, separadas por um fio, cada uma com uma barrinha
+/// de temperatura; embaixo, Online/Offline discreto. Toque na pílula (ou a coroa) passa para o próximo perfil;
+/// toque longo troca entre completo e clean (só a pílula e os dois números, maiores).
 /// </summary>
 sealed class TelemetryPage(Context ctx, HudState st) : RoundPage(ctx, st)
 {
-    const float Min = 30, Max = 95, Start = 135, Sweep = 270;
+    const float Min = 30, Max = 95;
     float _cpuF, _gpuF;
-    readonly RectF _r = new();
 
     static float Frac(float? t) => t is float v ? Math.Clamp((v - Min) / (Max - Min), 0, 1) : 0;
 
     protected override void OnTap(float x, float y)
     {
-        // Só a faixa de cima (o seletor) responde ao toque; o resto do mostrador não faz nada sem querer.
-        if (y < Width * 0.34f) { Hud.Haptic(this); St.StepProfile?.Invoke(1); }
+        // A faixa de cima inteira (a pílula e a volta dela) troca o perfil; o resto do mostrador não faz nada sem querer.
+        if (y < Width * 0.32f) { Hud.Haptic(this); St.StepProfile?.Invoke(1); }
     }
 
     protected override void OnLongPress() => St.ToggleClean?.Invoke();
@@ -36,36 +36,33 @@ sealed class TelemetryPage(Context ctx, HudState st) : RoundPage(ctx, st)
         _cpuF = Ease(_cpuF, on ? Frac(s.Cpu) : 0, ref moving);
         _gpuF = Ease(_gpuF, on ? Frac(s.Gpu) : 0, ref moving);
 
-        var cpuCol = s.Alert ? Pal.Bad : Pal.Heat(Pal.Primary, s.Cpu);
-        var gpuCol = s.Alert ? Pal.Bad : Pal.Heat(Pal.Secondary, s.Gpu);
-
-        if (!clean)
-        {
-            Ring(canvas, c, w * 0.455f, w * 0.040f, _cpuF, cpuCol);
-            Ring(canvas, c, w * 0.385f, w * 0.040f, _gpuF, gpuCol);
-        }
-
-        // Dois números iguais, um de cada lado do eixo, na mesma linha de base.
-        float size = clean ? w * 0.235f : w * 0.175f, dx = clean ? w * 0.215f : w * 0.155f;
-        float baseline = clean ? c + w * 0.08f : c + w * 0.075f;
-        string a = on && s.Cpu is float cv ? $"{cv:0}°" : "--", b = on && s.Gpu is float gv ? $"{gv:0}°" : "--";
-        float maxNum = clean ? w * 0.38f : w * 0.27f;
-        Hud.Line(canvas, a, c - dx, baseline, size, s.Alert ? Pal.Bad : Pal.Text, Pal.Num, maxNum);
-        Hud.Line(canvas, b, c + dx, baseline, size, s.Alert ? Pal.Bad : Pal.Text, Pal.Num, maxNum);
-        float lab = size * 0.34f;
-        Hud.Line(canvas, "CPU", c - dx, baseline + size * 0.42f, lab, Pal.Primary, Pal.Body, maxNum);
-        Hud.Line(canvas, "GPU", c + dx, baseline + size * 0.42f, lab, Pal.Secondary, Pal.Body, maxNum);
-        P.SetStyle(Paint.Style.Stroke);
-        P.StrokeCap = Paint.Cap.Round;
-        P.StrokeWidth = w * 0.006f;
-        P.Color = Pal.Line;
-        canvas.DrawLine(c, baseline - size * 0.75f, c, baseline + size * 0.5f, P);
-
         Selector(canvas, w, c, clean);
 
+        // Duas colunas iguais, uma de cada lado do eixo, na mesma altura.
+        float size = clean ? w * 0.265f : w * 0.205f, dx = clean ? w * 0.225f : w * 0.215f;
+        float baseline = c + (clean ? w * 0.105f : w * 0.07f);
+        float maxNum = clean ? w * 0.40f : w * 0.31f;
+        string a = on && s.Cpu is float cv ? $"{cv:0}°" : "--", b = on && s.Gpu is float gv ? $"{gv:0}°" : "--";
+        var cpuCol = s.Alert ? Pal.Bad : Pal.Heat(Pal.Primary, s.Cpu);
+        var gpuCol = s.Alert ? Pal.Bad : Pal.Heat(Pal.Secondary, s.Gpu);
+        Hud.Line(canvas, a, c - dx, baseline, size, on ? Pal.Text : Pal.Sub, Pal.Num, maxNum);
+        Hud.Line(canvas, b, c + dx, baseline, size, on ? Pal.Text : Pal.Sub, Pal.Num, maxNum);
+        float lab = w * 0.05f, labY = baseline - size * 0.82f;
+        Hud.Line(canvas, "CPU", c - dx, labY, lab, Pal.Primary, Pal.Body, maxNum, bold: true);
+        Hud.Line(canvas, "GPU", c + dx, labY, lab, Pal.Secondary, Pal.Body, maxNum, bold: true);
+
+        P.SetStyle(Paint.Style.Stroke);
+        P.StrokeCap = Paint.Cap.Round;
+        P.StrokeWidth = w * 0.005f;
+        P.Color = Pal.Line;
+        canvas.DrawLine(c, labY - lab * 0.6f, c, baseline + w * 0.02f, P);
+
         if (!clean)
         {
-            // Estado da conexão na abertura dos anéis: ponto + palavra, com aviso em vez de texto cortado.
+            Bar(canvas, c - dx, baseline + w * 0.075f, w * 0.20f, w * 0.014f, _cpuF, cpuCol);
+            Bar(canvas, c + dx, baseline + w * 0.075f, w * 0.20f, w * 0.014f, _gpuF, gpuCol);
+
+            // Estado da conexão: ponto + palavra, sempre na mesma linha, com aviso em vez de texto cortado.
             string? flash = St.FlashNow;
             string stat; AColor col;
             if (flash != null) { stat = flash; col = St.MsgColor; }
@@ -73,51 +70,56 @@ sealed class TelemetryPage(Context ctx, HudState st) : RoundPage(ctx, st)
             else if (s.Alert) { stat = "Alerta no PC"; col = Pal.Bad; }
             else if (PcStore.ShutdownLine(s) is { } line) { stat = line; col = Pal.Warn; }
             else { stat = "Online"; col = Pal.Good; }
-            float fs = w * 0.056f, maxW = w * 0.40f;
+            float fs = w * 0.054f, maxW = w * 0.42f, y = w * 0.83f;
             float tw = Math.Min(Hud.Measure(stat, fs, Pal.Body), maxW);
             float total = tw + w * 0.04f, left = c - total / 2f;
             P.SetStyle(Paint.Style.Fill);
             P.Color = col;
-            canvas.DrawCircle(left + w * 0.011f, w * 0.862f - fs * 0.33f, w * 0.0115f, P);
-            Hud.Line(canvas, stat, left + w * 0.04f + tw / 2f, w * 0.862f, fs, col, Pal.Body, maxW);
+            canvas.DrawCircle(left + w * 0.011f, y - fs * 0.33f, w * 0.0115f, P);
+            Hud.Line(canvas, stat, left + w * 0.04f + tw / 2f, y, fs, col, Pal.Body, maxW);
         }
         if (moving) PostInvalidateOnAnimation();
     }
 
-    void Ring(Canvas canvas, float c, float r, float stroke, float frac, AColor col)
+    /// <summary>Barrinha de temperatura (30 a 95 °C) centrada em cx, com ponta redonda.</summary>
+    void Bar(Canvas canvas, float cx, float y, float width, float th, float frac, AColor col)
     {
-        _r.Set(c - r, c - r, c + r, c + r);
         P.SetStyle(Paint.Style.Stroke);
         P.StrokeCap = Paint.Cap.Round;
-        P.StrokeWidth = stroke;
+        P.StrokeWidth = th;
         P.Color = Pal.Track;
-        canvas.DrawArc(_r, Start, Sweep, false, P);
-        if (frac > 0.005f) { P.Color = col; canvas.DrawArc(_r, Start, Sweep * frac, false, P); }
+        float x0 = cx - width / 2f + th / 2f, x1 = cx + width / 2f - th / 2f;
+        canvas.DrawLine(x0, y, x1, y, P);
+        if (frac > 0.01f) { P.Color = col; canvas.DrawLine(x0, y, x0 + (x1 - x0) * frac, y, P); }
     }
 
-    /// <summary>Perfil em cima, numa cápsula fina. Em foco (coroa girando) fica âmbar e mostra pontos da posição.</summary>
+    /// <summary>Perfil em cima, numa pílula. Em foco (coroa girando) fica âmbar. Os pontos mostram a posição entre os perfis.</summary>
     void Selector(Canvas canvas, float w, float c, bool clean)
     {
         string name = St.ShownName;
         bool prev = St.Previewing;
         var col = prev ? Pal.Warn : Pal.Accent;
-        float size = w * 0.066f, maxW = w * (clean ? 0.52f : 0.36f);
+        float size = w * 0.07f, maxW = w * (clean ? 0.46f : 0.40f);
         float tw = Math.Min(Hud.Measure(name, size, Pal.Body), maxW);
-        float h = w * 0.092f, cy = clean ? w * 0.17f : w * 0.205f, half = tw / 2f + w * 0.04f;
+        float h = w * 0.108f, cy = clean ? w * 0.19f : w * 0.17f, half = tw / 2f + w * 0.05f;
+        P.SetStyle(Paint.Style.Fill);
+        P.Color = Pal.Tint(col, prev ? 46 : 28);
+        canvas.DrawRoundRect(c - half, cy - h / 2f, c + half, cy + h / 2f, h / 2f, h / 2f, P);
         P.SetStyle(Paint.Style.Stroke);
         P.StrokeWidth = w * 0.007f;
-        P.Color = prev ? col : Pal.Line;
+        P.Color = Pal.Tint(col, prev ? 255 : 150);
         canvas.DrawRoundRect(c - half, cy - h / 2f, c + half, cy + h / 2f, h / 2f, h / 2f, P);
-        Hud.Line(canvas, name, c, cy + size * 0.34f, size, col, Pal.Body, maxW, bold: true);
+        Hud.Line(canvas, name, c, cy + size * 0.34f, size, prev ? col : Pal.Text, Pal.Body, maxW, bold: true);
         int n = St.Names.Count;
-        if (prev && n > 1)
+        if (!clean && n > 1)
         {
-            float gap = w * 0.034f, x0 = c - (n - 1) * gap / 2f, y = cy + h / 2f + w * 0.03f;
+            float gap = w * 0.036f, x0 = c - (n - 1) * gap / 2f, y = cy + h / 2f + w * 0.034f;
             P.SetStyle(Paint.Style.Fill);
             for (int i = 0; i < n; i++)
             {
-                P.Color = i == St.Focus ? Pal.Warn : Pal.Line;
-                canvas.DrawCircle(x0 + i * gap, y, i == St.Focus ? w * 0.012f : w * 0.008f, P);
+                bool cur = i == St.Shown;
+                P.Color = cur ? col : Pal.Line;
+                canvas.DrawCircle(x0 + i * gap, y, cur ? w * 0.011f : w * 0.007f, P);
             }
         }
     }

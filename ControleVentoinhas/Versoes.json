@@ -455,6 +455,22 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.6.0",
+          "data": "2026-12-02",
+          "titulo": "Telas 1 e 2 refeitas e bloco corrigido",
+          "novo": [
+            "Tema Grafite (prata e aço azulado) em alto contraste sobre o preto; os outros quatro temas continuam como estavam.",
+            "Tela 2: quatro botões grandes (Ligar, Suspender, Reiniciar e Desligar, com segundo toque) e, embaixo, \"Desligar PC em:\" com 15m, 30m e 1h. Com desligamento marcado, a parte de baixo vira a contagem regressiva e tocar nela cancela."
+          ],
+          "mudou": [
+            "Tela 1 sem anéis: pílula do perfil no topo com pontos da posição, CPU e GPU grandes e simétricas com uma barrinha de temperatura cada, e Online/Offline discreto na base.",
+            "A coroa agora soma o giro por unidades de rotação (antes comparava com pixels e quase nunca chegava ao passo), pega o evento na Activity e mantém o foco na tela."
+          ],
+          "corrigido": [
+            "Bloco mostrava NullPointerException: o desenho passou para Java com a API original da ProtoLayout (testada numa JVM), com todos os campos preenchidos, e o proguard guarda as classes da ProtoLayout e dos Tiles."
+          ]
+        },
+        {
           "v": "1.5.0", "data": "2026-12-02", "titulo": "Interface nova em três telas",
           "novo": [
             "Três telas radiais lado a lado, em preto absoluto: telemetria (anéis de CPU e GPU e o perfil no topo), energia (Ligar, Suspender, Reiniciar, Desligar e timers de 15 min, 30 min e 1 h) e ajustes rápidos.",
