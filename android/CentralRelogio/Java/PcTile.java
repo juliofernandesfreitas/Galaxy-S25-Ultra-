@@ -99,7 +99,7 @@ public final class PcTile {
                 .setHeight(DimensionBuilders.expand())
                 .addContent(label(msg, 12, 0xFFF8FAFC, false))
                 .build();
-        return tile(res, root, 60000L);
+        return tile(res, root, 5000L);
     }
 
     /** Qual botão do bloco foi tocado (vazio se nenhum ou se foi o fundo, que abre o app). */

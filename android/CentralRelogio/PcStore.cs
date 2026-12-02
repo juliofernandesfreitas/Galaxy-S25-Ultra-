@@ -1,5 +1,6 @@
 using Android.Content;
 using Android.Net;
+using Android.OS;
 using ControleVentoinhasMobile.Services;
 
 namespace CentralRelogio;
@@ -134,22 +135,48 @@ static class PcStore
     }
 
     static string? _lastViewKey;
-    static long _lastViewAt;
+    static long _lastViewAt, _lastTileAt;
+    static bool _tilePending;
+    const long TileMinGapMs = 1500;
 
     /// <summary>
-    /// Pede ao relógio para redesenhar o bloco e a complicação com a leitura guardada. Só quando algo que eles
-    /// mostram mudou (ou a cada 5 min), para não gastar bateria redesenhando o mesmo número a cada 3 s.
+    /// Avisa o bloco e a complicação de que há leitura nova. O bloco é redesenhado a cada leitura (no mínimo 1,5 s
+    /// entre um pedido e outro, para não saturar o renderizador do relógio; se vier outra leitura no intervalo,
+    /// um único pedido fica agendado para o fim dele, então a última leitura nunca se perde). A complicação só
+    /// quando algo que ela mostra mudou (ou a cada 5 min). force = redesenhar já (depois de um toque no bloco).
     /// </summary>
     public static void NotifyViews(Context ctx, bool force = false)
     {
         var s = Load(ctx);
         string key = $"{Paired(ctx)}|{s.Online}|{s.Cpu:0}|{s.Gpu:0}|{s.Profile}|{s.Alert}|{s.Paused}|{s.ShutdownKind}|{s.ShutdownUntil / 60_000}";
         long now = Java.Lang.JavaSystem.CurrentTimeMillis();
-        if (!force && key == _lastViewKey && now - _lastViewAt < 300_000) return;
-        _lastViewKey = key;
-        _lastViewAt = now;
-        try { PcTileService.RequestUpdate(ctx); } catch { }
-        try { CpuComplicationService.RequestUpdate(ctx); } catch { }
+        if (force || key != _lastViewKey || now - _lastViewAt >= 300_000)
+        {
+            _lastViewKey = key;
+            _lastViewAt = now;
+            try { CpuComplicationService.RequestUpdate(ctx); } catch { }
+        }
+        RequestTile(ctx, force);
+    }
+
+    static void RequestTile(Context ctx, bool force)
+    {
+        long wait;
+        lock (typeof(PcStore))
+        {
+            long now = Java.Lang.JavaSystem.CurrentTimeMillis();
+            wait = force ? 0 : TileMinGapMs - (now - _lastTileAt);
+            if (wait <= 0) _lastTileAt = now;
+            else if (_tilePending) return;
+            else _tilePending = true;
+        }
+        if (wait <= 0) { try { PcTileService.RequestUpdate(ctx); } catch { } return; }
+        var app = ctx.ApplicationContext ?? ctx;
+        new Handler(Looper.MainLooper!).PostDelayed(() =>
+        {
+            lock (typeof(PcStore)) { _tilePending = false; _lastTileAt = Java.Lang.JavaSystem.CurrentTimeMillis(); }
+            try { PcTileService.RequestUpdate(app); } catch { }
+        }, wait);
     }
 
     /// <summary>Texto curto do desligamento: "Desliga em 12:30", "Desliga às 23:00", "Desliga ao fim do download".</summary>
