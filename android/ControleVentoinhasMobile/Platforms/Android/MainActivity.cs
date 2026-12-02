@@ -10,6 +10,10 @@ namespace ControleVentoinhasMobile;
 [IntentFilter(new[] { Intent.ActionView },
     Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
     DataScheme = "cventoinhas", DataHost = "pair")]
+// QR de visita (cventoinhas://guest?...), lido pela câmera do próprio Android
+[IntentFilter(new[] { Intent.ActionView },
+    Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+    DataScheme = "cventoinhas", DataHost = "guest")]
 // Atalhos dos perfis (ícone do app, tela inicial, Modos e Rotinas): cventoinhas://perfil?nome=X
 [IntentFilter(new[] { Intent.ActionView },
     Categories = new[] { Intent.CategoryDefault },

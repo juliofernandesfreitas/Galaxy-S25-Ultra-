@@ -75,7 +75,7 @@ public static class PcFinder
                     var listen = TimeSpan.FromMilliseconds(Math.Max(300, timeout.TotalMilliseconds - 150));
                     await Discovery.FindAsync(listen, d => Add(d.Host, d.Port, new PcInfo
                     {
-                        App = "ControleVentoinhas", Name = d.Name, Version = d.Version, Id = d.Id, Os = d.Os,
+                        App = "ControleVentoinhas", Name = d.Name, Version = d.Version, Id = d.Id, Os = d.Os, PcId = d.PcId,
                     }), cts.Token);
                 }
                 catch { }

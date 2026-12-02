@@ -55,6 +55,7 @@ public sealed class PaginaConfiguracoes : Pagina
     readonly ToggleSwitch _desligarOn = Hud.Toggle(false, Hud.Danger);
     readonly TextBox _desligarHora = new() { Width = 90, Watermark = "01:00", MaxLength = 5 };
     readonly CheckBox _pularJogo = new() { Content = "Não desligar se um jogo estiver aberto" };
+    readonly CheckBox _semAviso = new() { Content = "Desligar e reiniciar na hora, sem o aviso de 30 s" };
     readonly CheckBox _redeParada = new() { Content = "Só depois que a internet ficar parada (download terminado)" };
     readonly TextBlock _ligado = Hud.T("", 12, Hud.SubText);
     // Clima lá fora
@@ -223,7 +224,7 @@ public sealed class PaginaConfiguracoes : Pagina
             string action = a, nome = t.ToLowerInvariant();
             b.Click += async (_, _) =>
             {
-                if (perigo && !await Dialogo.Confirmar(JanelaPrincipal.Atual, t + " o PC", $"{t} o PC daqui a 60 segundos? Dá para cancelar na faixa que aparece em cima.", t, perigo: true)) return;
+                if (perigo && !await Dialogo.Confirmar(JanelaPrincipal.Atual, t + " o PC", _semAviso.IsChecked == true ? $"{t} o PC agora? Roda em 2 segundos, sem o aviso." : $"{t} o PC daqui a 60 segundos? Dá para cancelar na faixa que aparece em cima.", t, perigo: true)) return;
                 await Acao.Rodar(api => api.PostAsync<PowerDto>("/api/power", new { action }), "Não consegui " + nome);
             };
             acoes.Children.Add(b);
@@ -231,7 +232,15 @@ public sealed class PaginaConfiguracoes : Pagina
         var energia = new Cartao(Hud.Col(10,
             Hud.CardTitle("Ligar e desligar", "Horário para desligar sozinho e atalhos", Hud.Danger),
             Hud.Field("Desligar todo dia às", Hud.Row(8, _desligarOn, _desligarHora)),
-            _pularJogo, _redeParada, Hud.Row(8, salvarAg), Hud.Separator(), acoes, _ligado), Hud.Danger);
+            _pularJogo, _redeParada, Hud.Row(8, salvarAg), Hud.Separator(), _semAviso,
+            Hud.Sub("Com isto ligado, Desligar, Reiniciar e Reiniciar no outro sistema (daqui, do celular e do relógio) rodam logo depois da confirmação do aparelho. O horário e o timer continuam avisando.", 12),
+            Hud.Separator(), acoes, _ligado), Hud.Danger);
+        _semAviso.IsCheckedChanged += (_, _) =>
+        {
+            if (_loading) return;
+            bool on = _semAviso.IsChecked == true;
+            _ = Acao.Rodar(async api => Power(await api.PostAsync<PowerDto>("/api/power/schedule", new { skipTimer = on })), "Não salvei a opção");
+        };
 
         // ----- Reiniciar no outro sistema (3.26) -----
         var bootDeNovo = Hud.Btn("Procurar de novo", Icone.Tipo.Atualizar);
@@ -241,7 +250,7 @@ public sealed class PaginaConfiguracoes : Pagina
         {
             if (_boot is not JsonElement b || !b.B("available")) return;
             string alvo = b.S("targetLabel") ?? "o outro sistema";
-            if (!await Dialogo.Confirmar(JanelaPrincipal.Atual, "Reiniciar no " + alvo, $"Reiniciar o PC no {alvo}? Salve o que estiver aberto. Aparece um aviso de 30 segundos que dá para cancelar.", "Reiniciar", perigo: true)) return;
+            if (!await Dialogo.Confirmar(JanelaPrincipal.Atual, "Reiniciar no " + alvo, _semAviso.IsChecked == true ? $"Reiniciar o PC no {alvo}? Salve o que estiver aberto. Reinicia em 2 segundos, sem o aviso." : $"Reiniciar o PC no {alvo}? Salve o que estiver aberto. Aparece um aviso de 30 segundos que dá para cancelar.", "Reiniciar", perigo: true)) return;
             await Acao.Rodar(api => api.PostAsync<JsonElement>("/api/bootswitch", new { confirm = true }), "Não consegui reiniciar no " + alvo);
         };
         _bootEntrada.SelectionChanged += (_, _) =>
@@ -649,6 +658,7 @@ public sealed class PaginaConfiguracoes : Pagina
         _desligarOn.IsChecked = s?.ShutdownAt != null;
         if (!_desligarHora.IsFocused) _desligarHora.Text = s?.ShutdownAt ?? "01:00";
         _pularJogo.IsChecked = s?.SkipIfGame ?? true;
+        _semAviso.IsChecked = s?.SkipTimer ?? false;
         _redeParada.IsChecked = s?.AfterIdleNetwork ?? false;
         _loading = false;
         string up = p.UptimeSec is long u ? $"{u / 86400} d {u % 86400 / 3600} h {u % 3600 / 60} min" : "—";

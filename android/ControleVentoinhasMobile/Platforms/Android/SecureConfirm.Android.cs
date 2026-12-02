@@ -31,6 +31,12 @@ public static partial class SecureConfirm
     {
         public override void OnAuthenticationSucceeded(BiometricPrompt.AuthenticationResult? result) => done.TrySetResult(true);
         // Cancelou, errou demais ou fechou: não manda o comando
-        public override void OnAuthenticationError(BiometricErrorCode errorCode, Java.Lang.ICharSequence? errString) => done.TrySetResult(false);
+        public override void OnAuthenticationError(BiometricErrorCode errorCode, Java.Lang.ICharSequence? errString)
+        {
+            // Cancelar (botão, toque fora, voltar) não é erro; o resto (bloqueado, sem sensor…) vai para a tela
+            if (errorCode is not (BiometricErrorCode.UserCanceled or BiometricErrorCode.Canceled))
+                LastError = errString?.ToString() ?? errorCode.ToString();
+            done.TrySetResult(false);
+        }
     }
 }

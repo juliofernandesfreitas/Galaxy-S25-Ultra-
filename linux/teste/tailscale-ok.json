@@ -1,0 +1,1 @@
+{"Version":"1.78.1-t1234","BackendState":"Running","HaveNodeKey":true,"AuthURL":"","TailscaleIPs":["100.101.102.103","fd7a:115c:a1e0::1"],"Self":{"HostName":"fernandes","DNSName":"fernandes.tail1234.ts.net.","Online":true},"Health":[],"Peer":{"a":{"Online":true},"b":{"Online":false},"c":{"Online":true}}}

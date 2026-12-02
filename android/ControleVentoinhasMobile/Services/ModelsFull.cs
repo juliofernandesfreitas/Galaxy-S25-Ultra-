@@ -507,6 +507,17 @@ public class BootSwitchDto
     public bool Available { get; set; }
     public string? Reason { get; set; }
     public string? Bitlocker { get; set; }
+    /// <summary>Entrada do firmware usada como o outro sistema (null = não achou). Auto = achada sozinha.</summary>
+    public BootEntryDto? Entry { get; set; }
+    /// <summary>Todas as entradas do firmware, para escolher na mão quando há mais de uma candidata.</summary>
+    public List<BootEntryDto> Entries { get; set; } = new();
+}
+
+public class BootEntryDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool Auto { get; set; }
 }
 
 public class PowerScheduleDto
@@ -514,6 +525,8 @@ public class PowerScheduleDto
     public string? ShutdownAt { get; set; }
     public bool SkipIfGame { get; set; }
     public bool AfterIdleNetwork { get; set; }
+    /// <summary>Sem o aviso de 30 s nos comandos Desligar, Reiniciar e Reiniciar no outro sistema (servidor 3.27+).</summary>
+    public bool SkipTimer { get; set; }
     /// <summary>Timer "desligar daqui a N min" (servidor 3.21+).</summary>
     public int? TimerMinutes { get; set; }
     public int? TimerSecondsLeft { get; set; }
@@ -722,4 +735,44 @@ public class RestoreResultDto
     public bool Restarting { get; set; }
     public int Profiles { get; set; }
     public string? Message { get; set; }
+}
+
+/// <summary>GET /api/tailscale (servidor 3.27+): diagnóstico do Tailscale no PC, no Windows e no Debian.</summary>
+public class TailscaleDiagDto
+{
+    public bool Installed { get; set; }
+    public bool DaemonRunning { get; set; }
+    public bool Authenticated { get; set; }
+    public string? State { get; set; }
+    public string? Ip { get; set; }
+    public string? HostName { get; set; }
+    public bool Ok { get; set; }
+    /// <summary>0 tudo certo, 1 atenção, 2 problema.</summary>
+    public int Level { get; set; }
+    public string? Summary { get; set; }
+    public string? AuthUrl { get; set; }
+    public bool Reachable { get; set; }
+    public string? Os { get; set; }
+}
+
+/// <summary>Acesso de visita (servidor 3.27+): POST /api/guests devolve o token e o link do QR; GET lista sem o token.</summary>
+public class GuestDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public DateTime? CreatedAt { get; set; }
+    public DateTime? ExpiresAt { get; set; }
+    public int? SecondsLeft { get; set; }
+    public DateTime? LastSeen { get; set; }
+    public string? LastIp { get; set; }
+    public bool Online { get; set; }
+    // Só na criação (POST /api/guests)
+    public string? Token { get; set; }
+    public int? Hours { get; set; }
+    public string? Link { get; set; }
+}
+
+public class GuestListDto
+{
+    public List<GuestDto> Guests { get; set; } = new();
 }

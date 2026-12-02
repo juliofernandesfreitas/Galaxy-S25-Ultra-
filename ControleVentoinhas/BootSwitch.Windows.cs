@@ -65,7 +65,7 @@ public static partial class BootSwitch
             var psi = new ProcessStartInfo(path, args)
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage),
+                StandardOutputEncoding = OemEncoding(),
             };
             using var p = Process.Start(psi);
             if (p == null) return (-1, "não abriu");
@@ -75,6 +75,21 @@ public static partial class BootSwitch
             return (p.ExitCode, p.ExitCode == 0 ? o : o + "\n" + err.GetAwaiter().GetResult());
         }
         catch (Exception ex) { return (-1, ex.Message); }
+    }
+
+    /// <summary>
+    /// A página OEM do console (850 no Brasil, que o bcdedit usa). O provedor de páginas de código vem no .NET (e é registrado
+    /// no Program.cs; aqui de novo, porque é seguro repetir). Se mesmo assim não existir, cai para UTF-8: o texto lido é só
+    /// identificadores e nomes, e a leitura não pode falhar por causa de acento.
+    /// </summary>
+    static Encoding OemEncoding()
+    {
+        try
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+        }
+        catch { return Encoding.UTF8; }
     }
 
     static string? FirstLine(string s) => s.Replace("\r", "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0);

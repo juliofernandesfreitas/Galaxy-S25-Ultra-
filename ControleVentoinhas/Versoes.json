@@ -7,6 +7,41 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.27.1", "data": "2026-12-02", "titulo": "Aba Versões do Windows",
+          "corrigido": [
+            "A aba Versões do programa no Windows ficava sem o histórico (\"Não consegui ler o histórico\"): a lista não ia dentro do programa. Agora vai, e continua se atualizando pela internet."
+          ]
+        },
+        {
+          "v": "3.27.0", "data": "2026-12-02", "titulo": "Energia sem aviso, antes do login, visita e Tailscale",
+          "novo": [
+            "Opção \"Desligar e reiniciar na hora, sem o aviso de 30 s\": Desligar, Reiniciar e Reiniciar no outro sistema rodam 2 s depois da confirmação do celular, do relógio ou do PC. O desligamento agendado e o timer continuam avisando.",
+            "Servir o celular antes do login (Windows, Configurações › Inicialização): a Central abre sem janela na inicialização e o celular e o relógio já mandam desligar, reiniciar ou trocar de sistema na tela de entrada do Windows. Quando você entra, a Central normal assume.",
+            "Acesso de visita: QR code com token de 1 h, 4 h ou 24 h, revogável. A visita só vê o PC e troca o perfil de ventoinhas.",
+            "Diagnóstico do Tailscale no Windows e no Debian (serviço ativo, login, endereço 100.x), para o celular e o relógio.",
+            "Identificador do PC físico, igual no Windows e no Debian, para o celular ligar os dois pareamentos.",
+            "Debian: script de firewall (ufw) que libera só o Tailscale, a rede de casa nas portas da Central e o SSH, sem derrubar conexões abertas. Vem no .deb e só roda se você mandar."
+          ]
+        },
+        {
+          "v": "3.26.3", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema: entradas repetidas",
+          "corrigido": [
+            "Quando o firmware tem duas entradas com o mesmo nome (por exemplo duas \"debian\" depois de reinstalar o Linux), a Central usa a primeira da lista, que o firmware tenta antes, em vez de pedir para você escolher."
+          ]
+        },
+        {
+          "v": "3.26.2", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema: desempate",
+          "mudou": [
+            "Com mais de uma entrada parecida com Debian no firmware, a Central escolhe a que se chama exatamente \"debian\". Se ainda sobrar dúvida, o aviso mostra os nomes das entradas para você escolher em Configurações."
+          ]
+        },
+        {
+          "v": "3.26.1", "data": "2026-12-02", "titulo": "Correção do Reiniciar no outro sistema",
+          "corrigido": [
+            "No Windows, a leitura das entradas do firmware falhava com \"No data is available for encoding 850\". Agora a Central registra as páginas de código do Windows ao abrir e, se mesmo assim faltar, lê em UTF-8."
+          ]
+        },
+        {
           "v": "3.26.0", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema",
           "novo": [
             "Botão Reiniciar no Linux (no Windows) e Reiniciar no Windows (no Debian): o PC reinicia direto no outro sistema só desta vez, sem mexer na ordem de boot do firmware.",
@@ -266,6 +301,31 @@
       "nome": "Aplicativo",
       "sub": "Central do PC no celular",
       "versoes": [
+        {
+          "v": "2.29.0", "data": "2026-12-02", "titulo": "Visitas, fila sem sinal e Windows + Debian",
+          "novo": [
+            "Mais › Visitas: cria um QR de visita de 1, 4 ou 24 h que só deixa ver o PC e trocar o perfil, lista quem entrou e revoga com 1 toque (precisa da Central do PC 3.27). A visita lê o QR no app dela e entra sem código.",
+            "Ligar e desligar › Sem aviso de 30 s: Desligar, Reiniciar e Reiniciar no outro sistema rodam na hora (2 s) depois da confirmação. Vale também no relógio.",
+            "Ligar o PC pela rede agora pede confirmação e tem uma contagem de 3 s que dá para cancelar; depois o app espera o PC responder e avisa qual sistema subiu (Windows ou Debian). Vale também pela voz.",
+            "Fila sem sinal: sem conexão com o PC, o pedido de trocar o perfil de ventoinhas espera no celular e é cumprido quando o PC voltar (tempo em Configurações › Este celular, de 5 min a 4 h). Desligar, reiniciar, trocar de sistema e overclock nunca esperam.",
+            "Fora de casa › Conferência feita pelo PC: mostra se o Tailscale do Windows ou do Debian está ativo, entrou na conta e qual é o endereço 100.x, com o botão para entrar."
+          ],
+          "mudou": [
+            "O Windows e o Debian do mesmo PC agora são reconhecidos como o mesmo computador (pcId): o Wake-on-LAN usa a placa de rede aprendida em qualquer um dos dois, e depois de reiniciar no outro sistema o app procura o PC a cada 2 s e reconecta sozinho."
+          ]
+        },
+        {
+          "v": "2.28.0", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema sem toque mudo",
+          "novo": [
+            "Escolher a entrada do outro sistema pelo celular: quando o PC acha mais de uma entrada de Linux no boot (\"Escolha a certa em Configurações\"), toque em Escolher a entrada e marque a certa."
+          ],
+          "corrigido": [
+            "Reiniciar no outro sistema: o botão não fica mais mudo. Ele confere o boot do PC na hora do toque e, se algo falhar (PC sem poder, erro de leitura, digital recusada), mostra o motivo na tela."
+          ],
+          "mudou": [
+            "O estado do boot só é consultado a cada 20 s (antes a cada 3 s), para não ficar rodando o bcdedit no PC o tempo todo."
+          ]
+        },
         {
           "v": "2.27.0", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema",
           "novo": [

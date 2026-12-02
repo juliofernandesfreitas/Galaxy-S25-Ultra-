@@ -30,6 +30,16 @@ Aparelho do usuário: Galaxy S25 Ultra (One UI, tela de 120 Hz).
 - Alertas: `Services/AlertMonitor.cs` recebe cada status (app aberto ou serviço em segundo plano) e avisa por
   notificação; cada tipo tem canal e vibração própria em `Platforms/Android/Background/Notifications.cs`.
 - Comandos perigosos (desligar, reiniciar, overclock) passam por `SecureConfirm.AskAsync` (digital ou PIN).
+- Windows e Debian do mesmo PC: dois pareamentos (`SavedPc.Id`) ligados pelo `PcId` (hash do UUID da placa-mãe, igual nos dois;
+  cabeçalho `X-CV-Pc`). `ConnectionStore.WakeTarget()` empresta a placa de rede (MAC) de um sistema ao outro; `BootSwitch` guarda
+  "esperando o PC" (reiniciar no outro sistema ou Wake-on-LAN): enquanto espera, o `LiveService` procura a cada 2 s e `AlertMonitor`
+  avisa qual sistema subiu. Ligar o PC: diálogo + contagem de 3 s cancelável (`PowerPage.WakeAsync`).
+- `CommandQueue`: fila de comandos sem sinal, SÓ não destrutivos (hoje `profile`); expira em `ExpireMinutes` e dispara em `LiveService.Publish`
+  quando o PC volta. Nunca ponha desligar, reiniciar, trocar de sistema ou overclock nela.
+- Visitas (PC 3.27): `Pages/GuestsPage.cs` cria/lista/revoga (`/api/guests`) e mostra o QR (`BarcodeGeneratorView`); a visita entra por
+  `QrPairing.TryParseGuest` (`cventoinhas://guest?...`, sem código; `SavedPc.GuestUntil`). O PC é quem barra o resto (403).
+- Testes sem aparelho: `android/tests/client` (API contra o mock), `android/tests/fila` (fila, espera do PC, MAC por pcId, QR de visita) e
+  `reconexao`/`foradecasa` (precisam do serviço Linux).
 - O relógio usa código do celular: ao mudar `Models`, `ApiClient` ou `Discovery`, confira que o relógio ainda compila.
 - Testes: `android/tests` (servidor falso + cliente), só para `Services`.
 
@@ -81,6 +91,12 @@ Hardware do usuário: ROG STRIX B550-F GAMING WIFI II (Nuvoton NCT6798D), Ryzen 
   código, sem XAML), que fala com o serviço pela mesma API (+ `/api/local/*`). O que muda em `MainForm.Phone.cs`
   quase sempre precisa do mesmo em `ServiceHost.cs`.
 - No Linux não há FPS de jogos nem a aba Overclock.
+- Pacote 3.27: `PowerPrefs.SkipTimer` ("sem aviso de 30 s": só nos comandos Desligar/Reiniciar/Reiniciar no outro sistema, executa em 2 s; horário, timer e fim do download mantêm o aviso);
+  `PcIdentity.cs` (`pcId`, igual no Windows e no Linux do mesmo PC, vai em `/api/info`, pareamento, descoberta, status e `X-CV-Pc`); `TailscaleDiag.cs` + `RemoteApiTailscale.cs` (`GET /api/tailscale`);
+  `RemoteApiGuests.cs` (visita: `RemoteDevice.Guest` + `ExpiresAt`, token de 1/4/24 h; escopo em `GuestAllowed`, o resto dá 403; `AppConfig.PairedDevices` é a lista sem visitas, use-a em telas de aparelhos);
+  `linux/firewall/centraldopc-firewall.sh` (ufw, só entregue, nunca executado pelo pacote; teste `bash linux/teste/firewall-teste.sh`);
+  Windows antes do login: `PreLogin.cs` + `PreLoginTask.cs` (tarefa de boot como SYSTEM, `--antes-do-login --config=...`, `Program.BeforeLogin`, `AppConfig.FolderOverride`, passagem de turno por mutex/evento `Global\ControleVentoinhas_*AntesDoLogin`; nunca testado no Windows real).
+  Variáveis só de teste: `CENTRALDOPC_UUID`, `CENTRALDOPC_TAILSCALE` (+ `CENTRALDOPC_TS_STATE`), `CENTRALDOPC_GUEST_SECONDS`.
 - Reiniciar no outro sistema (3.26): `BootSwitch.cs` (comum: modelo e leitura do bcdedit/efibootmgr), `BootSwitch.Windows.cs`
   (bcdedit, BitLocker, `Prepare`), `linux/Servico/Plataforma/BootSwitchLinux.cs`, `RemoteApiBoot.cs` (rotas) e
   `PowerControl.RestartInto` (só arma o BootNext no fim do aviso de 30 s). Testes do Linux com `linux/teste/efibootmgr-falso.sh`.

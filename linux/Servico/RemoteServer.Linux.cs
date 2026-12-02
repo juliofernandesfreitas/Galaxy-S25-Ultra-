@@ -205,7 +205,7 @@ public sealed partial class RemoteServer
 
     async Task<object> LocalInfo()
     {
-        var devices = await OnUi(() => _cfg.RemoteDevices.OrderByDescending(d => d.LastSeen ?? d.PairedAt).Select(d => new
+        var devices = await OnUi(() => _cfg.PairedDevices.OrderByDescending(d => d.LastSeen ?? d.PairedAt).Select(d => new
         {
             id = d.Id, name = d.Name, pairedAt = Iso(d.PairedAt), lastSeen = Iso(d.LastSeen), seen = SeenText(d.LastSeen),
             lastAway = d.LastAway, online = DeviceOnline(d.Id),

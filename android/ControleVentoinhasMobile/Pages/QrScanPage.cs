@@ -14,11 +14,14 @@ public sealed class QrScanPage : ContentPage
     readonly ActivityIndicator _busy = new() { IsRunning = false, IsVisible = false, Color = Colors.White };
     bool _handling;
     QrPayload? _preset;
+    GuestPayload? _presetGuest;
 
     /// <param name="preset">QR já lido fora do app (link cventoinhas:// aberto pela câmera do celular).</param>
-    public QrScanPage(QrPayload? preset = null)
+    /// <param name="guest">QR de visita lido fora do app.</param>
+    public QrScanPage(QrPayload? preset = null, GuestPayload? guest = null)
     {
         _preset = preset;
+        _presetGuest = guest;
         Title = "Ler QR code";
         BackgroundColor = Colors.Black;
 
@@ -60,6 +63,13 @@ public sealed class QrScanPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        if (_presetGuest is { } pg)
+        {
+            _presetGuest = null;
+            _handling = true;
+            await ConnectGuestAsync(pg);
+            return;
+        }
         if (_preset is { } pre)
         {
             _preset = null;
@@ -100,6 +110,12 @@ public sealed class QrScanPage : ContentPage
     async Task HandleAsync(string text)
     {
         _camera.IsDetecting = false;
+        if (QrPairing.TryParseGuest(text, out var guest))
+        {
+            try { HapticFeedback.Default.Perform(HapticFeedbackType.Click); } catch { }
+            await ConnectGuestAsync(guest);
+            return;
+        }
         if (!QrPairing.TryParse(text, out var qr))
         {
             _status.Text = "Esse QR code não é da Central do PC. Use o que aparece no PC em Configurações → Celular.";
@@ -110,6 +126,31 @@ public sealed class QrScanPage : ContentPage
         await PairAsync(qr);
     }
 
+    /// <summary>Visita: o QR já traz o token (sem código de 6 dígitos). Só vê o PC e troca o perfil.</summary>
+    async Task ConnectGuestAsync(GuestPayload g)
+    {
+        _busy.IsRunning = _busy.IsVisible = true;
+        _status.Text = $"Entrando como visita em {g.Name}…";
+        try
+        {
+            if (g.Expires is { } exp && exp < DateTime.Now)
+                throw new ApiException(null, "Esse QR de visita já venceu. Peça um novo ao dono do PC.");
+            string? host = await QrPairing.FindGuestHostAsync(g)
+                ?? throw new ApiException(null, $"Não consegui falar com {g.Name}. Confira se você está no Wi‑Fi do PC (ou com o Tailscale ligado).");
+            // Confere o token antes de guardar
+            var probe = new ApiClient(host, g.Port, g.Token);
+            await probe.GetStatusAsync();
+            await ConnectionStore.SaveAsync(host, g.Port, g.Name, g.Token, g.Id ?? probe.ServerId, g.Os ?? probe.ServerOs, g.PcId ?? probe.ServerPcId, g.Expires ?? DateTime.Now.AddHours(1));
+            App.ShowMain();
+        }
+        catch (ApiException ex)
+        {
+            _busy.IsRunning = _busy.IsVisible = false;
+            _status.Text = ex.Unauthorized ? "Esse acesso de visita acabou ou foi revogado. Peça um QR novo." : ex.Message;
+            await ResumeAsync();
+        }
+    }
+
     async Task PairAsync(QrPayload qr)
     {
         _busy.IsRunning = _busy.IsVisible = true;
@@ -117,7 +158,7 @@ public sealed class QrScanPage : ContentPage
         try
         {
             var (host, r) = await QrPairing.PairAsync(qr, ConnectionStore.DeviceName);
-            await ConnectionStore.SaveAsync(host, qr.Port, string.IsNullOrEmpty(r.Name) ? qr.Name : r.Name, r.Token, r.Id ?? qr.Id, r.Os ?? qr.Os);
+            await ConnectionStore.SaveAsync(host, qr.Port, string.IsNullOrEmpty(r.Name) ? qr.Name : r.Name, r.Token, r.Id ?? qr.Id, r.Os ?? qr.Os, r.PcId);
             App.ShowMain();
         }
         catch (ApiException ex)

@@ -15,6 +15,8 @@ public class PcInfo
     public string? Id { get; set; }
     /// <summary>"Windows" ou "Linux" (programa 3.10+).</summary>
     public string? Os { get; set; }
+    /// <summary>Identidade do PC físico: igual no Windows e no Debian do mesmo computador (programa 3.27+).</summary>
+    public string? PcId { get; set; }
 }
 
 public class PairResult
@@ -23,6 +25,7 @@ public class PairResult
     public string Name { get; set; } = "";
     public string? Id { get; set; }
     public string? Os { get; set; }
+    public string? PcId { get; set; }
 }
 
 public class TempDto
@@ -83,6 +86,8 @@ public class StatusDto
     public bool SafetyActive { get; set; }
     public bool Paused { get; set; }
     public string ActiveProfile { get; set; } = "";
+    /// <summary>Identidade do PC físico (servidor 3.27+).</summary>
+    public string? PcId { get; set; }
     /// <summary>Sistema em execução: "windows" ou "linux" (servidor 3.26+).</summary>
     public string? Os { get; set; }
     public List<string> Profiles { get; set; } = new();
@@ -186,6 +191,7 @@ public class DiscoveredPc
     public int Port { get; set; } = 5577;
     public string? Id { get; set; }
     public string? Os { get; set; }
+    public string? PcId { get; set; }
     [JsonIgnore] public string Host { get; set; } = "";
 }
 

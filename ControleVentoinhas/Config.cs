@@ -218,6 +218,12 @@ public class PowerPrefs
     public string? ShutdownAt { get; set; }
     /// <summary>Não desliga sozinho (horário ou fim do download) com um jogo aberto.</summary>
     public bool SkipIfGame { get; set; } = true;
+    /// <summary>
+    /// "Executar ações de energia sem o aviso de 30 s" (3.27): Desligar, Reiniciar e Reiniciar no outro sistema pedidos por
+    /// celular, relógio ou janela rodam logo após a confirmação do aparelho. Horário agendado, timer e fim do download
+    /// continuam com o aviso. Desligado por padrão.
+    /// </summary>
+    public bool SkipTimer { get; set; }
 
     public static bool TryTime(string? s, out TimeSpan t) =>
         TimeSpan.TryParseExact(s?.Trim(), new[] { @"hh\:mm", @"h\:mm" }, System.Globalization.CultureInfo.InvariantCulture, out t) && t < TimeSpan.FromDays(1);
@@ -247,6 +253,10 @@ public class RemoteDevice
     public string? LastIp { get; set; }
     /// <summary>Último acesso veio pelo Tailscale (fora de casa).</summary>
     public bool LastAway { get; set; }
+    /// <summary>Acesso de visita (3.27): token temporário só para ver e trocar o perfil. Não é um celular pareado.</summary>
+    public bool Guest { get; set; }
+    /// <summary>Quando a visita acaba (só para Guest). Depois disso o token deixa de valer.</summary>
+    public DateTime? ExpiresAt { get; set; }
 }
 
 public class AppConfig
@@ -321,6 +331,8 @@ public class AppConfig
     public bool RemoteEnabled { get; set; }
     public int RemotePort { get; set; } = 5577;
     public List<RemoteDevice> RemoteDevices { get; set; } = new();
+    /// <summary>Celulares e relógios pareados (sem as visitas).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IEnumerable<RemoteDevice> PairedDevices => RemoteDevices.Where(d => !d.Guest);
     /// <summary>
     /// Identidade fixa deste sistema para o celular (criada uma vez). Windows e Linux no mesmo PC têm o mesmo
     /// endereço e a mesma porta, mas identidades diferentes: o celular guarda um pareamento para cada um.
@@ -426,6 +438,8 @@ public class AppConfig
         RemotePort = Math.Clamp(RemotePort, 1024, 65534);
         RemoteDevices ??= new();
         RemoteDevices.RemoveAll(d => d == null || string.IsNullOrEmpty(d.TokenHash));
+        // Visitas vencidas (ou sem validade) não sobrevivem ao reinício
+        RemoteDevices.RemoveAll(d => d.Guest && (d.ExpiresAt is not DateTime ex || ex <= DateTime.Now));
         foreach (var d in RemoteDevices)
             if (string.IsNullOrEmpty(d.Id) || d.Id.Length > 40 || !d.Id.All(char.IsAsciiLetterOrDigit))
                 d.Id = d.TokenHash.Length >= 12 ? d.TokenHash[..12].ToLowerInvariant() : Guid.NewGuid().ToString("N")[..12];
@@ -453,7 +467,13 @@ public class AppConfig
         Converters = { new JsonStringEnumConverter() }
     };
 
-    public static string Folder => Path.Combine(
+    /// <summary>
+    /// Pasta de outro usuário (3.27): a Central sem janela, que roda como SYSTEM antes do login, usa a pasta do usuário
+    /// (o SYSTEM tem o próprio AppData, vazio). Vem de --config="..." e só vale com --antes-do-login.
+    /// </summary>
+    public static string? FolderOverride { get; set; }
+
+    public static string Folder => FolderOverride ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ControleVentoinhas");
 
     public static string FilePath => Path.Combine(Folder, "config.json");

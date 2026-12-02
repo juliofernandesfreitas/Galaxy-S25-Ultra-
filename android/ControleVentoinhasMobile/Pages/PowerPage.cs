@@ -18,6 +18,7 @@ public sealed class PowerPage : LivePage
     readonly Label _mac = new() { FontFamily = Ui.FontMonoBold, FontSize = 16, TextColor = Ui.Text, HorizontalTextAlignment = TextAlignment.End, VerticalOptions = LayoutOptions.Center };
     readonly Label _wolHint = Ui.Sub("", 13);
     readonly Button _wake = Solid("⏻  Ligar o PC", Ui.Good);
+    readonly Switch _skip = NewSwitch(false, Ui.Danger);
     readonly Switch _atOn = NewSwitch(false, Ui.Warn), _skipGame = NewSwitch(true, Ui.Warn), _idle = NewSwitch(false, Ui.Warn);
     readonly TimePicker _at = new() { Format = "HH:mm", FontFamily = Ui.FontMonoBold, FontSize = 15, TextColor = Ui.Warn, Time = TimeSpan.FromHours(1), VerticalOptions = LayoutOptions.Center };
     readonly Label _idleHint = Ui.Sub("Espera a internet ficar parada por 10 min (vale uma vez)", 14);
@@ -28,6 +29,7 @@ public sealed class PowerPage : LivePage
     readonly Button _timerCancel = Solid("Cancelar o timer", Ui.Text);
     readonly Label _bootInfo = Ui.Sub("", 13);
     readonly Button _bootBtn = Solid("⇄  Reiniciar no outro sistema", Ui.Orange);
+    readonly Button _bootPick = Ui.Outline("Escolher a entrada do outro sistema");
     readonly View _bootCard;
     BootSwitchDto? _boot;
     DateTime? _nextAt;
@@ -54,12 +56,15 @@ public sealed class PowerPage : LivePage
 
         _bootBtn.Margin = new Thickness(0, 10, 0, 0);
         _bootBtn.Clicked += async (_, _) => await BootSwitchAsync();
+        _bootPick.Margin = new Thickness(0, 8, 0, 0);
+        _bootPick.IsVisible = false;
+        _bootPick.Clicked += async (_, _) => await PickBootEntryAsync();
         _bootCard = Ui.Card(new VerticalStackLayout
         {
             Children =
             {
                 Ui.Sub("Reinicia o PC já no outro sistema (Windows ou Debian), só desta vez: a ordem de boot do PC não muda. Confirma aqui e ainda dá para cancelar nos 30 s do aviso.", 13),
-                _bootBtn, _bootInfo,
+                _bootBtn, _bootInfo, _bootPick,
             }
         }, 14, Ui.Orange);
         _bootCard.IsVisible = false;
@@ -88,6 +93,8 @@ public sealed class PowerPage : LivePage
         {
             Children =
             {
+                RowOf("Sem aviso de 30 s", "Desligar, Reiniciar e Reiniciar no outro sistema rodam na hora (2 s) depois da sua confirmação aqui. Cancelar ainda vale nesses 2 s. Vale também no relógio.", _skip),
+                Line(),
                 RowOf("Desligar o PC no horário", atHint, _atOn),
                 Line(),
                 RowOf("Não desligar com jogo aberto", "Vale para o horário e para o fim do download", _skipGame),
@@ -128,6 +135,7 @@ public sealed class PowerPage : LivePage
             if (e.PropertyName == nameof(TimePicker.Time) && !_sync && _atOn.IsToggled)
                 await ScheduleAsync(new JsonObject { ["shutdownAt"] = $"{_at.Time:hh\\:mm}" });
         };
+        _skip.Toggled += async (_, e) => { if (!_sync) await ScheduleAsync(new JsonObject { ["skipTimer"] = e.Value }); };
         _skipGame.Toggled += async (_, e) => { if (!_sync) await ScheduleAsync(new JsonObject { ["skipIfGame"] = e.Value }); };
         _idle.Toggled += async (_, e) => { if (!_sync) await ScheduleAsync(new JsonObject { ["afterIdleNetwork"] = e.Value }); };
         ShowWol();
@@ -170,11 +178,27 @@ public sealed class PowerPage : LivePage
         }
     }
 
-    async Task LoadBootAsync(ApiClient api)
+    DateTime _bootAt;
+    string? _bootError;
+
+    /// <summary>Lê o estado do firmware no PC (roda bcdedit/efibootmgr lá): no máximo a cada 20 s, ou na hora com force.</summary>
+    async Task LoadBootAsync(ApiClient api, bool force = false)
     {
-        try { ShowBoot(await api.GetAsync<BootSwitchDto>("/api/bootswitch")); }
-        catch (ApiException e) when (e.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) { _bootCard.IsVisible = false; }
-        catch (Exception) { }
+        if (!force && _boot != null && (DateTime.Now - _bootAt).TotalSeconds < 20) return;
+        try
+        {
+            var b = await api.GetAsync<BootSwitchDto>("/api/bootswitch");
+            _bootAt = DateTime.Now; _bootError = null;
+            ShowBoot(b);
+        }
+        catch (ApiException e) when (e.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) { _boot = null; _bootCard.IsVisible = false; }
+        catch (Exception e) when (e is not ApiException { Unauthorized: true })
+        {
+            _bootError = Friendly(e);
+            _bootCard.IsVisible = true;
+            _bootInfo.TextColor = Ui.Warn;
+            _bootInfo.Text = "Não consegui ler o estado do boot no PC: " + _bootError;
+        }
     }
 
     void ShowBoot(BootSwitchDto b)
@@ -182,27 +206,74 @@ public sealed class PowerPage : LivePage
         _boot = b;
         _bootCard.IsVisible = true;
         _bootBtn.Text = ("⇄  " + BootSwitch.ButtonText(b.Os)).ToUpperInvariant();
-        _bootBtn.IsEnabled = b.Available && _power?.Pending == null;
+        // O botão fica sempre ativo (a não ser com aviso contando): sem poder, o toque explica o motivo em vez de não fazer nada
+        _bootBtn.IsEnabled = _power?.Pending == null;
+        // Mais de uma candidata (ou nenhuma achada): o PC pede a escolha na mão. Também dá para trocar a entrada achada.
+        _bootPick.IsVisible = b.Entries.Count > 1 || (!b.Available && b.Entries.Count > 0);
+        _bootPick.Text = b.Entry is { } cur ? $"Entrada: {cur.Name}{(cur.Auto ? " (automática)" : "")}  ▾" : "Escolher a entrada do outro sistema";
+        _bootInfo.TextColor = b.Available ? Ui.SubText : Ui.Warn;
         _bootInfo.Text = !b.Available ? b.Reason ?? "Não dá para reiniciar no outro sistema agora."
             : b.Bitlocker == "on" ? "O BitLocker é suspenso por 1 reinício, para o Windows não pedir a chave de recuperação ao voltar."
             : "";
     }
 
+    async Task PickBootEntryAsync()
+    {
+        try
+        {
+            if (_boot is not { } b || b.Entries.Count == 0) return;
+            var names = b.Entries.Select(e => $"{e.Name}  {e.Id}").ToList();
+            const string auto = "Achar sozinho";
+            var pick = await DisplayActionSheetAsync($"Qual entrada do boot é o {BootSwitch.TargetName(b.Target)}?", "Cancelar", null, names.Append(auto).ToArray());
+            if (pick == null || pick == "Cancelar") return;
+            string? id = pick == auto ? null : b.Entries[names.IndexOf(pick)].Id;
+            var r = await Call(a => a.PostAsync<BootSwitchDto>("/api/bootswitch/entry", new { id }));
+            if (r == null) return;
+            _bootAt = DateTime.Now;
+            ShowBoot(r);
+            await Ui.Toast(r.Available ? $"Entrada escolhida: {r.Entry?.Name}. Agora o botão reinicia no {BootSwitch.TargetName(r.Target)}." : r.Reason ?? "Ainda não dá para reiniciar no outro sistema.");
+        }
+        catch (Exception ex) { await Ui.Toast("Não consegui escolher a entrada: " + ex.Message); }
+    }
+
     async Task BootSwitchAsync()
     {
-        if (_boot is not { Available: true } b || b.Target is not { Length: > 0 } target) return;
-        string to = BootSwitch.TargetName(target), pc = _name.Text;
-        string msg = $"O PC mostra um aviso de 30 s e reinicia já no {to}. Salve o que estiver aberto.";
-        if (_power?.GameRunning == true) msg = "Tem um jogo aberto no PC. " + msg;
-        // Etapa 1: diálogo. Etapa 2: digital/PIN. Depois, os 30 s do PC (cancelável aqui e lá).
-        if (!await DisplayAlertAsync($"Reiniciar {pc} no {to}?", msg, "Continuar", "Cancelar")) return;
-        if (!await SecureConfirm.AskAsync($"Reiniciar no {to}?", "Confirme com a digital")) return;
-        var r = await Call(a => a.PostAsync<PowerDto>("/api/bootswitch", new { confirm = true }));
-        if (r == null) return;
-        BootSwitch.Begin(target);
-        Show(r);
-        ShowBoot(b);
-        await Ui.Toast($"Reiniciando {pc} no {to}…");
+        try
+        {
+            if (Api is not { } api) { await Ui.Toast("Sem conexão com o PC."); return; }
+            _bootBtn.IsEnabled = false;
+            _bootInfo.TextColor = Ui.SubText;
+            _bootInfo.Text = "Conferindo o boot do PC…";
+            await LoadBootAsync(api, force: true); // estado novo na hora do toque
+            if (_boot == null) { await Ui.Toast("Esta função precisa do programa do PC atualizado (Central do PC 3.26 ou mais nova)."); return; }
+            if (_bootError != null) { await Ui.Toast("Não consegui ler o estado do boot no PC: " + _bootError); return; }
+            if (_boot is not { Available: true } b || b.Target is not { Length: > 0 } target)
+            {
+                await Ui.Toast(_boot.Reason ?? "Não dá para reiniciar no outro sistema agora.");
+                return;
+            }
+            string to = BootSwitch.TargetName(target), pc = _name.Text;
+            string msg = $"{Warn30()} Ele reinicia já no {to}. Salve o que estiver aberto.";
+            if (_power?.GameRunning == true) msg = "Tem um jogo aberto no PC. " + msg;
+            // Etapa 1: diálogo. Etapa 2: digital/PIN. Depois, os 30 s do PC (cancelável aqui e lá).
+            if (!await DisplayAlertAsync($"Reiniciar {pc} no {to}?", msg, "Continuar", "Cancelar")) return;
+            if (!await SecureConfirm.AskAsync($"Reiniciar no {to}?", "Confirme com a digital"))
+            {
+                await Ui.Toast(SecureConfirm.LastError is { Length: > 0 } err ? "A confirmação com a digital ou o PIN não passou: " + err : "Confirmação cancelada. Nada foi enviado ao PC.");
+                return;
+            }
+            var r = await Call(a => a.PostAsync<PowerDto>("/api/bootswitch", new { confirm = true }));
+            if (r == null) return; // Call já mostrou o erro do PC
+            BootSwitch.Begin(target);
+            Show(r);
+            ShowBoot(b);
+            await Ui.Toast(_power?.Schedule?.SkipTimer == true ? $"Pedido enviado: {pc} reinicia no {to} em 2 s." : $"Pedido enviado: {pc} reinicia no {to} em 30 s. Dá para cancelar aqui.");
+        }
+        catch (Exception ex)
+        {
+            await Ui.Toast("Não consegui reiniciar no outro sistema: " + ex.Message);
+        }
+        finally { if (_boot != null) _bootBtn.IsEnabled = _power?.Pending == null; }
     }
 
     protected override void Render(StatusDto s)
@@ -292,6 +363,7 @@ public sealed class PowerPage : LivePage
         var sc = p.Schedule ?? new PowerScheduleDto();
         _atOn.IsToggled = sc.ShutdownAt != null;
         if (TimeSpan.TryParse(sc.ShutdownAt ?? "", out var at)) _at.Time = at;
+        _skip.IsToggled = sc.SkipTimer;
         _skipGame.IsToggled = sc.SkipIfGame;
         _idle.IsToggled = sc.AfterIdleNetwork;
         _sync = false;
@@ -347,7 +419,7 @@ public sealed class PowerPage : LivePage
 
     void ShowWol()
     {
-        var pc = ConnectionStore.Current;
+        var pc = ConnectionStore.WakeTarget() ?? ConnectionStore.Current;
         bool has = WakeOnLan.TryParseMac(pc?.Mac, out _);
         _mac.Text = has ? pc!.Mac!.ToUpperInvariant() : "--";
         _wake.IsEnabled = has;
@@ -358,20 +430,47 @@ public sealed class PowerPage : LivePage
                 : "Na placa ASUS: BIOS → Advanced → APM → Power On By PCI-E = Enabled. Só funciona com o PC no cabo de rede e o celular no Wi‑Fi de casa.";
     }
 
+    CancellationTokenSource? _wakeCts;
+
+    /// <summary>Ligar pela rede: 1) diálogo, 2) contagem de 3 s que dá para cancelar tocando de novo, 3) envia e espera o PC responder.</summary>
     async Task WakeAsync()
     {
-        var pc = ConnectionStore.Current;
-        if (pc?.Mac == null) return;
+        if (_wakeCts != null) { _wakeCts.Cancel(); return; }   // toque durante a contagem cancela
+        var pc = ConnectionStore.WakeTarget() ?? ConnectionStore.Current;
+        if (pc == null || !WakeOnLan.TryParseMac(pc.Mac, out _)) return;
         if (!ConnectionStore.PhoneOnWifi())
         {
             await Ui.Toast("Ligar o PC pela rede só funciona no Wi‑Fi de casa (o sinal não passa pelo Tailscale).");
             return;
         }
+        if (!await DisplayAlertAsync($"Ligar {ConnectionStore.Name}?", "O celular manda o sinal de Wake-on-LAN e espera o PC responder. O app mostra qual sistema subiu (Windows ou Debian).", "Continuar", "Cancelar")) return;
+        _wakeCts = new CancellationTokenSource();
+        var ct = _wakeCts.Token;
+        try
+        {
+            for (int n = 3; n > 0; n--)
+            {
+                _wake.Text = $"CANCELAR ({n})";
+                await Task.Delay(1000, ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _wake.Text = "⏻  LIGAR O PC";
+            _wakeCts = null;
+            await Ui.Toast("Cancelado. Nada foi enviado.");
+            return;
+        }
+        _wakeCts = null;
+        _wake.Text = "⏻  LIGAR O PC";
         _wake.IsEnabled = false;
         try
         {
-            await WakeOnLan.SendAsync(pc.Mac, pc.Broadcast);
-            await Ui.Toast("Sinal enviado. O PC deve ligar em alguns segundos; o app conecta sozinho quando o programa abrir.");
+            await WakeOnLan.SendAsync(pc.Mac!, pc.Broadcast);
+            BootSwitch.BeginWake();
+            _info.Text = BootSwitch.Message ?? _info.Text;
+            await Ui.Toast("Sinal enviado. O app espera o PC responder e avisa qual sistema subiu (Windows ou Debian).");
+            LiveService.Instance.RetryNow();
             if (!LiveService.Instance.Running) _ = LiveService.Instance.StartAsync();
         }
         catch (Exception ex) { await Ui.Toast("Não foi possível mandar o sinal: " + ex.Message); }
@@ -385,8 +484,8 @@ public sealed class PowerPage : LivePage
         {
             "sleep" => ($"Suspender {pc}?", "O PC dorme em 1,5 s. Para acordar, use Ligar o PC (com cabo de rede) ou o teclado.", "Suspender"),
             "lock" => ($"Bloquear a tela de {pc}?", "Os programas continuam abertos.", "Bloquear"),
-            "restart" => ($"Reiniciar {pc}?", "O PC mostra um aviso de 30 s, que pode ser cancelado. Salve o que estiver aberto.", "Reiniciar"),
-            _ => ($"Desligar {pc}?", "O PC mostra um aviso de 30 s, que pode ser cancelado. Salve o que estiver aberto.", "Desligar"),
+            "restart" => ($"Reiniciar {pc}?", Warn30() + " Salve o que estiver aberto.", "Reiniciar"),
+            _ => ($"Desligar {pc}?", Warn30() + " Salve o que estiver aberto.", "Desligar"),
         };
         if (_power?.GameRunning == true && action is "restart" or "shutdown")
             msg = "Tem um jogo aberto no PC. " + msg;
@@ -395,6 +494,11 @@ public sealed class PowerPage : LivePage
             return;
         await SendAsync(action);
     }
+
+    /// <summary>O que o PC faz depois da confirmação: aviso de 30 s ou, com "Sem aviso de 30 s", 2 s.</summary>
+    string Warn30() => _power?.Schedule?.SkipTimer == true
+        ? "O PC age em 2 s, sem o aviso de 30 s (opção em Agendar)."
+        : "O PC mostra um aviso de 30 s, que pode ser cancelado.";
 
     async Task SendAsync(string action)
     {
