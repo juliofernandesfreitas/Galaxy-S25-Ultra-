@@ -18,6 +18,7 @@ public sealed class PowerPage : LivePage
     readonly Label _mac = new() { FontFamily = Ui.FontMonoBold, FontSize = 16, TextColor = Ui.Text, HorizontalTextAlignment = TextAlignment.End, VerticalOptions = LayoutOptions.Center };
     readonly Label _wolHint = Ui.Sub("", 13);
     readonly Button _wake = Solid("⏻  Ligar o PC", Ui.Good);
+    readonly Switch _skip = NewSwitch(false, Ui.Danger);
     readonly Switch _atOn = NewSwitch(false, Ui.Warn), _skipGame = NewSwitch(true, Ui.Warn), _idle = NewSwitch(false, Ui.Warn);
     readonly TimePicker _at = new() { Format = "HH:mm", FontFamily = Ui.FontMonoBold, FontSize = 15, TextColor = Ui.Warn, Time = TimeSpan.FromHours(1), VerticalOptions = LayoutOptions.Center };
     readonly Label _idleHint = Ui.Sub("Espera a internet ficar parada por 10 min (vale uma vez)", 14);
@@ -92,6 +93,8 @@ public sealed class PowerPage : LivePage
         {
             Children =
             {
+                RowOf("Sem aviso de 30 s", "Desligar, Reiniciar e Reiniciar no outro sistema rodam na hora (2 s) depois da sua confirmação aqui. Cancelar ainda vale nesses 2 s. Vale também no relógio.", _skip),
+                Line(),
                 RowOf("Desligar o PC no horário", atHint, _atOn),
                 Line(),
                 RowOf("Não desligar com jogo aberto", "Vale para o horário e para o fim do download", _skipGame),
@@ -132,6 +135,7 @@ public sealed class PowerPage : LivePage
             if (e.PropertyName == nameof(TimePicker.Time) && !_sync && _atOn.IsToggled)
                 await ScheduleAsync(new JsonObject { ["shutdownAt"] = $"{_at.Time:hh\\:mm}" });
         };
+        _skip.Toggled += async (_, e) => { if (!_sync) await ScheduleAsync(new JsonObject { ["skipTimer"] = e.Value }); };
         _skipGame.Toggled += async (_, e) => { if (!_sync) await ScheduleAsync(new JsonObject { ["skipIfGame"] = e.Value }); };
         _idle.Toggled += async (_, e) => { if (!_sync) await ScheduleAsync(new JsonObject { ["afterIdleNetwork"] = e.Value }); };
         ShowWol();
@@ -249,7 +253,7 @@ public sealed class PowerPage : LivePage
                 return;
             }
             string to = BootSwitch.TargetName(target), pc = _name.Text;
-            string msg = $"O PC mostra um aviso de 30 s e reinicia já no {to}. Salve o que estiver aberto.";
+            string msg = $"{Warn30()} Ele reinicia já no {to}. Salve o que estiver aberto.";
             if (_power?.GameRunning == true) msg = "Tem um jogo aberto no PC. " + msg;
             // Etapa 1: diálogo. Etapa 2: digital/PIN. Depois, os 30 s do PC (cancelável aqui e lá).
             if (!await DisplayAlertAsync($"Reiniciar {pc} no {to}?", msg, "Continuar", "Cancelar")) return;
@@ -263,7 +267,7 @@ public sealed class PowerPage : LivePage
             BootSwitch.Begin(target);
             Show(r);
             ShowBoot(b);
-            await Ui.Toast($"Pedido enviado: {pc} reinicia no {to} em 30 s. Dá para cancelar aqui.");
+            await Ui.Toast(_power?.Schedule?.SkipTimer == true ? $"Pedido enviado: {pc} reinicia no {to} em 2 s." : $"Pedido enviado: {pc} reinicia no {to} em 30 s. Dá para cancelar aqui.");
         }
         catch (Exception ex)
         {
@@ -359,6 +363,7 @@ public sealed class PowerPage : LivePage
         var sc = p.Schedule ?? new PowerScheduleDto();
         _atOn.IsToggled = sc.ShutdownAt != null;
         if (TimeSpan.TryParse(sc.ShutdownAt ?? "", out var at)) _at.Time = at;
+        _skip.IsToggled = sc.SkipTimer;
         _skipGame.IsToggled = sc.SkipIfGame;
         _idle.IsToggled = sc.AfterIdleNetwork;
         _sync = false;
@@ -414,7 +419,7 @@ public sealed class PowerPage : LivePage
 
     void ShowWol()
     {
-        var pc = ConnectionStore.Current;
+        var pc = ConnectionStore.WakeTarget() ?? ConnectionStore.Current;
         bool has = WakeOnLan.TryParseMac(pc?.Mac, out _);
         _mac.Text = has ? pc!.Mac!.ToUpperInvariant() : "--";
         _wake.IsEnabled = has;
@@ -425,20 +430,47 @@ public sealed class PowerPage : LivePage
                 : "Na placa ASUS: BIOS → Advanced → APM → Power On By PCI-E = Enabled. Só funciona com o PC no cabo de rede e o celular no Wi‑Fi de casa.";
     }
 
+    CancellationTokenSource? _wakeCts;
+
+    /// <summary>Ligar pela rede: 1) diálogo, 2) contagem de 3 s que dá para cancelar tocando de novo, 3) envia e espera o PC responder.</summary>
     async Task WakeAsync()
     {
-        var pc = ConnectionStore.Current;
-        if (pc?.Mac == null) return;
+        if (_wakeCts != null) { _wakeCts.Cancel(); return; }   // toque durante a contagem cancela
+        var pc = ConnectionStore.WakeTarget() ?? ConnectionStore.Current;
+        if (pc == null || !WakeOnLan.TryParseMac(pc.Mac, out _)) return;
         if (!ConnectionStore.PhoneOnWifi())
         {
             await Ui.Toast("Ligar o PC pela rede só funciona no Wi‑Fi de casa (o sinal não passa pelo Tailscale).");
             return;
         }
+        if (!await DisplayAlertAsync($"Ligar {ConnectionStore.Name}?", "O celular manda o sinal de Wake-on-LAN e espera o PC responder. O app mostra qual sistema subiu (Windows ou Debian).", "Continuar", "Cancelar")) return;
+        _wakeCts = new CancellationTokenSource();
+        var ct = _wakeCts.Token;
+        try
+        {
+            for (int n = 3; n > 0; n--)
+            {
+                _wake.Text = $"CANCELAR ({n})";
+                await Task.Delay(1000, ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _wake.Text = "⏻  LIGAR O PC";
+            _wakeCts = null;
+            await Ui.Toast("Cancelado. Nada foi enviado.");
+            return;
+        }
+        _wakeCts = null;
+        _wake.Text = "⏻  LIGAR O PC";
         _wake.IsEnabled = false;
         try
         {
-            await WakeOnLan.SendAsync(pc.Mac, pc.Broadcast);
-            await Ui.Toast("Sinal enviado. O PC deve ligar em alguns segundos; o app conecta sozinho quando o programa abrir.");
+            await WakeOnLan.SendAsync(pc.Mac!, pc.Broadcast);
+            BootSwitch.BeginWake();
+            _info.Text = BootSwitch.Message ?? _info.Text;
+            await Ui.Toast("Sinal enviado. O app espera o PC responder e avisa qual sistema subiu (Windows ou Debian).");
+            LiveService.Instance.RetryNow();
             if (!LiveService.Instance.Running) _ = LiveService.Instance.StartAsync();
         }
         catch (Exception ex) { await Ui.Toast("Não foi possível mandar o sinal: " + ex.Message); }
@@ -452,8 +484,8 @@ public sealed class PowerPage : LivePage
         {
             "sleep" => ($"Suspender {pc}?", "O PC dorme em 1,5 s. Para acordar, use Ligar o PC (com cabo de rede) ou o teclado.", "Suspender"),
             "lock" => ($"Bloquear a tela de {pc}?", "Os programas continuam abertos.", "Bloquear"),
-            "restart" => ($"Reiniciar {pc}?", "O PC mostra um aviso de 30 s, que pode ser cancelado. Salve o que estiver aberto.", "Reiniciar"),
-            _ => ($"Desligar {pc}?", "O PC mostra um aviso de 30 s, que pode ser cancelado. Salve o que estiver aberto.", "Desligar"),
+            "restart" => ($"Reiniciar {pc}?", Warn30() + " Salve o que estiver aberto.", "Reiniciar"),
+            _ => ($"Desligar {pc}?", Warn30() + " Salve o que estiver aberto.", "Desligar"),
         };
         if (_power?.GameRunning == true && action is "restart" or "shutdown")
             msg = "Tem um jogo aberto no PC. " + msg;
@@ -462,6 +494,11 @@ public sealed class PowerPage : LivePage
             return;
         await SendAsync(action);
     }
+
+    /// <summary>O que o PC faz depois da confirmação: aviso de 30 s ou, com "Sem aviso de 30 s", 2 s.</summary>
+    string Warn30() => _power?.Schedule?.SkipTimer == true
+        ? "O PC age em 2 s, sem o aviso de 30 s (opção em Agendar)."
+        : "O PC mostra um aviso de 30 s, que pode ser cancelado.";
 
     async Task SendAsync(string action)
     {

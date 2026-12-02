@@ -5,6 +5,9 @@ namespace ControleVentoinhasMobile.Services;
 // (id e os desde o programa 3.10: identidade do sistema, para achar o PC se o IP mudar e separar Windows e Linux)
 public sealed record QrPayload(IReadOnlyList<string> Hosts, int Port, string Code, string Name, string? Id = null, string? Os = null);
 
+/// <summary>QR de visita: token temporário, sem código de pareamento.</summary>
+public sealed record GuestPayload(IReadOnlyList<string> Hosts, int Port, string Token, string Name, string? Id, string? Os, string? PcId, DateTime? Expires, string Visit);
+
 public static class QrPairing
 {
     public const string Scheme = "cventoinhas";
@@ -30,6 +33,39 @@ public static class QrPairing
         payload = new QrPayload(hosts, port, code, name, id, os);
         return true;
     }
+
+    /// <summary>
+    /// QR de visita (criado em Mais › Visitas): cventoinhas://guest?hosts=...&port=5577&token=...&name=MEU-PC&id=...&os=Windows&pc=...&exp=<unix>&visit=Visita
+    /// O token já vale (não há código de 6 dígitos): a visita só vê o PC e troca o perfil.
+    /// </summary>
+    public static bool TryParseGuest(string? text, out GuestPayload payload)
+    {
+        payload = new GuestPayload(Array.Empty<string>(), Discovery.DefaultPort, "", "PC", null, null, null, null, "Visita");
+        if (string.IsNullOrWhiteSpace(text) || !Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri)) return false;
+        if (!uri.Scheme.Equals(Scheme, StringComparison.OrdinalIgnoreCase) || !uri.Host.Equals("guest", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var q = ParseQuery(uri.Query);
+        var hosts = (q.GetValueOrDefault("hosts") ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(h => Uri.CheckHostName(h) != UriHostNameType.Unknown)
+            .Distinct().ToList();
+        int port = int.TryParse(q.GetValueOrDefault("port"), out var p) && p is > 0 and <= 65535 ? p : Discovery.DefaultPort;
+        string token = q.GetValueOrDefault("token") ?? "";
+        if (hosts.Count == 0 || token.Length < 8 || token.Length > 200) return false;
+        string name = q.GetValueOrDefault("name") is { Length: > 0 } n ? n : "PC";
+        string? id = q.GetValueOrDefault("id") is { Length: >= 8 and <= 40 } i && i.All(char.IsAsciiLetterOrDigit) ? i : null;
+        string? os = q.GetValueOrDefault("os") is { Length: > 0 and <= 20 } o ? o : null;
+        string? pc = q.GetValueOrDefault("pc") is { Length: >= 8 and <= 40 } c && c.All(char.IsAsciiLetterOrDigit) ? c : null;
+        DateTime? exp = long.TryParse(q.GetValueOrDefault("exp"), out var unix) && unix > 0
+            ? DateTimeOffset.FromUnixTimeSeconds(unix).LocalDateTime : null;
+        string visit = q.GetValueOrDefault("visit") is { Length: > 0 and <= 60 } v ? v : "Visita";
+        payload = new GuestPayload(hosts, port, token, name, id, os, pc, exp, visit);
+        return true;
+    }
+
+    /// <summary>Acha o endereço que responde (como no pareamento) para uma visita.</summary>
+    public static Task<string?> FindGuestHostAsync(GuestPayload g, CancellationToken ct = default) =>
+        FindReachableHostAsync(new QrPayload(g.Hosts, g.Port, "", g.Name, g.Id, g.Os), ct);
 
     static Dictionary<string, string> ParseQuery(string query)
     {

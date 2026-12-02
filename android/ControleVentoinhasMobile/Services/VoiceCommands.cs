@@ -74,7 +74,7 @@ public static class VoiceCommands
         {
             // Ligar o PC: o PC está desligado, então não passa pela conexão
             if (Has(t, "ligar o pc", "ligar pc", "ligue o pc", "liga o pc", "acordar", "acorda"))
-                return await WakeAsync();
+                return await WakeAsync(confirm);
 
             if (Has(t, "jogar no pc", "pc gamer", "modo jogo", "modo game", "modo gamer", "vou jogar", "hora do jogo", "jogar"))
                 return await GameModeAsync();
@@ -246,13 +246,16 @@ public static class VoiceCommands
         return new(on ? "Gravando a sessão." : "Gravação parada. O relatório está em Sessões.");
     }
 
-    static async Task<Result> WakeAsync()
+    static async Task<Result> WakeAsync(Confirm confirm)
     {
-        var pc = ConnectionStore.Current;
+        var pc = ConnectionStore.WakeTarget();
         if (pc?.Mac == null || !WakeOnLan.TryParseMac(pc.Mac, out _))
             return new("Ainda não sei o endereço da placa de rede. Abra Ligar e desligar o PC uma vez com o PC ligado.", false);
+        if (!await confirm($"Ligar {ConnectionStore.Name}?", "O celular manda o sinal de Wake-on-LAN e espera o PC responder.", "Ligar"))
+            return new("Tudo bem, não liguei.");
         await WakeOnLan.SendAsync(pc.Mac, pc.Broadcast);
-        return new("Sinal enviado. O PC deve ligar em alguns segundos.");
+        BootSwitch.BeginWake();
+        return new("Sinal enviado. O PC deve ligar em alguns segundos; o app avisa qual sistema subiu.");
     }
 }
 

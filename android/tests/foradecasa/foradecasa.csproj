@@ -14,6 +14,10 @@
     <Compile Include="../../ControleVentoinhasMobile/Services/PcFinder.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/AwayRoute.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/ConnectionStore.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/WakeOnLan.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/BootSwitch.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/CommandQueue.cs" />
+    <Compile Include="../../ControleVentoinhasMobile/Services/EnergySync.cs" />
     <Compile Include="../../ControleVentoinhasMobile/Services/LiveService.cs" />
     <Compile Include="../../../ControleVentoinhas/RgbLook.cs" />
   </ItemGroup>

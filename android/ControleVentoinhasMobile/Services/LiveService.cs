@@ -210,7 +210,7 @@ public sealed class LiveService
         }
     }
 
-    TimeSpan Backoff(int n) => _bg
+    TimeSpan Backoff(int n) => BootSwitch.Active ? TimeSpan.FromSeconds(Math.Min(n, 2)) : _bg
         ? TimeSpan.FromSeconds(Math.Min(30, 5 * n))
         : TimeSpan.FromSeconds(n switch { <= 1 => 1, 2 => 2, 3 => 3, 4 => 5, 5 => 8, _ => 10 });
 
@@ -441,6 +441,8 @@ public sealed class LiveService
         Unpaired = null;
         PairTarget = null;
         _ = LearnAwayAsync(api);
+        if (api.ServerPcId is { Length: > 0 } pcId && ConnectionStore.Current is { } cur && cur.PcId != pcId)
+            ConnectionStore.UpdateCurrent(p => p.PcId = pcId);
         if (id == null) return;
         try
         {
@@ -525,7 +527,11 @@ public sealed class LiveService
             }
             Unpaired = found.FirstOrDefault(f => f.Paired == null) ?? refused;
             if (Unpaired is { } u)
-                LastError = $"{ConnectionStore.Title} não responde. Achei {u.Info.Name}{(u.Info.Os is { } os ? $" ({os})" : "")} na rede, ainda sem pareamento com este celular.";
+            {
+                bool same = u.Info.PcId is { Length: > 0 } pcid && ConnectionStore.SavedPcs().Any(p => p.PcId == pcid);
+                LastError = $"{ConnectionStore.Title} não responde. Achei {u.Info.Name}{(u.Info.Os is { } os ? $" ({os})" : "")} na rede, ainda sem pareamento com este celular"
+                            + (same ? ": é o outro sistema do mesmo PC. Pareie uma vez com ele e o app passa a trocar sozinho." : ".");
+            }
             return false;
         }
         catch { return false; }
@@ -608,7 +614,10 @@ public sealed class LiveService
             _seenSaved = DateTime.Now;
             try { ConnectionStore.UpdateCurrent(pc => { pc.LastSeen = DateTime.Now; if (s.Name.Length > 0) pc.Name = s.Name; }); } catch { }
         }
+        bool wasOnline = State == LinkState.Online;
         SetState(LinkState.Online, force: true);
+        if (!wasOnline && Api is { } flushApi && CommandQueue.Count > 0)
+            _ = Task.Run(async () => { if (await CommandQueue.FlushAsync(flushApi) is { } after) Publish(after); });
         // Luzes do gabinete no desenho: as mesmas cores (e o mesmo passo) das luzes RGB do PC
         var rgb = s.Rgb;
         ControleVentoinhas.CaseLights.Look = rgb == null ? null
@@ -638,7 +647,15 @@ public sealed class LiveService
 
     // ---------- Comandos ----------
 
-    public Task SetProfileAsync(string name) => RunAsync(a => a.SetProfileAsync(name));
+    /// <summary>Troca o perfil. Sem conexão com o PC, o pedido vai para a fila (CommandQueue) e é cumprido quando ele voltar.</summary>
+    public async Task SetProfileAsync(string name)
+    {
+        try { await RunAsync(a => a.SetProfileAsync(name)); }
+        catch (ApiException ex) when ((ex.Offline || ex.Status == null) && CommandQueue.TryEnqueue("profile", name))
+        {
+            Switched?.Invoke($"Sem conexão com o PC. Troco para {name} quando ele voltar (até {CommandQueue.Describe(CommandQueue.ExpireMinutes)}).");
+        }
+    }
     public Task NextProfileAsync() => RunAsync(a => a.NextProfileAsync());
     public Task SetPauseAsync(bool paused) => RunAsync(a => a.SetPauseAsync(paused));
     public Task SetFanModeAsync(string id, string mode, float? percent) => RunAsync(a => a.SetFanModeAsync(id, mode, percent));

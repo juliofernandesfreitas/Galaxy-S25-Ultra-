@@ -113,8 +113,8 @@ public static partial class AlertMonitor
             }
 
             GameStep(s);
-            if (BootSwitch.OnStatus(s))
-                Add(0, $"{ConnectionStore.Name} voltou no {BootSwitch.TargetName(s.Os)}", "O outro sistema já está respondendo e o app reconectou.", "pc");
+            if (BootSwitch.OnStatus(s) is { } up)
+                Add(0, up, "O PC já está respondendo e o app reconectou sozinho.", "pc");
 
             // Fim da sessão gravada
             string? rec = s.Recording?.Name;
@@ -217,6 +217,9 @@ public static partial class AlertMonitor
         }
         catch { Add(0, $"Sessão terminou: {name}", "Veja o resumo em Sessões.", "ses"); }
     }
+
+    /// <summary>Aviso de outras partes do app (fila de comandos, ligar o PC).</summary>
+    public static void Notify(int level, string title, string detail, string kind = "pc") => Add(level, title, detail, kind);
 
     static void Add(int level, string title, string detail, string kind)
     {

@@ -296,6 +296,19 @@
       "sub": "Central do PC no celular",
       "versoes": [
         {
+          "v": "2.29.0", "data": "2026-12-02", "titulo": "Visitas, fila sem sinal e Windows + Debian",
+          "novo": [
+            "Mais › Visitas: cria um QR de visita de 1, 4 ou 24 h que só deixa ver o PC e trocar o perfil, lista quem entrou e revoga com 1 toque (precisa da Central do PC 3.27). A visita lê o QR no app dela e entra sem código.",
+            "Ligar e desligar › Sem aviso de 30 s: Desligar, Reiniciar e Reiniciar no outro sistema rodam na hora (2 s) depois da confirmação. Vale também no relógio.",
+            "Ligar o PC pela rede agora pede confirmação e tem uma contagem de 3 s que dá para cancelar; depois o app espera o PC responder e avisa qual sistema subiu (Windows ou Debian). Vale também pela voz.",
+            "Fila sem sinal: sem conexão com o PC, o pedido de trocar o perfil de ventoinhas espera no celular e é cumprido quando o PC voltar (tempo em Configurações › Este celular, de 5 min a 4 h). Desligar, reiniciar, trocar de sistema e overclock nunca esperam.",
+            "Fora de casa › Conferência feita pelo PC: mostra se o Tailscale do Windows ou do Debian está ativo, entrou na conta e qual é o endereço 100.x, com o botão para entrar."
+          ],
+          "mudou": [
+            "O Windows e o Debian do mesmo PC agora são reconhecidos como o mesmo computador (pcId): o Wake-on-LAN usa a placa de rede aprendida em qualquer um dos dois, e depois de reiniciar no outro sistema o app procura o PC a cada 2 s e reconecta sozinho."
+          ]
+        },
+        {
           "v": "2.28.0", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema sem toque mudo",
           "novo": [
             "Escolher a entrada do outro sistema pelo celular: quando o PC acha mais de uma entrada de Linux no boot (\"Escolha a certa em Configurações\"), toque em Escolher a entrada e marque a certa."

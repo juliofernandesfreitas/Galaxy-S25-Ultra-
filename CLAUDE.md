@@ -30,6 +30,16 @@ Aparelho do usuário: Galaxy S25 Ultra (One UI, tela de 120 Hz).
 - Alertas: `Services/AlertMonitor.cs` recebe cada status (app aberto ou serviço em segundo plano) e avisa por
   notificação; cada tipo tem canal e vibração própria em `Platforms/Android/Background/Notifications.cs`.
 - Comandos perigosos (desligar, reiniciar, overclock) passam por `SecureConfirm.AskAsync` (digital ou PIN).
+- Windows e Debian do mesmo PC: dois pareamentos (`SavedPc.Id`) ligados pelo `PcId` (hash do UUID da placa-mãe, igual nos dois;
+  cabeçalho `X-CV-Pc`). `ConnectionStore.WakeTarget()` empresta a placa de rede (MAC) de um sistema ao outro; `BootSwitch` guarda
+  "esperando o PC" (reiniciar no outro sistema ou Wake-on-LAN): enquanto espera, o `LiveService` procura a cada 2 s e `AlertMonitor`
+  avisa qual sistema subiu. Ligar o PC: diálogo + contagem de 3 s cancelável (`PowerPage.WakeAsync`).
+- `CommandQueue`: fila de comandos sem sinal, SÓ não destrutivos (hoje `profile`); expira em `ExpireMinutes` e dispara em `LiveService.Publish`
+  quando o PC volta. Nunca ponha desligar, reiniciar, trocar de sistema ou overclock nela.
+- Visitas (PC 3.27): `Pages/GuestsPage.cs` cria/lista/revoga (`/api/guests`) e mostra o QR (`BarcodeGeneratorView`); a visita entra por
+  `QrPairing.TryParseGuest` (`cventoinhas://guest?...`, sem código; `SavedPc.GuestUntil`). O PC é quem barra o resto (403).
+- Testes sem aparelho: `android/tests/client` (API contra o mock), `android/tests/fila` (fila, espera do PC, MAC por pcId, QR de visita) e
+  `reconexao`/`foradecasa` (precisam do serviço Linux).
 - O relógio usa código do celular: ao mudar `Models`, `ApiClient` ou `Discovery`, confira que o relógio ainda compila.
 - Testes: `android/tests` (servidor falso + cliente), só para `Services`.
 
