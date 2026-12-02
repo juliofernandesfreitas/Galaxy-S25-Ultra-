@@ -467,7 +467,13 @@ public class AppConfig
         Converters = { new JsonStringEnumConverter() }
     };
 
-    public static string Folder => Path.Combine(
+    /// <summary>
+    /// Pasta de outro usuário (3.27): a Central sem janela, que roda como SYSTEM antes do login, usa a pasta do usuário
+    /// (o SYSTEM tem o próprio AppData, vazio). Vem de --config="..." e só vale com --antes-do-login.
+    /// </summary>
+    public static string? FolderOverride { get; set; }
+
+    public static string Folder => FolderOverride ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ControleVentoinhas");
 
     public static string FilePath => Path.Combine(Folder, "config.json");

@@ -173,6 +173,16 @@ public sealed class PowerControl : IDisposable
             Later(ImmediateMs, () => { if (PendingAction == action && PendingAt == at) Execute(action); });
             return;
         }
+        if (Program.BeforeLogin)
+        {
+            // Sem janela (antes do login, conta SYSTEM, sessão 0): o aviso de 30 s existe só na API, e cancelar pelo celular vale
+            PendingAction = action;
+            PendingAt = DateTime.Now.AddSeconds(CountdownSec);
+            PendingReason = reason;
+            var due = PendingAt;
+            Later(CountdownSec * 1000, () => { if (PendingAction == action && PendingAt == due) Execute(action); });
+            return;
+        }
         PendingAction = action;
         PendingAt = DateTime.Now.AddSeconds(CountdownSec);
         PendingReason = reason;

@@ -428,6 +428,26 @@ if (efi != null)
     Check(tlVisita.GetRawText().Contains("Acesso de visita criado"), "visita: criar e revogar vão para a linha do tempo");
 }
 
+// ---------- Servidor antes do login, só a parte pura (3.27) ----------
+{
+    string exe = @"C:\Program Files\Central do PC & Cia\CentralDoPC.exe";
+    string pasta = @"C:\Users\Júlio <Freitas>\AppData\Roaming\ControleVentoinhas\";
+    string xml = ControleVentoinhas.PreLoginTask.TaskXml(exe, pasta);
+    System.Xml.Linq.XDocument? doc = null;
+    try { doc = System.Xml.Linq.XDocument.Parse(xml); } catch { }
+    Check(doc != null, "antes do login: o XML da tarefa é válido mesmo com & < > e acentos no caminho");
+    string ns = "{http://schemas.microsoft.com/windows/2004/02/mit/task}";
+    var root = doc?.Root;
+    Check(root?.Descendants(ns + "BootTrigger").Any() == true && root.Descendants(ns + "LogonTrigger").Any() == false, "antes do login: dispara na inicialização do PC (BootTrigger), não no logon");
+    Check(root?.Descendants(ns + "UserId").FirstOrDefault()?.Value == "S-1-5-18" && root.Descendants(ns + "RunLevel").FirstOrDefault()?.Value == "HighestAvailable", "antes do login: roda como SYSTEM (S-1-5-18) com o nível mais alto");
+    Check(root?.Descendants(ns + "Command").FirstOrDefault()?.Value == exe, "antes do login: o comando é o exe exatamente como veio");
+    string args2 = root?.Descendants(ns + "Arguments").FirstOrDefault()?.Value ?? "";
+    Check(args2.StartsWith("--antes-do-login ") && args2.EndsWith("--config=\"C:\\Users\\Júlio <Freitas>\\AppData\\Roaming\\ControleVentoinhas\""), "antes do login: argumentos com a pasta do usuário entre aspas, sem barra no fim");
+    var parsed = ControleVentoinhas.PreLoginTask.ConfigArg(new[] { "--antes-do-login", "--config=\"C:\\Users\\Ana\\AppData\\Roaming\\ControleVentoinhas\"" });
+    Check(parsed == @"C:\Users\Ana\AppData\Roaming\ControleVentoinhas", "antes do login: lê --config=\"...\"");
+    Check(ControleVentoinhas.PreLoginTask.ConfigArg(new[] { "--minimizado" }) == null, "antes do login: sem --config devolve null (a instância sem janela não abre)");
+}
+
 // ---------- Luzes RGB (OpenRGB) ----------
 var rgb = await phone.GetAsync<RgbStateDto>("/api/rgb");
 Check(rgb.Effects.Count == 6 && rgb.Presets.Count >= 8 && rgb.TempSources.Count == 3 && !rgb.Effects.Any(e => e.Name.Contains("Arco")), "celular: RGB (efeitos, cores prontas)");
