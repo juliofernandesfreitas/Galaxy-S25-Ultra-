@@ -57,7 +57,8 @@ public record StatusDto(string App, string Version, string Name, bool SafetyActi
     int? IntervalMs = null, PerfDto? Perf = null, List<DiskDto>? Disks = null,
     RecordingDto? Recording = null, HardwareDto? Hardware = null, long? UptimeSec = null,
     CaseSetup? Case = null, RgbLookDto? Rgb = null, ClimaDto? Clima = null,
-    ShutdownDto? Shutdown = null, List<NoticeDto>? Notices = null);
+    ShutdownDto? Shutdown = null, List<NoticeDto>? Notices = null,
+    string? Os = null);
 
 record PairRequest(string? Code, string? Device);
 record NameRequest(string? Name);
@@ -495,7 +496,8 @@ public sealed partial class RemoteServer : IDisposable
             RgbLookDto.From(_host.Rgb?.CaseLook),
             _host.Clima.ToDto(),
             ShutdownPlan.Next(_host.Power, _cfg, _host.Sessions.GameRunning),
-            Notices.Recent() is { Count: > 0 } n ? n : null);
+            Notices.Recent() is { Count: > 0 } n ? n : null,
+            BootSwitch.OsKey);
     }
 
     HardwareDto? _hardware;

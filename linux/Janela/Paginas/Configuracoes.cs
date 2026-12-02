@@ -61,6 +61,11 @@ public sealed class PaginaConfiguracoes : Pagina
     readonly ToggleSwitch _climaOn = Hud.Toggle(true, Hud.Sky), _climaCurvas = Hud.Toggle(true, Hud.Orange);
     readonly NumericUpDown _climaLimite = Num(18, 40), _climaMax = Num(0, 30);
     readonly TextBlock _climaAgora = Hud.T("", 12.5, Hud.Text, wrap: true);
+    // Reiniciar no outro sistema (3.26)
+    readonly ComboBox _bootEntrada = new() { Width = 320, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock _bootStatus = Hud.T("Procurando as entradas do firmware…", 12.5, Hud.SubText, wrap: true);
+    readonly Button _bootIr = Hud.Btn("Reiniciar no Windows", Icone.Tipo.Atualizar, Hud.Danger);
+    JsonElement? _boot;
     // Perfil por jogo (3.25)
     readonly ToggleSwitch _autoOn = Hud.Toggle(false, Hud.Teal);
     readonly ComboBox _jogoGeral = new() { Width = 220, VerticalAlignment = VerticalAlignment.Center };
@@ -228,6 +233,30 @@ public sealed class PaginaConfiguracoes : Pagina
             Hud.Field("Desligar todo dia às", Hud.Row(8, _desligarOn, _desligarHora)),
             _pularJogo, _redeParada, Hud.Row(8, salvarAg), Hud.Separator(), acoes, _ligado), Hud.Danger);
 
+        // ----- Reiniciar no outro sistema (3.26) -----
+        var bootDeNovo = Hud.Btn("Procurar de novo", Icone.Tipo.Atualizar);
+        bootDeNovo.Click += (_, _) => _ = LerBoot();
+        _bootIr.IsEnabled = false;
+        _bootIr.Click += async (_, _) =>
+        {
+            if (_boot is not JsonElement b || !b.B("available")) return;
+            string alvo = b.S("targetLabel") ?? "o outro sistema";
+            if (!await Dialogo.Confirmar(JanelaPrincipal.Atual, "Reiniciar no " + alvo, $"Reiniciar o PC no {alvo}? Salve o que estiver aberto. Aparece um aviso de 30 segundos que dá para cancelar.", "Reiniciar", perigo: true)) return;
+            await Acao.Rodar(api => api.PostAsync<JsonElement>("/api/bootswitch", new { confirm = true }), "Não consegui reiniciar no " + alvo);
+        };
+        _bootEntrada.SelectionChanged += (_, _) =>
+        {
+            if (_loading || _boot is not JsonElement b) return;
+            var ids = b.A("entries").Select(e => e.S("id")).ToList();
+            string? id = _bootEntrada.SelectedIndex <= 0 || _bootEntrada.SelectedIndex - 1 >= ids.Count ? null : ids[_bootEntrada.SelectedIndex - 1];
+            _ = Acao.Rodar(async api => { await api.PostAsync<JsonElement>("/api/bootswitch/entry", new { id }); await LerBoot(); }, "Não guardei a entrada");
+        };
+        var boot = new Cartao(Hud.Col(10,
+            Hud.CardTitle("Reiniciar no outro sistema", "Reinicia direto no Windows só desta vez (BootNext do UEFI), sem mexer na ordem de boot", Hud.Warn),
+            Hud.Field("Entrada do outro sistema", _bootEntrada, "Normalmente achada sozinha pelo efibootmgr"),
+            _bootStatus, Hud.Row(8, _bootIr, bootDeNovo),
+            Hud.Sub("Antes de reiniciar aparece o aviso de 30 s, que dá para cancelar aqui, no celular ou no relógio. O serviço já roda como administrador, então não precisa de sudo.", 12)), Hud.Warn);
+
         // ----- Clima lá fora -----
         var climaBtn = Hud.Btn("Atualizar agora", Icone.Tipo.Atualizar);
         climaBtn.Click += (_, _) => _ = Acao.Rodar(async api => ClimaMostrar(await api.PostAsync<ClimaDto>("/api/clima/refresh")), "Não busquei o clima");
@@ -282,7 +311,7 @@ public sealed class PaginaConfiguracoes : Pagina
             MostrarAtualizacao(u);
         };
 
-        var esq = Hud.Col(14, leitura, jogos, clima, aparencia, energia);
+        var esq = Hud.Col(14, leitura, jogos, clima, aparencia, energia, boot);
         var dir = Hud.Col(14, celular, ia, sobre);
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
         grid.Children.Add(esq);
@@ -332,8 +361,34 @@ public sealed class PaginaConfiguracoes : Pagina
         var c = await Acao.Pegar(api => api.GetAsync<ClimaDto>("/api/clima"), silencioso: true);
         if (c != null) ClimaMostrar(c);
         if (await Acao.Json(api => api.GetAsync<JsonElement>("/api/profiles"), silencioso: true) is JsonElement pf) Jogos(pf);
+        await LerBoot();
         await Info();
         if (!_atuOcupado) MostrarAtualizacao(await Acao.Json(api => api.GetAsync<JsonElement>("/api/local/update"), silencioso: true));
+    }
+
+    /// <summary>GET /api/bootswitch: entradas do firmware e se dá para reiniciar no outro sistema.</summary>
+    async Task LerBoot()
+    {
+        if (await Acao.Json(api => api.GetAsync<JsonElement>("/api/bootswitch"), silencioso: true) is not JsonElement b) return;
+        _boot = b;
+        var entradas = b.A("entries").ToList();
+        _loading = true;
+        try
+        {
+            _bootEntrada.ItemsSource = new[] { "Automático (achar sozinho)" }.Concat(entradas.Select(e => $"{e.S("name")}  Boot{e.S("id")}")).ToList();
+            var atual = b.O("entry") ?? default;
+            int i = atual.ValueKind == JsonValueKind.Object && !atual.B("auto") ? entradas.FindIndex(e => e.S("id") == atual.S("id")) + 1 : 0;
+            _bootEntrada.SelectedIndex = Math.Max(0, i);
+        }
+        finally { _loading = false; }
+        string alvo = b.S("targetLabel") ?? "o outro sistema";
+        bool ok = b.B("available");
+        _bootIr.IsEnabled = ok;
+        if (_bootIr.Content is StackPanel sp && sp.Children.OfType<TextBlock>().FirstOrDefault() is { } tb) tb.Text = "Reiniciar no " + alvo;
+        _bootStatus.Foreground = ok ? Hud.B(Hud.Good) : Hud.B(Hud.Warn);
+        _bootStatus.Text = ok
+            ? $"● Pronto: reinicia em \"{(b.O("entry") ?? default).S("name")}\" ({((b.O("entry") ?? default).B("auto") ? "achei sozinho" : "escolhida por você")})."
+            : "● " + (b.S("reason") ?? "Não dá para reiniciar no outro sistema agora.");
     }
 
     void Auto(JsonObject body) =>

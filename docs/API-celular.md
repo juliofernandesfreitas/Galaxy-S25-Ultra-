@@ -637,3 +637,35 @@ ligadas por mês. Modelo em `ControleVentoinhas/SaudeModel.cs` (comum ao PC, ao 
   ("Pedido por Galaxy S25 Ultra."). Entra em: `/api/power` (dormir, bloquear, reiniciar e desligar; cancelar com nível 0),
   overclock da GPU (aplicar, padrão, parar), fechar programa, restaurar backup, pareamento novo e aparelho desconectado.
 - Linux: `/api/local/info` → `remote.devices[]` ganhou `id`, `lastSeen`, `seen` (texto pronto: "há 5 min"), `lastAway` e `online`.
+
+## Reiniciar no outro sistema (PC 3.26.0)
+
+Windows <-> Debian pelo `BootNext` do UEFI, só para a próxima inicialização (a ordem de boot do firmware não muda). Servidor antigo responde `404`: o app esconde o botão.
+
+- O status (`GET /api/status`, e o WebSocket) ganhou `"os": "windows"` ou `"linux"` (minúsculo; o `os` de `/api/info` continua "Windows"/"Linux"). Mostre **"Reiniciar no Linux"** quando for `windows` e **"Reiniciar no Windows"** quando for `linux`.
+- `/api/power` > `pending` ganhou `target` (`"linux"`/`"windows"`, `null` num reinício normal) e `targetLabel` ("Debian", "Windows"). `pending.action` continua `"restart"`, então app antigo mostra "reiniciando" sem quebrar. O aviso é o mesmo de 30 s (`secondsLeft`), cancelável com `POST /api/power {"action":"cancel"}`.
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `GET /api/bootswitch` | | o estado (abaixo) |
+| `POST /api/bootswitch` | `{"confirm":true}` | `202` + o JSON de `/api/power` (com `pending.target`). `400` sem `confirm`; `409` se não dá (`reason` em português, ex. UEFI/efibootmgr ausente, entrada não achada ou ambígua) ou se já tem aviso contando |
+| `POST /api/bootswitch/entry` | `{"id":"{GUID}"}` ou `{"id":"0003"}` ou `{}`/`null` | o estado. Escolhe na mão a entrada do outro sistema; ausente/null = achar sozinho. `404` se o id não está nas `entries` |
+
+```json
+{ "os": "windows", "target": "linux", "targetLabel": "Debian", "available": true, "reason": null,
+  "entry": { "id": "{11111111-2222-3333-4444-555555555555}", "name": "debian", "auto": true },
+  "entries": [ { "id": "{1111...}", "name": "debian" } ],
+  "bitlocker": "on" }
+```
+
+- `available=false` quando não dá (`reason` explica; `entry` fica `null`). `bitlocker`: só no Windows (`on`/`off`/`unknown`).
+- Comando perigoso: o app confirma em 2 etapas (ou contagem cancelável de 3 s) antes de chamar. O PC registra na Linha do tempo (`remote`, nível 2): "Pedido para reiniciar no Windows", com o nome do aparelho.
+- O `BootNext` só é armado quando o aviso de 30 s termina (cancelar não deixa nada armado). Windows: suspende o BitLocker por 1 reinício (se estiver ligado), `bcdedit /set {fwbootmgr} bootsequence {GUID}` e `shutdown /r /t 3`; se gravar falhar, retoma o BitLocker e avisa na bandeja. Linux: `efibootmgr --bootnext XXXX` (confere o `BootNext:`) e `systemctl reboot`.
+- Depois de pedir, o app mostra "Reiniciando FREITAS04 no <sistema>…" e reconecta sozinho quando o outro sistema subir. Cada sistema tem o próprio pareamento e `id` (veja "Identidade do sistema"): o app troca sozinho.
+- Linux: o serviço roda como root, então não precisa de sudo. Para usar o `efibootmgr` na mão com um usuário comum, a regra é (arquivo `/etc/sudoers.d/centraldopc-boot`, modo 0440, sem a senha só para estes dois comandos):
+
+```
+%sudo ALL=(root) NOPASSWD: /usr/bin/efibootmgr, /usr/bin/systemctl reboot
+```
+  O `.deb` recomenda o pacote `efibootmgr`; sem ele (ou fora do modo UEFI) `GET /api/bootswitch` devolve `available:false` com o motivo.
+- Teste: `linux/teste/efibootmgr-falso.sh` (variáveis `CENTRALDOPC_EFIBOOTMGR`, `CENTRALDOPC_EFI_STATE`, `CENTRALDOPC_FAKEREBOOT`, `CENTRALDOPC_COUNTDOWN`).

@@ -33,6 +33,17 @@ public sealed class PowerControl : IDisposable
     public DateTime? TimerAt { get; private set; }
     public int? TimerMinutes { get; private set; }
 
+    /// <summary>Reiniciar no outro sistema (3.26): entrada do firmware que será armada só no fim do aviso de 30 s.</summary>
+    BootEntry? _boot;
+    string? _bootLabel;
+    /// <summary>"linux" ou "windows" quando o reinício pendente é para o outro sistema (null = reinício normal).</summary>
+    public string? PendingTarget => _boot == null ? null : BootSwitch.OsKey == "windows" ? "linux" : "windows";
+    public string? PendingTargetLabel => _boot == null ? null : _bootLabel;
+
+    /// <summary>Reinicia no outro sistema depois do aviso de 30 s (que dá para cancelar; só no fim o BootNext é armado).</summary>
+    public void RestartInto(BootEntry entry, string label, string reason) => StartCountdown("restart", reason, entry, label);
+
+
     /// <summary>Liga (minutos) ou desliga (null) o timer de desligar.</summary>
     public void SetTimer(int? minutes)
     {
@@ -141,11 +152,14 @@ public sealed class PowerControl : IDisposable
         return sum;
     }
 
-    void StartCountdown(string action, string reason)
+    void StartCountdown(string action, string reason, BootEntry? boot = null, string? bootLabel = null)
     {
-        if (PendingAction == action) return;
+        if (PendingAction == action && _boot?.Id == boot?.Id) return;
+        _boot = boot; _bootLabel = bootLabel;
         PendingAction = action;
-        PendingAt = DateTime.Now.AddSeconds(CountdownSec);
+        // CENTRALDOPC_COUNTDOWN: só para os testes (aviso mais curto)
+        int sec = int.TryParse(Environment.GetEnvironmentVariable("CENTRALDOPC_COUNTDOWN"), out var t) && t is >= 1 and <= 30 ? t : CountdownSec;
+        PendingAt = DateTime.Now.AddSeconds(sec);
         PendingReason = reason;
         _countdown.Start();
         string what = action == "restart" ? "reiniciar" : "desligar";
@@ -159,13 +173,24 @@ public sealed class PowerControl : IDisposable
         PendingAction = null;
         PendingAt = null;
         PendingReason = null;
+        _boot = null; _bootLabel = null;
         if (had) Notify?.Invoke("Cancelado", "O PC não vai mais desligar.");
     }
 
     void Execute(string action)
     {
+        var boot = _boot; var label = _bootLabel;
         _countdown.Stop();
         PendingAction = null; PendingAt = null; PendingReason = null;
+        _boot = null; _bootLabel = null;
+        if (boot != null)
+        {
+            // Só agora arma o BootNext (cancelar o aviso nunca deixa o boot armado)
+            string? err = BootSwitch.Prepare(boot);
+            if (err != null) Notify?.Invoke("Não reiniciei no " + label, err);
+            else BootSwitch.Reboot();
+            return;
+        }
         Run("systemctl", action == "restart" ? "reboot" : "poweroff");
     }
 
