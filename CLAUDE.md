@@ -43,11 +43,17 @@ a cada versão nova, ponha a entrada no topo do produto `relogio` em `ControleVe
   arm + arm64. `PcLink.cs`: `PhoneLink` (Bluetooth: manda `/cv/req` ao `WatchBridgeService` do celular, que responde
   `/cv/resp`), `DirectLink` (Wi‑Fi do relógio, `PcStore.UseWifi` prende o processo no Wi‑Fi) e `AutoLink` (padrão: celular,
   com Wi‑Fi de reserva). Modo em `PcStore.Mode` (auto/phone/wifi). O código da 1.1.0 foi recuperado do APK.
+- Interface (1.5): `MainActivity` hospeda `PagerLayout` com três `RoundPage` desenhadas em Canvas (`TelemetryPage`, `PowerPage`,
+  `SettingsPage`) e `DotsView`; `HudState` é o estado compartilhado e `Theme.cs` tem `Pal` (4 temas, fundo #000000) e `Hud.Line/Block`
+  (texto que reduz a letra ou quebra em 2 linhas, nunca reticências). Coroa troca o perfil só na tela 1 (ou no modo clean);
+  toque longo na tela 1 alterna completo/clean. Arrastar à direita na tela 1 sai do app (`windowSwipeToDismiss` desligado em `styles.xml`).
+- Bloco: `PcTileService` desenha sempre da última leitura salva (nunca espera a rede) e cai num texto de erro (grava `tile-erro.txt`)
+  se o desenho falhar. As medidas passam por reflexão Java (`Dim`), não por JNI cru.
 - `PcStore.cs`: PC pareado, última leitura guardada (o bloco e a complicação mostram dela) e o desligar com contagem.
 - `PcTileService.cs` (bloco), `CpuComplicationService.cs` (complicação "CPU do PC"), `MonitorService.cs` (serviço em
   primeiro plano `specialUse`: alerta vibrando, avisos do PC e desligamento com Cancelar; chave "Avisos" no app).
 - A ligação C# da ProtoLayout 1.4 veio sem `DimensionBuilders` (dp, sp, expand) e sem os métodos que recebem medida:
-  `PcTileService.Dim` chama esses métodos pelo JNI. Vários `Build()` voltam como `ILayoutElement`: use `JavaCast<T>()`.
+  `PcTileService.Dim` chama esses métodos por reflexão Java. Vários `Build()` voltam como `ILayoutElement`: use `JavaCast<T>()`.
 - Sem SDK Android aqui? `android-apk.yml` também compila o relógio. O APK do relógio só vai para
   `/mnt/project-files/app-android/relogio/` (não para `ControleVentoinhas/`), e só quando o usuário pedir.
 - Nunca foi testado num Galaxy Watch real: ao mexer no bloco ou na complicação, mantenha o código defensivo.
