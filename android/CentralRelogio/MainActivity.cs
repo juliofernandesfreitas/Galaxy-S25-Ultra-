@@ -31,7 +31,7 @@ public class MainActivity : Activity
     bool _resumed, _busy, _heldWifi;
     int _gen, _tick, _applyGen, _powerTick;
     float _crown;
-    string? _err;
+    string? _err, _bootOs;
     Action? _onWifi;
 
     bool Ready => PcStore.Paired(this);
@@ -139,6 +139,8 @@ public class MainActivity : Activity
         _st.TimerPrev = _prefs.GetString("pt_prev", null);
         _st.TimerAt = _prefs.GetLong("pt_at", 0);
         _st.HasDirect = PcStore.HasDirect(this);
+        _st.Boot = BootSwitch.Load(this);
+        _st.Switching = BootSwitch.Pending(this);
     }
 
     void Redraw() { foreach (var p in _pages) p.Invalidate(); }
@@ -181,6 +183,12 @@ public class MainActivity : Activity
             }
             catch (UnauthorizedLinkException ex) { err = "unauth"; _err = ex.Message; }
             catch (Exception) { err = "off"; }
+            // Reiniciar no outro sistema: lê a rota de vez em quando e na hora em que o PC muda de sistema.
+            if (s != null && (_powerTick % 10 == 1 || !string.Equals(s.Os, _bootOs, StringComparison.Ordinal)))
+            {
+                _bootOs = s.Os;
+                await BootSwitch.RefreshAsync(this, link);
+            }
             _ui.Post(() =>
             {
                 if (gen != _gen) return;
@@ -200,6 +208,11 @@ public class MainActivity : Activity
                 PcStore.Save(this, s);
                 PcStore.NotifyViews(this);
                 _ = PcStore.RevertProfileIfDueAsync(this);
+                if (s != null)
+                {
+                    if (BootSwitch.ArrivedAt(this, s.Os) is { } where) { Flash($"{s.Name} voltou no {where}", Pal.Good, 6000); Buzz(); }
+                    else if (BootSwitch.CheckCanceled(this, s)) Flash("Reinício cancelado", Pal.Warn, 4000);
+                }
                 if (s != null)
                 {
                     if (!string.IsNullOrEmpty(s.Name)) _prefs.Edit()!.PutString("name", s.Name)!.Apply();
@@ -325,14 +338,19 @@ public class MainActivity : Activity
                 {
                     case "wake": await link.WakeAsync(); msg = "Pedido enviado"; break;
                     case "t15" or "t30" or "t60": await PcStore.ShutdownAsync(this, action); msg = $"Desliga em {(action == "t60" ? "1 h" : action[1..] + " min")}"; break;
-                    case "cancel": await PcStore.ShutdownAsync(this, "cancel"); msg = "Cancelado"; break;
+                    case "cancel": await PcStore.ShutdownAsync(this, "cancel"); BootSwitch.End(this); msg = "Cancelado"; break;
+                    case "bootswitch":
+                        var info = BootSwitch.Load(this);
+                        await BootSwitch.RequestAsync(this, link, info);
+                        msg = $"Reiniciando {_st.S.Name} no {BootSwitch.Show(info.Label)}…";
+                        break;
                     default:
                         await link.PostAsync("/api/power", new { action });
                         _prefs.Edit()!.PutLong("sd_seen", Java.Lang.JavaSystem.CurrentTimeMillis())!.Apply(); // desligar de propósito não gera o alerta de "fora de alcance"
                         msg = action switch { "shutdown" => "Desliga em 30 s", "restart" => "Reinicia em 30 s", _ => "PC suspenso" };
                         break;
                 }
-                _ui.Post(() => { Flash(msg, Pal.Good); Buzz(); Poll(++_gen); });
+                _ui.Post(() => { SyncState(); Flash(msg, Pal.Good, action == "bootswitch" ? 6000 : 3500); Buzz(); Poll(++_gen); });
             }
             catch (Exception ex) { _ui.Post(() => Flash("Não deu: " + Short(ex.Message), Pal.Bad, 5000)); }
         });
@@ -538,6 +556,9 @@ public class MainActivity : Activity
                 var r = await Task.Run(() => api.PairAsync(code.Text ?? "", "Galaxy Watch"));
                 _prefs.Edit()!.PutString("host", pc.Host)!.PutInt("port", pc.Port)!.PutString("token", r.Token)!
                     .PutString("name", string.IsNullOrEmpty(r.Name) ? pc.Name : r.Name)!.PutLong("notice_last", 0)!.Apply();
+                // Um token por sistema do PC (Windows e Debian têm pareamentos separados): o direto troca sozinho entre eles.
+                if (!string.IsNullOrEmpty(r.Id)) _prefs.Edit()!.PutString("pc_id", r.Id)!.PutString("tok_" + r.Id, r.Token)!.Apply();
+                else _prefs.Edit()!.Remove("pc_id")!.Apply();
                 // Guarda o endereço do PC no Tailscale: o que acabou de parear, ou o que o PC informa em /api/remote.
                 if (PcStore.DirectKind(pc.Host) == "tailscale") _prefs.Edit()!.PutString("host_ts", pc.Host)!.Apply();
                 else

@@ -122,6 +122,9 @@ sealed class HudState
     /// <summary>Perfil a que o relógio volta e quando (ms desde 1970); null/0 = sem volta marcada.</summary>
     public string? TimerPrev;
     public long TimerAt;
+    /// <summary>Reiniciar no outro sistema: o que o PC disse e o pedido em andamento (sistema e nome), se houver.</summary>
+    public BootInfo Boot = BootInfo.None;
+    public (string Target, string Label)? Switching;
     public string? Armed;
     public long ArmedUntil;
     public string? Msg;

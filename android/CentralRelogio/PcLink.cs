@@ -19,7 +19,12 @@ interface IPcLink
     Task WakeAsync();
 }
 
-sealed class UnauthorizedLinkException(string msg) : Exception(msg);
+sealed class UnauthorizedLinkException(string msg) : Exception(msg)
+{
+    /// <summary>Quem recusou o token (cabeçalhos X-CV-Id e X-CV-Os): o outro sistema do PC responde com outra identidade.</summary>
+    public string? ServerId { get; init; }
+    public string? ServerOs { get; init; }
+}
 
 /// <summary>
 /// Pelo celular: manda /cv/req ao WatchBridgeService do app do celular, que chama o PC com o pareamento dele e
@@ -124,7 +129,7 @@ sealed class PhoneLink : Java.Lang.Object, IPcLink, MessageClient.IOnMessageRece
 /// <summary>Direto pelo Wi‑Fi do relógio, com o pareamento por código do próprio relógio.</summary>
 sealed class DirectLink(Context ctx, string host, int port, string token) : IPcLink
 {
-    readonly ApiClient _api = new(host, port, token);
+    ApiClient _api = new(host, port, token);
 
     public string Name => PcStore.DirectKind(host) == "tailscale" ? "Tailscale" : "Wi‑Fi do relógio";
     public string Kind => PcStore.DirectKind(host);
@@ -133,9 +138,46 @@ sealed class DirectLink(Context ctx, string host, int port, string token) : IPcL
 
     async Task<JsonElement> Run(Func<CancellationToken, Task<JsonElement>> call)
     {
-        try { var r = await RunCore(call); Diag.Ok(Kind); return r; }
-        catch (UnauthorizedLinkException) { Diag.Fail(Kind, Name, "o PC recusou o token (401): pareie de novo"); throw; }
+        try { var r = await RunCore(call); Remember(); Diag.Ok(Kind); return r; }
+        catch (UnauthorizedLinkException ex) when (SwitchSystem(ex))
+        {
+            // Era o outro sistema do PC (Windows ↔ Debian): o relógio já tem o pareamento dele e tenta de novo com ele.
+            try { var r = await RunCore(call); Remember(); Diag.Ok(Kind); return r; }
+            catch (Exception ex2) { Diag.Fail(Kind, Name, ex2); throw; }
+        }
+        catch (UnauthorizedLinkException ex)
+        {
+            Diag.Fail(Kind, Name, "o PC recusou o token (401): pareie de novo");
+            var p = PcStore.P(ctx);
+            if (ex.ServerId != null && p.GetString("pc_id", null) is { } cur && cur != ex.ServerId)
+                throw new UnauthorizedLinkException($"O PC voltou em outro sistema ({(ex.ServerOs ?? "outro")}). Pareie o relógio com ele em Ajustes › Parear.") { ServerId = ex.ServerId, ServerOs = ex.ServerOs };
+            throw;
+        }
         catch (Exception ex) { Diag.Fail(Kind, Name, ex); throw; }
+    }
+
+    /// <summary>
+    /// Windows e Debian do mesmo PC têm identidade e pareamento próprios (X-CV-Id). O relógio guarda um token por identidade
+    /// (tok_ID): se o 401 veio de outro sistema que ele já conhece, troca o token e a identidade em uso.
+    /// </summary>
+    bool SwitchSystem(UnauthorizedLinkException ex)
+    {
+        if (ex.ServerId == null) return false;
+        var p = PcStore.P(ctx);
+        if (p.GetString("pc_id", null) == ex.ServerId) return false;
+        if (p.GetString("tok_" + ex.ServerId, null) is not { Length: > 0 } tok) return false;
+        p.Edit()!.PutString("token", tok)!.PutString("pc_id", ex.ServerId)!.Apply();
+        _api = new ApiClient(host, port, tok);
+        return true;
+    }
+
+    /// <summary>Primeiro sucesso de um pareamento antigo (sem identidade): guarda de quem é o token que valeu.</summary>
+    void Remember()
+    {
+        var id = _api.ServerId;
+        if (id == null) return;
+        var p = PcStore.P(ctx);
+        if (p.GetString("pc_id", null) == null) p.Edit()!.PutString("pc_id", id)!.PutString("tok_" + id, _api.Token)!.Apply();
     }
 
     async Task<JsonElement> RunCore(Func<CancellationToken, Task<JsonElement>> call)
@@ -149,7 +191,7 @@ sealed class DirectLink(Context ctx, string host, int port, string token) : IPcL
             PcStore.Channel = "wifi";
             return r;
         }
-        catch (ApiException ex) when (ex.Unauthorized) { throw new UnauthorizedLinkException("O PC não reconhece mais o relógio. Pareie de novo."); }
+        catch (ApiException ex) when (ex.Unauthorized) { throw new UnauthorizedLinkException("O PC não reconhece mais o relógio. Pareie de novo.") { ServerId = ex.ServerId, ServerOs = ex.ServerOs }; }
         finally { PcStore.ReleaseWifi(); }
     }
 
@@ -173,7 +215,7 @@ sealed class DirectLink(Context ctx, string host, int port, string token) : IPcL
                 PcStore.Channel = "tailscale";
                 return r;
             }
-            catch (ApiException ex) when (ex.Unauthorized) { throw new UnauthorizedLinkException("O PC não reconhece mais o relógio. Pareie de novo."); }
+            catch (ApiException ex) when (ex.Unauthorized) { throw new UnauthorizedLinkException("O PC não reconhece mais o relógio. Pareie de novo.") { ServerId = ex.ServerId, ServerOs = ex.ServerOs }; }
             catch (ApiException ex) when (vpn == null && ex.Status == null)
             {
                 throw new ApiException(null, ex.Message + " (o Android não enxerga o túnel VPN do Tailscale no relógio)") { Failure = ex.Failure };

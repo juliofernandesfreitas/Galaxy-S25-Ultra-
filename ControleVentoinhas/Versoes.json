@@ -471,6 +471,20 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.12.0",
+          "data": "2026-12-02",
+          "titulo": "Reiniciar no outro sistema",
+          "novo": [
+            "Tela Energia: botão Reiniciar no Linux (PC em Windows) ou Reiniciar no Windows (PC em Debian), com confirmação em 2 toques. O PC ainda avisa 30 s antes e dá para cancelar tocando no painel.",
+            "Depois de confirmar, a tela mostra Reiniciando FREITAS04 no Debian 13… e avisa com vibração quando o outro sistema voltar.",
+            "Sem UEFI ou efibootmgr, o botão fica apagado e mostra o motivo ao tocar. PC antigo (sem a rota) não mostra o botão.",
+            "Pareamento direto (Wi‑Fi e Tailscale) por sistema: o relógio guarda um token para o Windows e outro para o Debian e troca sozinho quando o PC volta no outro."
+          ],
+          "mudou": [
+            "A tela Energia ficou um pouco mais compacta para caber o botão novo. O celular não mudou: a ponte já repassa a rota."
+          ]
+        },
+        {
           "v": "1.11.0",
           "data": "2026-12-02",
           "titulo": "Perfis em cartões",

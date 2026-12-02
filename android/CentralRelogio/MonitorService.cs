@@ -107,8 +107,8 @@ public class MonitorService : Service
                 try
                 {
                     var (s, unauth) = await PcStore.RefreshAsync(this, 8000);
-                    if (unauth) { StopSelf(); return; }
-                    if (s != null) Check(s);
+                    if (unauth && !BootSwitch.Active(this)) { StopSelf(); return; }
+                    if (s != null) { BootSwitch.ArrivedAt(this, s.Os); Check(s); }
                     OfflineWatch(s != null);
                     await PcStore.RevertProfileIfDueAsync(this);
                 }
