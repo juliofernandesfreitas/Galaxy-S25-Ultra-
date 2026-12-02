@@ -11,11 +11,18 @@ public partial class MainForm
     /// <summary>Confere a troca automática e o desligamento agendado.</summary>
     readonly System.Windows.Forms.Timer _clockTimer = new() { Interval = 10_000 };
 
-    PowerControl IRemoteHost.Power => _power ??= new PowerControl(_cfg, () => _sessions.GameRunning);
+    PowerControl IRemoteHost.Power => _power ??= MakePower();
+
+    PowerControl MakePower()
+    {
+        var p = new PowerControl(_cfg, () => _sessions.GameRunning);
+        p.Notice += (title, text) => ShowBalloon(6000, title, text, ToolTipIcon.Warning, null);
+        return p;
+    }
 
     void InitPhoneMenu()
     {
-        _power ??= new PowerControl(_cfg, () => _sessions.GameRunning);
+        _power ??= MakePower();
         _sessions.GameChanged += RememberGame;
         _sessions.GameChanged += EvaluateAutoProfile;
         _clockTimer.Tick += (_, _) =>

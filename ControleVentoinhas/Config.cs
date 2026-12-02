@@ -304,6 +304,8 @@ public class AppConfig
     public UpdatePrefs Update { get; set; } = new();
     /// <summary>Troca automática de perfil (jogo aberto, noite).</summary>
     public AutoProfilePrefs AutoProfile { get; set; } = new();
+    /// <summary>Reiniciar no outro sistema (3.26): a entrada UEFI escolhida na mão.</summary>
+    public BootSwitchPrefs BootSwitch { get; set; } = new();
     /// <summary>Desligar sozinho num horário.</summary>
     public PowerPrefs Power { get; set; } = new();
     /// <summary>Clima lá fora e reforço das curvas nos dias quentes.</summary>
@@ -378,6 +380,8 @@ public class AppConfig
         DiskWarned ??= new();
         Update ??= new();
         AutoProfile ??= new();
+        BootSwitch ??= new();
+        if (!ControleVentoinhas.BootSwitch.ValidId(BootSwitch.Entry)) BootSwitch.Entry = null;
         AutoProfile.Games ??= new();
         AutoProfile.Seen ??= new();
         AutoProfile.Games.RemoveAll(g => g == null || string.IsNullOrWhiteSpace(g.Exe) || !Profiles.Any(p => p.Name == g.Profile));

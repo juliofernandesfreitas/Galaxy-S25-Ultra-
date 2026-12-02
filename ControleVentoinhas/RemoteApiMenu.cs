@@ -260,6 +260,8 @@ public sealed partial class RemoteServer
                     at = Iso(pw.PendingAt),
                     secondsLeft = pw.PendingAt is DateTime d ? Math.Max(0, (int)Math.Ceiling((d - DateTime.Now).TotalSeconds)) : 0,
                     reason = pw.PendingReason,
+                    target = pw.PendingTarget,              // "linux"/"windows" = reiniciar no outro sistema (3.26)
+                    targetLabel = pw.PendingTargetLabel,
                 },
                 schedule = new
                 {
