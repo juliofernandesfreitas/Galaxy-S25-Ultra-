@@ -588,6 +588,15 @@ O PC anota o que aconteceu de diferente: queda de FPS, engasgo e jogo parado (s�
 - `POST /api/timeline/settings` `{enabled?, measureFps?, keepDays?, hotCpu?, hotGpu?}` (`hotCpu`/`hotGpu` null = automático, segurança − 10 °C).
 - `GET /api/history` ganhou `events:[{id, kind, level, title, i, j}]`: posição do começo e do fim de cada evento nos `values` das séries (para marcar no gráfico).
 
+## Diagnóstico e assistente de montagem (PC 3.28.0)
+
+O PC faz o trabalho; o celular e a janela do Linux só pedem e mostram. Um diagnóstico e uma simulação por vez (o mesmo resultado aparece na janela do PC). Modelos em `ControleVentoinhas/DiagnosticoModel.cs`.
+
+- `GET /api/diagnostico` → `DiagState` `{busy, step, error, aiConfigured, aiName, report, previousScore, previousAt}`. `report` = `{at, score (0–100), summary, byAi, aiName, aiNote, seconds, os, items:[{level: critico|atencao|dica|ok, area, title, detail, action}], facts:[{area, label, value}]}`. O último resultado fica gravado (`diagnostico.json` na pasta da configuração).
+- `POST /api/diagnostico` (corpo vazio) → 202 + `DiagState`. 409 se já estiver rodando. Lê temperaturas (agora e última hora), ventoinhas, discos (SMART e espaço), RAM, gabinete, energia, linha do tempo e, fora da linha da interface, drivers e sistema (Windows: PowerShell/CIM; Linux: sysfs, dmidecode, systemctl). Se a IA estiver configurada, ela revisa a lista (os itens graves das regras nunca somem).
+- `GET /api/montagem` → `MountState` `{busy, progress (0–1), error, report}`. `report` = `{at, cpuW, gpuW, ambientC, tested, simulated, seconds, summary, slots, plans:[...]}`; `plans[0]` é a montagem de hoje (`current: true`), as outras são as sugestões (melhor no geral, mais fria, menos poeira). Cada plano: `{title, badge, current, fans:[{name, slot, slotName, side, pos, intake, filter, cfm, moved}], cpuAirC, gpuAirC, interiorC, exhaustC, pressurePa, unfilteredPct, throughCfm, noiseDb, cpuDeltaC, gpuDeltaC, score, steps, why}`.
+- `POST /api/montagem` (corpo vazio) → 202 + `MountState`; 409 se já estiver rodando. Leva de ~10 s (8 núcleos) a ~40 s.
+
 ## Saúde do resfriamento (PC 3.22.0)
 
 Desgaste das ventoinhas, teste "antes e depois", Silêncio (barulho medido pelo microfone do celular) e horas

@@ -61,7 +61,7 @@ public sealed class ChassisView : GraphicsView, IDrawable, IHudDrawable
     }
 
     /// <summary>Passa as leituras do PC para os dados do desenho (2D e 3D usam os mesmos).</summary>
-    internal static void Fill(ChassisData d, StatusDto s)
+    internal static void Fill(ChassisData d, StatusDto s, CaseSetup? caseOverride = null)
     {
         var hw = s.Hardware;
         d.CpuName = Shorten(hw?.Cpu) ?? "Processador";
@@ -78,7 +78,7 @@ public sealed class ChassisView : GraphicsView, IDrawable, IHudDrawable
         var disk = s.Disks.FirstOrDefault(x => x.Temp != null);
         d.SsdT = disk?.Temp;
         d.SsdName = disk?.Name ?? "";
-        d.Air = AirflowModel.Compute(s.Case ?? CaseSetup.Default(),
+        d.Air = AirflowModel.Compute(caseOverride ?? s.Case ?? CaseSetup.Default(),
             roles.Select(x => (x.f.Name, x.f.Rpm, x.role is "cpu" or "gpu")), d.CpuW, d.GpuW);
     }
 

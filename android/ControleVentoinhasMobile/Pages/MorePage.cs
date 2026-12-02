@@ -19,6 +19,8 @@ public sealed class MorePage : LivePage
         var grid = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 10, RowSpacing = 10 };
         var tiles = new (string Icon, string Title, string Sub, Color Color, string Route)[]
         {
+            ("🔍", "Diagnóstico", "Um toque: o que melhorar no PC", Ui.Teal, "diagnostico"),
+            ("✣", "Montagem", "Onde pôr cada ventoinha", Ui.Good, "montagem"),
             ("📈", "Gráficos", "Temperaturas e rotação ao vivo", Ui.Blue, "graficos"),
             ("⏱", "Linha do tempo", "Quedas de FPS, calor e travamentos", Ui.Yellow, "linha"),
             ("♥", "Saúde", "Barulho, antes e depois, desgaste", Ui.Danger, "saude"),

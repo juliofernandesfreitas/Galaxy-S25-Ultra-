@@ -28,6 +28,7 @@ public partial class MainForm : Form, IRemoteHost
     readonly NiceCombo _profile = new();
     readonly NiceButton _pause = new("Pausar", NiceButton.Kind.Secondary, Icon2.Pause);
     readonly NiceButton _ai = new("Assistente IA", NiceButton.Kind.Primary, Icon2.Spark);
+    readonly NiceButton _diag = new("Diagnóstico", NiceButton.Kind.Secondary, Icon2.Search);
 
     // Barra de cima (tema CyberHUD)
     readonly Panel _top = new() { Dock = DockStyle.Top, Height = 64 };
@@ -112,7 +113,7 @@ public partial class MainForm : Form, IRemoteHost
 
         BuildLayout();
         BuildFansPage();
-        _gabPage = new GabinetePage(_cfg, _hw, () => _saver.Request());
+        _gabPage = new GabinetePage(_cfg, _hw, _history, () => _saver.Request());
         AddPage("Gabinete", _gabPage);
         BuildChartsPage();
         _timelinePage = new TimelinePage(_cfg, _timeline, () => _saver.Request());
@@ -332,20 +333,23 @@ public partial class MainForm : Form, IRemoteHost
 
         _ai.Height = 34; _ai.Radius = 9; _ai.Margin = new Padding(0);
         _pause.Height = 34; _pause.Margin = new Padding(0);
+        _diag.Height = 34; _diag.Radius = 9; _diag.Margin = new Padding(0);
         _status.Margin = new Padding(0);
-        _top.Controls.AddRange(new Control[] { _status, profBox, _pause, _ai });
+        _top.Controls.AddRange(new Control[] { _status, profBox, _pause, _diag, _ai });
         var tip = new ToolTip();
         tip.SetToolTip(add, "Novo perfil (cópia do atual)");
         tip.SetToolTip(ren, "Renomear perfil");
         tip.SetToolTip(del, "Excluir perfil");
         tip.SetToolTip(_pause, "Devolve todas as ventoinhas para a BIOS temporariamente");
         tip.SetToolTip(_ai, "Diga o que vai fazer (jogar, renderizar, dormir…) e a IA monta um perfil para você");
+        tip.SetToolTip(_diag, "Diagnóstico com um toque: temperaturas, discos, RAM, drivers e sistema, com a lista do que melhorar");
 
         void LayoutTop()
         {
             int w = _top.ClientSize.Width;
             _ai.Location = new Point(w - 16 - _ai.Width, 15);
-            _pause.Location = new Point(_ai.Left - 8 - _pause.Width, 15);
+            _diag.Location = new Point(_ai.Left - 8 - _diag.Width, 15);
+            _pause.Location = new Point(_diag.Left - 8 - _pause.Width, 15);
             _status.Visible = true;
             _status.Location = new Point(62 + BrandWidth + 10, 20);
             cap.Visible = true;
@@ -366,6 +370,7 @@ public partial class MainForm : Form, IRemoteHost
         _status.Resize += (_, _) => LayoutTop();
         _pause.Resize += (_, _) => LayoutTop();
         _ai.Resize += (_, _) => LayoutTop();
+        _diag.Resize += (_, _) => LayoutTop();
 
         // ----- Barra de abas embaixo -----
         var dock = new Panel { Dock = DockStyle.Bottom, Height = 88, BackColor = Theme.Back };
@@ -432,6 +437,7 @@ public partial class MainForm : Form, IRemoteHost
         };
         _pause.Click += (_, _) => SetPaused(!_paused);
         _ai.Click += (_, _) => OpenAssistant();
+        _diag.Click += (_, _) => OpenDiagnostics();
     }
 
     void SetPaused(bool paused)
@@ -593,6 +599,13 @@ public partial class MainForm : Form, IRemoteHost
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Result == null) return;
         ActivateProfile(dlg.Result);
         ShowPage("Ventoinhas");
+    }
+
+    void OpenDiagnostics()
+    {
+        using var dlg = new DiagnosticoForm(_cfg, () => PcDiagnostics.Collect(_cfg, _hw, _history, _energy.HasReading ? _energy : null, _timeline,
+            SystemInfo.RamLoad(), SystemInfo.TotalRamGb()));
+        dlg.ShowDialog(this);
     }
 
     void ActivateProfile(Profile prof)

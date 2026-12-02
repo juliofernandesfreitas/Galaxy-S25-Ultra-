@@ -37,6 +37,14 @@ public sealed class PaginaGabinete : Pagina
     readonly TextBlock _infoTitulo = Hud.Head("Diagnóstico do gabinete", 14);
     readonly TextBlock _info = Hud.T("", 12.5, Hud.Text, wrap: true);
     readonly Grid _grid = new();
+    // Assistente de montagem (o serviço simula; aqui só mostra)
+    readonly Button _montGo = Hud.Btn("Achar a melhor montagem", Icone.Tipo.Varinha, primary: true);
+    readonly TextBlock _montText = Hud.T("Testa cada ventoinha em cada lugar do gabinete e nos dois sentidos, na simulação dos fluidos, e mostra as melhores.", 11.5, Hud.SubText, wrap: true);
+    readonly StackPanel _montLista = new() { Spacing = 8 };
+    readonly List<ItemCenario> _montItens = new();
+    readonly DispatcherTimer _montPoll;
+    DateTime? _montVisto;
+    MountPlan? _plano;
     readonly Control _esq, _meio, _dir;
 
     static readonly (string title, string sub, string badge)[] Cenarios =
@@ -93,7 +101,11 @@ public sealed class PaginaGabinete : Pagina
                 Recalcular();
             };
         var loadCard = new Cartao(Hud.Col(8, Hud.CardTitle("Carga térmica do PC", "Watts do processador e da placa de vídeo", Hud.Orange), aoRow, _cpuWText, _cpuW, _gpuWText, _gpuW), Hud.Orange);
-        _esq = Hud.Col(14, cenCard, fanCard, loadCard);
+        _montGo.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var montCard = new Cartao(Hud.Col(10, Hud.CardTitle("Assistente de montagem", "Onde cada ventoinha fica melhor", Hud.Lime), _montGo, _montText, _montLista), Hud.Lime);
+        _montGo.Click += (_, _) => _ = Montagem(true);
+        _montPoll = new DispatcherTimer(TimeSpan.FromSeconds(0.5), DispatcherPriority.Background, (_, _) => _ = Montagem(false));
+        _esq = Hud.Col(14, cenCard, montCard, fanCard, loadCard);
 
         // ----- Meio: o gabinete -----
         foreach (var (layer, name, _) in ChassisScene3D.LayerInfo)
@@ -256,6 +268,7 @@ public sealed class PaginaGabinete : Pagina
                 _sync = false;
                 MontarFans();
                 Cenario(_cenario < 3 ? _cenario : 0);
+                _ = Montagem(false);
             });
         });
     }
@@ -294,6 +307,69 @@ public sealed class PaginaGabinete : Pagina
     {
         _cenario = i;
         for (int k = 0; k < _cenarios.Count; k++) _cenarios[k].Selecionado = k == i;
+        if (i != 3) { _plano = null; foreach (var m in _montItens) m.Selecionado = false; }
+    }
+
+    // ================= Assistente de montagem =================
+
+    async Task Montagem(bool comecar)
+    {
+        MountState? st = null;
+        if (comecar)
+        {
+            if (!await Acao.Rodar(async api => st = await api.PostAsync<MountState>("/api/montagem", new { }), "A simulação não começou")) return;
+        }
+        else st = await Acao.Pegar(api => api.GetAsync<MountState>("/api/montagem"), silencioso: true);
+        if (st == null) return;
+        MostrarMontagem(st);
+        if (st.Busy) _montPoll.Start(); else _montPoll.Stop();
+    }
+
+    // Para as fotos de prévia
+    public bool MontagemPronta { get; private set; }
+    public Task ComecarMontagem() => Montagem(true);
+    public void MostrarMelhor() { if (_montItens.Count > 0 && _ultimo?.Report is { Plans.Count: > 1 } r) AplicarPlano(r.Plans[1], _montItens[0]); }
+    MountState? _ultimo;
+
+    void MostrarMontagem(MountState st)
+    {
+        _ultimo = st;
+        MontagemPronta = !st.Busy && st.Report != null;
+        _montGo.IsEnabled = !st.Busy;
+        ((StackPanel)_montGo.Content!).Children.OfType<TextBlock>().Last().Text =
+            st.Busy ? $"Simulando… {st.Progress * 100:0}%" : st.Report == null ? "Achar a melhor montagem" : "Simular de novo";
+        var r = st.Report;
+        _montText.Foreground = Hud.B(st.Error != null ? Hud.Danger : Hud.SubText);
+        if (st.Error != null) _montText.Text = st.Error;
+        else if (r != null)
+            _montText.Text = r.Summary + $"  ({r.Tested} montagens testadas, {r.Simulated} na simulação dos fluidos, com {r.CpuW:0} W no processador e {r.GpuW:0} W na placa de vídeo.)";
+        else if (st.Busy) _montText.Text = "Testando cada ventoinha em cada lugar (frente, topo e traseira) e nos dois sentidos, com o ar de um jogo.";
+        if (r == null || r.At == _montVisto) return;
+        _montVisto = r.At;
+        _montItens.Clear();
+        _montLista.Children.Clear();
+        for (int i = 1; i < r.Plans.Count; i++)
+        {
+            var plano = r.Plans[i];
+            var cor = i == 1 ? Hud.Lime : i == 2 ? Hud.Teal : Hud.Sky;
+            var it = new ItemCenario(plano.Title, plano.Steps.Count > 0 ? plano.Steps[0] : plano.Why, plano.Badge, cor);
+            it.Clicado += () => AplicarPlano(plano, it);
+            _montItens.Add(it);
+            _montLista.Children.Add(it);
+        }
+    }
+
+    void AplicarPlano(MountPlan plano, ItemCenario item)
+    {
+        _sim = plano.ToSetup(_base);
+        _rpm = new float?[_sim.Fans.Count];
+        _sync = true; _ao.IsChecked = true; _sync = false;
+        MarcarCenario(3);
+        _plano = plano;
+        foreach (var m in _montItens) m.Selecionado = ReferenceEquals(m, item);
+        _sel = "montagem";
+        Recalcular();
+        Info();
     }
 
     void Cenario(int i)
@@ -397,6 +473,20 @@ public sealed class PaginaGabinete : Pagina
         if (_sel == null || a == null)
         {
             text = "Clique no processador, na placa de vídeo, no SSD, na fonte, em qualquer ventoinha ou no filtro para ver os dados.\n\n" + (a?.Tip ?? "");
+        }
+        else if (_sel == "montagem" && _plano is MountPlan pl)
+        {
+            title = pl.Title;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine(pl.Why).AppendLine();
+            if (pl.Steps.Count == 0) sb.AppendLine("Nada a mudar.");
+            int n = 0;
+            foreach (var st in pl.Steps) sb.AppendLine(st.StartsWith("Dica") ? "\n" + st : $"{++n}. {st}");
+            sb.AppendLine();
+            sb.AppendLine($"Ar no processador: {F(pl.CpuAirC, "0.0")} °C ({F(pl.CpuDeltaC, "+0.0;−0.0;0.0")})");
+            sb.AppendLine($"Ar na placa de vídeo: {F(pl.GpuAirC, "0.0")} °C ({F(pl.GpuDeltaC, "+0.0;−0.0;0.0")})");
+            sb.AppendLine($"Pressão: {F(pl.PressurePa, "+0.0;−0.0;0.0")} Pa · {F(pl.UnfilteredPct, "0")}% sem filtro");
+            text = sb.ToString();
         }
         else if (_sel.StartsWith("fan:") && int.TryParse(_sel[4..], out int i) && i < a.Fans.Count)
         {

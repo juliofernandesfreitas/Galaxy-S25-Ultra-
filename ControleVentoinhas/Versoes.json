@@ -7,6 +7,13 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.28.0", "data": "2026-12-02", "titulo": "Diagnóstico com um toque e assistente de montagem",
+          "novo": [
+            "Diagnóstico com um toque (botão na barra de cima, no Windows e no Linux): nota de 0 a 100 e a lista do que melhorar, olhando temperaturas, ventoinhas, discos, memória RAM, drivers e sistema. Se a IA (Gemini) estiver configurada, ela revisa a lista; sem ela, valem as regras do programa.",
+            "Assistente de montagem (aba Gabinete): testa cada ventoinha em cada lugar do gabinete Hayom e nos dois sentidos, com a simulação do ar, e mostra as melhores montagens (melhor no geral, mais fria, menos poeira) com o passo a passo. Clicar numa mostra o resultado no gabinete 3D."
+          ]
+        },
+        {
           "v": "3.27.1", "data": "2026-12-02", "titulo": "Aba Versões do Windows",
           "corrigido": [
             "A aba Versões do programa no Windows ficava sem o histórico (\"Não consegui ler o histórico\"): a lista não ia dentro do programa. Agora vai, e continua se atualizando pela internet."
@@ -301,6 +308,13 @@
       "nome": "Aplicativo",
       "sub": "Central do PC no celular",
       "versoes": [
+        {
+          "v": "2.31.0", "data": "2026-12-02", "titulo": "Diagnóstico e assistente de montagem",
+          "novo": [
+            "Mais › Diagnóstico: um toque e o PC dá a nota do PC e a lista do que melhorar (temperaturas, ventoinhas, discos, RAM, drivers e sistema).",
+            "Mais › Montagem (e botão no Gabinete): o PC testa cada ventoinha em cada lugar do gabinete e nos dois sentidos e mostra as melhores montagens no gabinete 3D, com o passo a passo."
+          ]
+        },
         {
           "v": "2.30.0", "data": "2026-12-02", "titulo": "Relatórios de erro do relógio",
           "novo": [
