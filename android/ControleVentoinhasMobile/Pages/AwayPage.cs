@@ -19,6 +19,11 @@ public sealed class AwayPage : LivePage
     readonly Button _open = Solid("Abrir o Tailscale", Ui.Teal);
     readonly Label _allowHint = Ui.Sub("", 13);
     bool _sync;
+    readonly Label _tsSummary = Ui.Bold("", 16);
+    readonly Label _tsDetail = Ui.Sub("", 13);
+    readonly Button _tsLogin = Solid("Entrar no Tailscale do PC", Ui.Warn);
+    readonly Button _tsCheck = Ui.Outline("Conferir agora");
+    string? _tsAuthUrl;
 
     public AwayPage() : base("Fora de casa", "Menu")
     {
@@ -50,6 +55,26 @@ public sealed class AwayPage : LivePage
                 RowOf("Também fora de casa", _allowHint, _allow),
             },
         }, 14, Ui.Good));
+
+        // ----- Tailscale visto pelo PC (3.27+) -----
+        Body.Add(Ui.Section("Conferência feita pelo PC", Ui.Teal));
+        _tsLogin.Margin = new Thickness(0, 10, 0, 0);
+        _tsLogin.IsVisible = false;
+        _tsLogin.Clicked += async (_, _) =>
+        {
+            if (_tsAuthUrl is { Length: > 0 } u) try { await Launcher.Default.OpenAsync(u); } catch { }
+        };
+        _tsCheck.Margin = new Thickness(0, 8, 0, 0);
+        _tsCheck.Clicked += async (_, _) => await LoadTailscaleAsync(fresh: true);
+        Body.Add(Ui.Card(new VerticalStackLayout
+        {
+            Spacing = 4,
+            Children =
+            {
+                Ui.Caption("Tailscale no Windows ou no Debian que está ligado"), _tsSummary, _tsDetail, _tsLogin, _tsCheck,
+                Ui.Sub("Cada sistema do PC (Windows e Debian) é um aparelho à parte no Tailscale, com o seu próprio endereço 100.x. Confira nos dois.", 12),
+            },
+        }, 14, Ui.Teal));
 
         // ----- Como fazer -----
         Body.Add(Ui.Section("Como deixar pronto (uma vez só)", Ui.Yellow));
@@ -94,8 +119,38 @@ public sealed class AwayPage : LivePage
 
     protected override async Task PollAsync()
     {
-        if (++_polls % 3 == 1) await LiveService.Instance.RefreshAwayAsync();   // pergunta ao PC a cada ~15 s
+        if (++_polls % 3 == 1)
+        {
+            await LiveService.Instance.RefreshAwayAsync();   // pergunta ao PC a cada ~15 s
+            await LoadTailscaleAsync(fresh: false);
+        }
         Show();
+    }
+
+    async Task LoadTailscaleAsync(bool fresh)
+    {
+        if (Api is not { } api) { _tsSummary.Text = "Sem conexão com o PC."; return; }
+        if (fresh) _tsCheck.IsEnabled = false;
+        try
+        {
+            var t = await api.GetAsync<TailscaleDiagDto>(fresh ? "/api/tailscale?fresh=1" : "/api/tailscale");
+            _tsSummary.Text = t.Summary ?? (t.Ok ? "Tailscale conectado." : "Tailscale com problema.");
+            _tsSummary.TextColor = t.Level switch { 0 => Ui.Good, 1 => Ui.Warn, _ => Ui.Danger };
+            _tsDetail.Text = string.Join(" · ", new[]
+            {
+                t.Os, t.State, t.Ip, t.Reachable ? "o celular chega por aqui" : "o celular ainda não chega por aqui",
+            }.Where(x => !string.IsNullOrEmpty(x)));
+            _tsAuthUrl = t.AuthUrl;
+            _tsLogin.IsVisible = !string.IsNullOrEmpty(t.AuthUrl);
+        }
+        catch (ApiException e) when (e.Status is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed)
+        {
+            _tsSummary.Text = "Esta conferência precisa do programa do PC atualizado (Central do PC 3.27 ou mais nova).";
+            _tsSummary.TextColor = Ui.SubText;
+        }
+        catch (ApiException e) when (e.Status == System.Net.HttpStatusCode.Forbidden) { _tsSummary.Text = "Acesso de visita não vê o Tailscale do PC."; }
+        catch (Exception) { }
+        finally { _tsCheck.IsEnabled = true; }
     }
 
     int _polls;

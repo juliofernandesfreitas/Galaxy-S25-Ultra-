@@ -15,6 +15,7 @@ public sealed class ApiException(HttpStatusCode? status, string message) : Excep
     /// <summary>Identidade do sistema que respondeu (cabeçalho X-CV-Id, programa 3.10+). No 401 mostra se é o outro sistema do PC.</summary>
     public string? ServerId { get; init; }
     public string? ServerOs { get; init; }
+    public string? ServerPcId { get; init; }
     /// <summary>Falha de rede: o PC não respondeu nada.</summary>
     public NetFailure Failure { get; init; }
     public bool Offline => Failure != NetFailure.None;
@@ -39,6 +40,8 @@ public sealed class ApiClient
     /// <summary>Identidade do sistema que aceitou o token na última resposta (cabeçalho X-CV-Id; null em PC antigo).</summary>
     public string? ServerId { get; private set; }
     public string? ServerOs { get; private set; }
+    /// <summary>Identidade do PC físico (cabeçalho X-CV-Pc, programa 3.27+).</summary>
+    public string? ServerPcId { get; private set; }
 
     /// <summary>O PC aceitou o token por outro caminho (WebSocket): guarda quem ele é.</summary>
     public void Accepted(string? id, string? os)
@@ -178,15 +181,16 @@ public sealed class ApiClient
 
         using (res)
         {
-            string? id = Header(res, "X-CV-Id"), os = Header(res, "X-CV-Os");
+            string? id = Header(res, "X-CV-Id"), os = Header(res, "X-CV-Os"), pcId = Header(res, "X-CV-Pc");
             string text = await res.Content.ReadAsStringAsync(ct);
             if (!res.IsSuccessStatusCode)
-                throw new ApiException(res.StatusCode, ErrorMessage(res.StatusCode, text)) { ServerId = id, ServerOs = os };
+                throw new ApiException(res.StatusCode, ErrorMessage(res.StatusCode, text)) { ServerId = id, ServerOs = os, ServerPcId = pcId };
             // Só vale como "dono do token" se a rota exigiu o token (info e pareamento são abertas)
             if (id != null && !string.IsNullOrEmpty(Token) && path is not ("/api/info" or "/api/pair"))
             {
                 ServerId = id;
                 ServerOs = os;
+                if (pcId != null) ServerPcId = pcId;
             }
             if (typeof(T) == typeof(Empty)) return (T)(object)new Empty();
             try

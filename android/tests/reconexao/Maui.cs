@@ -78,5 +78,12 @@ namespace ControleVentoinhasMobile.Services
     public static class WidgetBridge { public static void OnStatus(StatusDto s) { } public static (StatusDto? Status, DateTime When) Load() => (null, default); }
     public static class ProfileShortcuts { public static void OnStatus(StatusDto s) { } }
     public static class PerfHistory { public static void Add(StatusDto s) { } }
-    public static class AlertMonitor { public static void OnStatus(StatusDto s) { } public static void OnState(LinkState st) { } }
+    public static class AlertMonitor
+    {
+        public static readonly List<string> Notices = new();
+        public static void OnStatus(StatusDto s) { }
+        public static void OnState(LinkState st) { }
+        public static void Notify(int level, string title, string detail, string kind = "pc") { lock (Notices) Notices.Add(title); }
+    }
+    public static class ConfigBackup { public static void OnStatus(StatusDto s) { } }
 }

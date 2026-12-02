@@ -28,6 +28,7 @@ jobs:
           (dotnet run --no-build --project mock &)
           (dotnet run --no-build --project mock -- --antigo &) ; sleep 6
           dotnet run --project client
+          dotnet run --project fila
       - name: Compilar o app do relógio
         working-directory: android/CentralRelogio
         run: dotnet build -c Debug

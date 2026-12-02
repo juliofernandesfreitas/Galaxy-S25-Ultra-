@@ -240,5 +240,19 @@ try
 catch (Exception e) { Console.WriteLine("info  GitHub de verdade inacessível: " + e.Message); }
 Check(CloudRelease.RawInfoUrl.StartsWith("https://raw.githubusercontent.com/") && CloudRelease.FileUrl("2.2.0", CloudRelease.ApkAsset).EndsWith("/releases/download/celular-v2.2.0/CentralDoPC.apk"), "nuvem: caminho sem a API (quando o GitHub dá 403)");
 
+// Pacote 3.27: pcId, Tailscale, visitas, sem aviso de 30 s
+var st327 = System.Text.Json.JsonSerializer.Deserialize<StatusDto>("""{"name":"FREITAS04","pcId":"pc0123456789abcd","os":"linux","activeProfile":"Silencioso"}""", Json.Options)!;
+Check(st327.PcId == "pc0123456789abcd" && st327.Os == "linux", "3.27: status traz pcId e os");
+var ts = System.Text.Json.JsonSerializer.Deserialize<TailscaleDiagDto>("""{"installed":true,"daemonRunning":true,"authenticated":false,"state":"NeedsLogin","level":1,"summary":"Entre no Tailscale.","authUrl":"https://login.tailscale.com/a/1","reachable":false,"os":"Linux"}""", Json.Options)!;
+Check(ts.State == "NeedsLogin" && ts.Level == 1 && ts.AuthUrl != null && !ts.Reachable && ts.DaemonRunning, "3.27: /api/tailscale");
+var gl = System.Text.Json.JsonSerializer.Deserialize<GuestListDto>("""{"guests":[{"id":"g1","name":"Visita Ana","expiresAt":"2026-12-02T12:00:00","secondsLeft":3600,"online":true}]}""", Json.Options)!;
+Check(gl.Guests.Count == 1 && gl.Guests[0].SecondsLeft == 3600 && gl.Guests[0].Online && gl.Guests[0].Token == null, "3.27: lista de visitas (sem token)");
+var gc = System.Text.Json.JsonSerializer.Deserialize<GuestDto>("""{"id":"g1","name":"Ana","token":"abc","hours":4,"link":"cventoinhas://guest?x"}""", Json.Options)!;
+Check(gc.Token == "abc" && gc.Hours == 4 && gc.Link!.StartsWith("cventoinhas://guest"), "3.27: criação de visita traz token e link");
+var pw327 = System.Text.Json.JsonSerializer.Deserialize<PowerDto>("""{"schedule":{"skipTimer":true}}""", Json.Options)!;
+Check(pw327.Schedule?.SkipTimer == true, "3.27: schedule.skipTimer");
+var pr327 = System.Text.Json.JsonSerializer.Deserialize<PairResult>("""{"token":"t","name":"PC","id":"i","os":"Linux","pcId":"pc0123456789abcd"}""", Json.Options)!;
+Check(pr327.PcId == "pc0123456789abcd", "3.27: pareamento traz pcId");
+
 Console.WriteLine(failures == 0 ? "TUDO OK" : $"{failures} FALHA(S)");
 return failures;
