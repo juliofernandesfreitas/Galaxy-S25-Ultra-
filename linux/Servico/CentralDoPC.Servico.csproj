@@ -82,6 +82,8 @@
     <Compile Include="../../ControleVentoinhas/RemoteApiBoot.cs" Link="Comum/RemoteApiBoot.cs" />
     <Compile Include="../../ControleVentoinhas/BootSwitch.cs" Link="Comum/BootSwitch.cs" />
     <Compile Include="../../ControleVentoinhas/PcIdentity.cs" Link="Comum/PcIdentity.cs" />
+    <Compile Include="../../ControleVentoinhas/TailscaleDiag.cs" Link="Comum/TailscaleDiag.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiTailscale.cs" Link="Comum/RemoteApiTailscale.cs" />
     <Compile Include="../../ControleVentoinhas/PcNotices.cs" Link="Comum/PcNotices.cs" />
   </ItemGroup>
 

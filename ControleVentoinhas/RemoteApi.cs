@@ -296,6 +296,7 @@ public sealed partial class RemoteServer
         MapDevicesApi(app);
         // ---------- Reiniciar no outro sistema (3.26) ----------
         MapBootApi(app);
+        MapTailscaleApi(app);
     }
 
     // ================= JSON: leitura do corpo =================

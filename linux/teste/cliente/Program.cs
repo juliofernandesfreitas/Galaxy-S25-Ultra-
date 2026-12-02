@@ -287,6 +287,44 @@ if (efi != null)
     File.Delete(Path.Combine(efi, "bootnext"));
 }
 
+// ---------- Diagnóstico do Tailscale (3.27) ----------
+{
+    string ts = Environment.GetEnvironmentVariable("CENTRALDOPC_TS_STATE") ?? "";
+    // Função pura, com os textos que o `tailscale status --json` devolve
+    string okJson = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "../../../../tailscale-ok.json"));
+    var rOk = ControleVentoinhas.TailscaleDiag.Parse(0, okJson, "");
+    Check(rOk is { Ok: true, DaemonRunning: true, Authenticated: true, Ip: "100.101.102.103", Ipv6: "fd7a:115c:a1e0::1", HostName: "fernandes", PeersOnline: 2, PeersTotal: 3 }
+          && rOk.DnsName == "fernandes.tail1234.ts.net" && rOk.Version == "1.78.1" && rOk.Summary.Contains("100.101.102.103"), "tailscale: Running com IP, nome e aparelhos online");
+    var rLogin = ControleVentoinhas.TailscaleDiag.Parse(0, "{\"BackendState\":\"NeedsLogin\",\"HaveNodeKey\":false,\"AuthURL\":\"https://login.tailscale.com/a/x\"}", "");
+    Check(rLogin is { Level: 2, Authenticated: false, DaemonRunning: true, State: "NeedsLogin" } && rLogin.AuthUrl != null && rLogin.Summary.Contains("login"), "tailscale: sem login (com o endereço para entrar)");
+    var rStop = ControleVentoinhas.TailscaleDiag.Parse(0, "{\"BackendState\":\"Stopped\",\"HaveNodeKey\":true}", "");
+    Check(rStop is { Level: 2, Authenticated: true, State: "Stopped" }, "tailscale: desligado mas com a chave guardada");
+    var rDaemon = ControleVentoinhas.TailscaleDiag.Parse(1, "", "failed to connect to local tailscaled; it doesn't appear to be running");
+    Check(rDaemon is { Installed: true, DaemonRunning: false, Level: 2, State: "DaemonStopped" } && rDaemon.Summary.Contains("tailscaled"), "tailscale: serviço parado (tailscaled)");
+    var rNone = ControleVentoinhas.TailscaleDiag.Parse(-2, "", "");
+    Check(rNone is { Installed: false, Level: 2 } && rNone.Summary.Contains("não está instalado"), "tailscale: não instalado");
+    var rBad = ControleVentoinhas.TailscaleDiag.Parse(0, "isto não é json", "");
+    Check(rBad.Level == 1 && !rBad.Ok, "tailscale: resposta que não entendo vira aviso, nunca exceção");
+    Check(ControleVentoinhas.TailscaleDiag.Parse(0, okJson.Replace("\"Health\":[]", "\"Health\":[\"DERP fora do ar\"]"), "") is { Level: 1 } rh && rh.Summary.Contains("DERP"), "tailscale: Running com aviso de saúde vira atenção");
+
+    if (ts.Length > 0)
+    {
+        async Task<JsonElement> Ts(string caso)
+        {
+            File.WriteAllText(Path.Combine(ts, "caso"), caso);
+            return await phone.GetAsync<JsonElement>("/api/tailscale?fresh=1");
+        }
+        var a1 = await Ts("ok");
+        Check(a1.GetProperty("ok").GetBoolean() && a1.GetProperty("ip").GetString() == "100.101.102.103" && a1.GetProperty("authenticated").GetBoolean()
+              && a1.GetProperty("daemonRunning").GetBoolean() && a1.GetProperty("os").GetString() == "Linux", "tailscale: GET /api/tailscale com o Tailscale ligado");
+        var a2 = await Ts("daemon");
+        Check(!a2.GetProperty("daemonRunning").GetBoolean() && a2.GetProperty("level").GetInt32() == 2 && a2.GetProperty("reachable").GetBoolean() == false, "tailscale: GET /api/tailscale com o serviço parado");
+        var a3 = await Ts("login");
+        Check(!a3.GetProperty("authenticated").GetBoolean() && a3.GetProperty("authUrl").GetString()!.StartsWith("https://login.tailscale.com"), "tailscale: GET /api/tailscale sem login traz o endereço de entrada");
+        File.WriteAllText(Path.Combine(ts, "caso"), "ok");
+    }
+}
+
 // ---------- Luzes RGB (OpenRGB) ----------
 var rgb = await phone.GetAsync<RgbStateDto>("/api/rgb");
 Check(rgb.Effects.Count == 6 && rgb.Presets.Count >= 8 && rgb.TempSources.Count == 3 && !rgb.Effects.Any(e => e.Name.Contains("Arco")), "celular: RGB (efeitos, cores prontas)");
