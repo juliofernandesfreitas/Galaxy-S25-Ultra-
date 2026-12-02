@@ -382,7 +382,7 @@ Para ativar um perfil continua `POST /api/profile {"name":"..."}`.
 |---|---|---|
 | `GET /api/power` | | o estado (abaixo) |
 | `POST /api/power` | `{"action":"sleep"}` (`sleep`, `lock`, `restart`, `shutdown`, `cancel`) | `202` com o estado |
-| `POST /api/power/schedule` | `{"shutdownAt":"01:00","skipIfGame":true,"afterIdleNetwork":false}` | o estado. Campos opcionais; `shutdownAt:null` desliga o horário |
+| `POST /api/power/schedule` | `{"shutdownAt":"01:00","skipIfGame":true,"afterIdleNetwork":false,"skipTimer":false}` | o estado. Campos opcionais; `shutdownAt:null` desliga o horário; `skipTimer` (3.27) tira o aviso de 30 s dos comandos |
 
 ```json
 {
@@ -390,7 +390,7 @@ Para ativar um perfil continua `POST /api/profile {"name":"..."}`.
   "mac": "A8:A1:59:3C:0F:22", "broadcast": "192.168.0.255", "wired": true, "adapter": "Realtek Gaming 2.5GbE",
   "gameRunning": false,
   "pending": { "action": "shutdown", "at": "2026-11-29T23:10:30", "secondsLeft": 24, "reason": "Pedido pelo celular." },
-  "schedule": { "shutdownAt": "01:00", "skipIfGame": true, "afterIdleNetwork": false },
+  "schedule": { "shutdownAt": "01:00", "skipIfGame": true, "afterIdleNetwork": false, "skipTimer": false },
   "network": null
 }
 ```
@@ -401,6 +401,11 @@ Para ativar um perfil continua `POST /api/profile {"name":"..."}`.
   com trabalho não salvo (o Windows pode pedir para salvar).
 - `mac`/`broadcast`: a placa de rede que tem o IP por onde o celular falou com o PC (para o Wake-on-LAN do celular).
   `wired` diz se é cabo; pelo Wi-Fi o Wake-on-LAN normalmente não funciona. Qualquer um pode vir `null`.
+- `skipTimer` (3.27, padrão `false`): **"Executar ações de energia sem o aviso de 30 s"**. Ligado, `restart`, `shutdown` e `POST /api/bootswitch`
+  rodam logo depois da confirmação do aparelho: o PC espera só **2 s** (para a resposta HTTP chegar antes de a rede cair) e `pending`
+  aparece com `secondsLeft` ≤ 2; `cancel` ainda cancela nesses 2 s. Vale só para os comandos (celular, relógio e janela do PC): o desligamento
+  agendado, o timer e o fim do download continuam com o aviso de 30 s. Quem lê o `schedule.skipTimer` deve esconder o "cancele em 30 s" e pedir
+  a confirmação no próprio aparelho (2 etapas ou 3 s). A configuração é única do PC (celular e relógio leem e mudam pela mesma rota).
 - `shutdownAt`: desliga todo dia nesse horário (com o mesmo aviso de 30 s). `skipIfGame`: não desliga sozinho
   com um jogo aberto (vale para o horário e para o fim do download).
 - `afterIdleNetwork`: desliga quando a internet ficar parada (menos de 150 KB/s recebidos) por 10 minutos seguidos.
@@ -669,3 +674,68 @@ Windows <-> Debian pelo `BootNext` do UEFI, só para a próxima inicialização 
 ```
   O `.deb` recomenda o pacote `efibootmgr`; sem ele (ou fora do modo UEFI) `GET /api/bootswitch` devolve `available:false` com o motivo.
 - Teste: `linux/teste/efibootmgr-falso.sh` (variáveis `CENTRALDOPC_EFIBOOTMGR`, `CENTRALDOPC_EFI_STATE`, `CENTRALDOPC_FAKEREBOOT`, `CENTRALDOPC_COUNTDOWN`).
+
+
+## Pacote 3.27.0: identidade do PC, Tailscale, visita e antes do login
+
+### Identidade do PC físico (`pcId`)
+
+Cada sistema (Windows, Debian) tem a sua identidade (`id`) e o seu pareamento. O **`pcId`** é o mesmo nos dois sistemas do mesmo computador: 16 letras/números
+minúsculos, hash do UUID da placa-mãe (SMBIOS), com o menor MAC de uma placa física como reserva. Vem em:
+
+- `GET /api/info` (sem token), a resposta do pareamento (`POST /api/pair`), a descoberta UDP (`CV_DISCOVER`), `GET /api/status` (`pcId`) e o cabeçalho `X-CV-Pc` de toda resposta (inclusive `401`).
+- Pode faltar (`null`/ausente) só se o firmware não der UUID e não houver placa de rede física. Servidor antigo não manda: trate como "não sei".
+- Uso: dois pareamentos com o mesmo `pcId` são o mesmo PC. Se o `id` que responde no endereço mudou mas o `pcId` é o mesmo, é o outro sistema subindo: use o pareamento dele (ou peça o código uma vez). O Tailscale tem **um endereço 100.x por sistema** (cada sistema é um nó): guarde o 100.x de cada `id`.
+- O UUID nunca sai do PC, só o hash.
+
+### Tailscale: `GET /api/tailscale`
+
+Diagnóstico feito no PC (`tailscale status --json`, em cache de 15 s; `?fresh=1` confere na hora). Windows e Debian.
+
+```json
+{ "installed": true, "daemonRunning": true, "authenticated": true, "state": "Running",
+  "ip": "100.101.102.103", "ipv6": "fd7a:115c:a1e0::1", "hostName": "fernandes", "dnsName": "fernandes.tail1234.ts.net",
+  "version": "1.78.1", "health": [], "peersOnline": 2, "peersTotal": 3,
+  "ok": true, "level": 0, "summary": "Tailscale conectado em 100.101.102.103 (fernandes). 2 de 3 aparelhos da sua rede estão online.",
+  "authUrl": null, "awayAllowed": true, "reachable": true, "os": "Linux", "checkedAt": "2026-12-02T05:40:00" }
+```
+
+- `state`: `Running`, `Starting`, `NeedsLogin`, `NeedsMachineAuth`, `Stopped`, `DaemonStopped` (serviço `tailscaled` parado), `NotInstalled`, `Unknown`.
+- `level`: 0 tudo certo, 1 atenção, 2 problema. `summary` já vem em português com o que fazer. `authUrl` (só em `NeedsLogin`) é o endereço para entrar.
+- `reachable`: o celular consegue chegar por `100.x` agora (`ok` + "fora de casa" ligado em `GET /api/remote` + tem IP).
+- Visita (token de visita) recebe `403`.
+
+### Acesso de visita (token temporário)
+
+Token de **1 h, 4 h ou 24 h**, revogável, que só deixa **ver o PC e trocar o perfil**. Quem tem o QR da visita não desliga, não reinicia, não troca de sistema, não mexe em curvas, configurações, perfis, aparelhos nem tailscale.
+O PC guarda só o hash do token (como nos aparelhos pareados) e o config.json guarda as visitas ativas (as vencidas somem ao reabrir o programa).
+
+| Rota | Corpo | Resposta |
+|---|---|---|
+| `POST /api/guests` | `{"hours":1\|4\|24,"name":"Visita Ana"}` (`name` opcional, até 40 letras) | `201` `{"id","name","token","hours","expiresAt","hosts":[...],"port","link"}`. `400` se `hours` não for 1, 4 ou 24; `409` com 20 visitas ativas |
+| `GET /api/guests` | | `{"guests":[{"id","name","createdAt","expiresAt","secondsLeft","lastSeen","lastIp","online"}]}` (sem o token; só as ainda válidas) |
+| `DELETE /api/guests/{id}` | | a lista nova (revoga na hora e derruba o WebSocket dela); `404` se já não existe |
+| `DELETE /api/guests` | | a lista nova, vazia (revoga todas) |
+| `GET /api/guests/me` | | para qualquer token: `{"guest":false}` ou `{"guest":true,"id","name","expiresAt","secondsLeft","allowed":["view","profile"]}` |
+
+- `link` (é o que vai no QR): `cventoinhas://guest?hosts=192.168.0.15,100.101.102.103&port=5577&token=...&name=MEU-PC&id=<id do sistema>&os=Windows&pc=<pcId>&exp=<unix>&visit=Visita%20Ana`.
+  `hosts` traz a rede local e, com o Tailscale ligado, o 100.x. O app da visita guarda `token` e usa como `X-Token`; `exp` (segundos Unix) e `GET /api/guests/me` dizem quando acaba.
+- A visita pode: `GET` de `/api/status`, `/api/info`, `/api/sensors`, `/api/history`, `/api/profiles`, `/api/fans/{id}`, `/api/guests/me`; `POST /api/profile` e `POST /api/profile/next`; o WebSocket (`/ws`) com `setProfile`, `cycleProfile`, `setRate` e `ping`. **Todo o resto dá `403`** `{"error":"Acesso de visita: só dá para ver o PC e trocar o perfil de ventoinhas."}` (no WebSocket: `{"type":"error",...}`).
+- Visita vencida ou revogada: `401` com `{"error":"O acesso de visita acabou. Peça um QR code novo."}`; a faxina roda a cada 30 s e derruba o WebSocket vencido.
+- Só um aparelho pareado (não visita) cria, lista e revoga. Cada criação e revogação vai para a Linha do tempo (`remote`, "Acesso de visita criado: Visita Ana", com o nome de quem pediu).
+- A lista de aparelhos pareados (`GET /api/devices`) **não** mostra visitas.
+- Teste: `CENTRALDOPC_GUEST_SECONDS` (1 a 3600) encurta qualquer visita para esse tempo.
+
+### Servidor antes do login (só Windows)
+
+Em Configurações › Inicialização: **"Servir o celular antes do login"** (desligado por padrão). Cria a tarefa agendada `ControleVentoinhasAntesDoLogin`
+(gatilho de inicialização do PC, conta SYSTEM, `--antes-do-login --config="<pasta do usuário>"`). A Central abre sem janela e sem ícone, lê o `config.json` do usuário
+e serve o celular e o relógio na tela de entrada do Windows: status, ventoinhas, trocar perfil, desligar, reiniciar e reiniciar no outro sistema (o aviso de 30 s só vale pela API).
+Quando o usuário entra, a Central normal pede a vez (evento `Global\ControleVentoinhas_SairAntesDoLogin`), a sem janela devolve as ventoinhas à BIOS e sai, e a normal assume (o celular reconecta em poucos segundos).
+Desmarcar a opção apaga a tarefa. Não tem rota nova: o celular só percebe que o PC respondeu antes do login.
+Limites: depois de **sair da conta (logoff)** o servidor para até o próximo boot; e não é um Serviço do Windows de verdade (isso exigiria separar o programa em serviço + janela, como no Linux).
+
+### Firewall do Debian (script, nunca executado pelo pacote)
+
+`linux/firewall/centraldopc-firewall.sh` (no `.deb`: `/usr/bin/centraldopc-firewall`): ufw liberando só `tailscale0`, a rede de casa (`192.168.0.0/24`) em 5577/tcp e 5578/udp e o SSH (se ativo) da rede de casa e do Tailscale.
+Mostra antes (`--mostrar`, padrão), pede `sim`, tem rede de segurança de 60 s e não derruba conexões abertas. Detalhes em `linux/firewall/LEIA-ME.md`.
