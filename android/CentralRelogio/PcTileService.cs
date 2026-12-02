@@ -46,7 +46,7 @@ public class PcTileService : TileService
         try
         {
             if (click != null) RunClick(ctx, click);
-            else if (PcStore.Paired(ctx) && PcStore.Load(ctx).AgeMs > 8_000)
+            else if (PcStore.Paired(ctx) && PcStore.Load(ctx).AgeMs > 8_000 && !PcStore.TileLive)
                 // Leitura velha: busca em segundo plano; quando chegar, o bloco é redesenhado. O desenho de agora não espera.
                 Task.Run(async () => { try { await PcStore.RefreshAsync(ctx, 5000); PcStore.NotifyViews(ctx, force: true); } catch { } });
         }
@@ -59,22 +59,33 @@ public class PcTileService : TileService
 
     static CancellationTokenSource _live;
 
-    /// <summary>O bloco entrou na tela: pede leitura nova já e repete a cada 3 s enquanto ele estiver à vista.</summary>
+    /// <summary>
+    /// O bloco entrou na tela: modo ao vivo. Pede leitura já e repete a cada 1,5 s (ritmo fixo: se uma leitura
+    /// demora, a próxima não espera nem se acumula). Cada leitura redesenha o bloco quase sem espera, e se o
+    /// celular passar de 2 s o Wi‑Fi direto entra na corrida (AutoLink). Ao sair, volta ao ciclo econômico.
+    /// </summary>
     protected override void OnTileEnterEvent(EventBuilders.TileEnterEvent requestParams)
     {
         base.OnTileEnterEvent(requestParams);
         var ctx = ApplicationContext;
         CancellationToken ct;
         lock (typeof(PcTileService)) { _live?.Cancel(); _live = new CancellationTokenSource(); ct = _live.Token; }
+        PcStore.TileLive = true;
         try { PcStore.NotifyViews(ctx, force: true); } catch { }
         Task.Run(async () =>
         {
             long end = Java.Lang.JavaSystem.CurrentTimeMillis() + 5 * 60_000; // segurança: se o aviso de saída se perder, para sozinho
-            while (!ct.IsCancellationRequested && Java.Lang.JavaSystem.CurrentTimeMillis() < end)
+            int busy = 0;
+            try
             {
-                if (PcStore.Paired(ctx)) { try { await PcStore.RefreshAsync(ctx, 3000); } catch { } }
-                try { await Task.Delay(3000, ct); } catch { return; }
+                while (!ct.IsCancellationRequested && Java.Lang.JavaSystem.CurrentTimeMillis() < end)
+                {
+                    if (PcStore.Paired(ctx) && Interlocked.Exchange(ref busy, 1) == 0)
+                        _ = Task.Run(async () => { try { await PcStore.RefreshAsync(ctx, 2500); } catch { } finally { Interlocked.Exchange(ref busy, 0); } });
+                    try { await Task.Delay(1500, ct); } catch { return; }
+                }
             }
+            finally { lock (typeof(PcTileService)) { if (_live != null && _live.Token == ct) PcStore.TileLive = false; } } // fim por tempo
         });
     }
 
@@ -82,6 +93,7 @@ public class PcTileService : TileService
     {
         base.OnTileLeaveEvent(requestParams);
         lock (typeof(PcTileService)) { _live?.Cancel(); _live = null; }
+        PcStore.TileLive = false;
     }
 
 #pragma warning disable CS0618, CS0672

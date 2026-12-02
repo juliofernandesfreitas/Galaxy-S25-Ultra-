@@ -137,7 +137,10 @@ static class PcStore
     static string? _lastViewKey;
     static long _lastViewAt, _lastTileAt;
     static bool _tilePending;
-    const long TileMinGapMs = 1500;
+    const long TileMinGapMs = 1500, TileLiveGapMs = 400;
+
+    /// <summary>Bloco à vista na tela: leitura a cada 1,5 s, redesenho quase sem espera e Wi‑Fi direto se o celular passar de 2 s.</summary>
+    public static volatile bool TileLive;
 
     /// <summary>
     /// Avisa o bloco e a complicação de que há leitura nova. O bloco é redesenhado a cada leitura (no mínimo 1,5 s
@@ -165,7 +168,7 @@ static class PcStore
         lock (typeof(PcStore))
         {
             long now = Java.Lang.JavaSystem.CurrentTimeMillis();
-            wait = force ? 0 : TileMinGapMs - (now - _lastTileAt);
+            wait = force ? 0 : (TileLive ? TileLiveGapMs : TileMinGapMs) - (now - _lastTileAt);
             if (wait <= 0) _lastTileAt = now;
             else if (_tilePending) return;
             else _tilePending = true;
