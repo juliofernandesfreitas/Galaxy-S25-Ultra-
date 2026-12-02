@@ -170,11 +170,27 @@ public sealed class PowerPage : LivePage
         }
     }
 
-    async Task LoadBootAsync(ApiClient api)
+    DateTime _bootAt;
+    string? _bootError;
+
+    /// <summary>Lê o estado do firmware no PC (roda bcdedit/efibootmgr lá): no máximo a cada 20 s, ou na hora com force.</summary>
+    async Task LoadBootAsync(ApiClient api, bool force = false)
     {
-        try { ShowBoot(await api.GetAsync<BootSwitchDto>("/api/bootswitch")); }
-        catch (ApiException e) when (e.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) { _bootCard.IsVisible = false; }
-        catch (Exception) { }
+        if (!force && _boot != null && (DateTime.Now - _bootAt).TotalSeconds < 20) return;
+        try
+        {
+            var b = await api.GetAsync<BootSwitchDto>("/api/bootswitch");
+            _bootAt = DateTime.Now; _bootError = null;
+            ShowBoot(b);
+        }
+        catch (ApiException e) when (e.Status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) { _boot = null; _bootCard.IsVisible = false; }
+        catch (Exception e) when (e is not ApiException { Unauthorized: true })
+        {
+            _bootError = Friendly(e);
+            _bootCard.IsVisible = true;
+            _bootInfo.TextColor = Ui.Warn;
+            _bootInfo.Text = "Não consegui ler o estado do boot no PC: " + _bootError;
+        }
     }
 
     void ShowBoot(BootSwitchDto b)
@@ -182,7 +198,9 @@ public sealed class PowerPage : LivePage
         _boot = b;
         _bootCard.IsVisible = true;
         _bootBtn.Text = ("⇄  " + BootSwitch.ButtonText(b.Os)).ToUpperInvariant();
-        _bootBtn.IsEnabled = b.Available && _power?.Pending == null;
+        // O botão fica sempre ativo (a não ser com aviso contando): sem poder, o toque explica o motivo em vez de não fazer nada
+        _bootBtn.IsEnabled = _power?.Pending == null;
+        _bootInfo.TextColor = b.Available ? Ui.SubText : Ui.Warn;
         _bootInfo.Text = !b.Available ? b.Reason ?? "Não dá para reiniciar no outro sistema agora."
             : b.Bitlocker == "on" ? "O BitLocker é suspenso por 1 reinício, para o Windows não pedir a chave de recuperação ao voltar."
             : "";
@@ -190,19 +208,42 @@ public sealed class PowerPage : LivePage
 
     async Task BootSwitchAsync()
     {
-        if (_boot is not { Available: true } b || b.Target is not { Length: > 0 } target) return;
-        string to = BootSwitch.TargetName(target), pc = _name.Text;
-        string msg = $"O PC mostra um aviso de 30 s e reinicia já no {to}. Salve o que estiver aberto.";
-        if (_power?.GameRunning == true) msg = "Tem um jogo aberto no PC. " + msg;
-        // Etapa 1: diálogo. Etapa 2: digital/PIN. Depois, os 30 s do PC (cancelável aqui e lá).
-        if (!await DisplayAlertAsync($"Reiniciar {pc} no {to}?", msg, "Continuar", "Cancelar")) return;
-        if (!await SecureConfirm.AskAsync($"Reiniciar no {to}?", "Confirme com a digital")) return;
-        var r = await Call(a => a.PostAsync<PowerDto>("/api/bootswitch", new { confirm = true }));
-        if (r == null) return;
-        BootSwitch.Begin(target);
-        Show(r);
-        ShowBoot(b);
-        await Ui.Toast($"Reiniciando {pc} no {to}…");
+        try
+        {
+            if (Api is not { } api) { await Ui.Toast("Sem conexão com o PC."); return; }
+            _bootBtn.IsEnabled = false;
+            _bootInfo.TextColor = Ui.SubText;
+            _bootInfo.Text = "Conferindo o boot do PC…";
+            await LoadBootAsync(api, force: true); // estado novo na hora do toque
+            if (_boot == null) { await Ui.Toast("Esta função precisa do programa do PC atualizado (Central do PC 3.26 ou mais nova)."); return; }
+            if (_bootError != null) { await Ui.Toast("Não consegui ler o estado do boot no PC: " + _bootError); return; }
+            if (_boot is not { Available: true } b || b.Target is not { Length: > 0 } target)
+            {
+                await Ui.Toast(_boot.Reason ?? "Não dá para reiniciar no outro sistema agora.");
+                return;
+            }
+            string to = BootSwitch.TargetName(target), pc = _name.Text;
+            string msg = $"O PC mostra um aviso de 30 s e reinicia já no {to}. Salve o que estiver aberto.";
+            if (_power?.GameRunning == true) msg = "Tem um jogo aberto no PC. " + msg;
+            // Etapa 1: diálogo. Etapa 2: digital/PIN. Depois, os 30 s do PC (cancelável aqui e lá).
+            if (!await DisplayAlertAsync($"Reiniciar {pc} no {to}?", msg, "Continuar", "Cancelar")) return;
+            if (!await SecureConfirm.AskAsync($"Reiniciar no {to}?", "Confirme com a digital"))
+            {
+                await Ui.Toast(SecureConfirm.LastError is { Length: > 0 } err ? "A confirmação com a digital ou o PIN não passou: " + err : "Confirmação cancelada. Nada foi enviado ao PC.");
+                return;
+            }
+            var r = await Call(a => a.PostAsync<PowerDto>("/api/bootswitch", new { confirm = true }));
+            if (r == null) return; // Call já mostrou o erro do PC
+            BootSwitch.Begin(target);
+            Show(r);
+            ShowBoot(b);
+            await Ui.Toast($"Pedido enviado: {pc} reinicia no {to} em 30 s. Dá para cancelar aqui.");
+        }
+        catch (Exception ex)
+        {
+            await Ui.Toast("Não consegui reiniciar no outro sistema: " + ex.Message);
+        }
+        finally { if (_boot != null) _bootBtn.IsEnabled = _power?.Pending == null; }
     }
 
     protected override void Render(StatusDto s)
