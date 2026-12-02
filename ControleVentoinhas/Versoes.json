@@ -302,6 +302,12 @@
       "sub": "Central do PC no celular",
       "versoes": [
         {
+          "v": "2.30.0", "data": "2026-12-02", "titulo": "Relatórios de erro do relógio",
+          "novo": [
+            "Quando o relógio dá erro (o app fecha, o Bloco falha, ele fica sem conexão com o PC ou o teste de conexão falha), ele manda um relatório pelo Bluetooth e o celular avisa com uma notificação. Tocar nela abre o compartilhar com o texto completo. Os últimos relatórios ficam guardados no celular. Precisa do relógio 1.14."
+          ]
+        },
+        {
           "v": "2.29.0", "data": "2026-12-02", "titulo": "Visitas, fila sem sinal e Windows + Debian",
           "novo": [
             "Mais › Visitas: cria um QR de visita de 1, 4 ou 24 h que só deixa ver o PC e trocar o perfil, lista quem entrou e revoga com 1 toque (precisa da Central do PC 3.27). A visita lê o QR no app dela e entra sem código.",
@@ -530,6 +536,14 @@
       "nome": "Relógio",
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
+        {
+          "v": "1.14.0",
+          "data": "2026-12-02",
+          "titulo": "Relatórios de erro para o celular",
+          "novo": [
+            "Quando o app do relógio fecha, o Bloco falha, o relógio fica mais de 2 min sem conexão com o PC ou o \"Testar agora\" do Diagnóstico falha, ele guarda um relatório (com versão, modo, túnel e o resultado de cada caminho, sem token) e manda ao celular pelo Bluetooth. Sem o celular por perto o relatório espera e sai quando ele aparecer. O mesmo erro entra no máximo uma vez a cada 30 min. Precisa do app do celular 2.30."
+          ]
+        },
         {
           "v": "1.13.2",
           "data": "2026-12-02",

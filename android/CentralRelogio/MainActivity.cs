@@ -40,6 +40,7 @@ public class MainActivity : Activity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        ErrorReport.Install(this);
         _prefs = PcStore.P(this);
         Pal.Load(this);
         Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
@@ -419,6 +420,9 @@ public class MainActivity : Activity
                 catch { } // cada ligação já anotou o erro exato no Diag
                 _ui.Post(Redraw);
             }
+            // Algum caminho falhou: manda o resultado ao celular (o relatório leva o estado de cada caminho).
+            if (PcStore.Paths(this).Any(l => Diag.Get(l.Kind) is { Ok: false }))
+                ErrorReport.Add("teste", "Teste de conexão com falha", "Resultado de \"Testar agora\" no Diagnóstico.\nÚltimo erro: " + (Diag.LastError ?? "nenhum"));
             _ui.Post(() => { _testing = false; _st.MsgUntil = 0; Flash("Teste concluído", Pal.Good, 2500); });
         });
     }

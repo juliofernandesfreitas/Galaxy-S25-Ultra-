@@ -147,6 +147,8 @@ public class PcTileService : TileService
         catch (Exception ex)
         {
             try { System.IO.File.WriteAllText(System.IO.Path.Combine(ctx.FilesDir.AbsolutePath, "tile-erro.txt"), DateTime.Now + "\n" + ex); } catch { }
+            ErrorReport.Install(ctx);
+            ErrorReport.Add("bloco", "Erro ao desenhar o Bloco", ex.ToString());
             string msg = "Bloco: " + ex.GetType().Name + " " + ex.Message;
             return JavaClass().GetMethod("simple", StringClass, StringClass)
                 .Invoke(null, new Java.Lang.String(ResVersion), new Java.Lang.String(msg.Length > 120 ? msg[..120] : msg));

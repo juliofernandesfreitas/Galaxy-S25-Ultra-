@@ -21,6 +21,7 @@ public class WatchBridgeService : WearableListenerService
 
     public override void OnMessageReceived(IMessageEvent? e)
     {
+        if (e?.Path == WatchErrors.Path && e.GetData() is { } err) { WatchErrors.Receive(ApplicationContext!, err); return; }
         if (e?.Path != PathReq || e.GetData() is not { } data) return;
         string node = e.SourceNodeId!;
         var ctx = ApplicationContext!;

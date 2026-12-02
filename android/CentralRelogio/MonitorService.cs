@@ -58,6 +58,7 @@ public class MonitorService : Service
 
     public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
     {
+        ErrorReport.Install(this);
         Channels(this);
         var n = new Notification.Builder(this, ChOngoing)
             .SetSmallIcon(Resource.Mipmap.icone)
@@ -119,6 +120,7 @@ public class MonitorService : Service
                     if (unauth && !BootSwitch.Active(this)) { StopSelf(); return; }
                     if (s != null) { BootSwitch.ArrivedAt(this, s.Os); BootSwitch.WakeArrived(this, s.Name, s.Os); Check(s); }
                     OfflineWatch(s != null);
+                    _ = ErrorReport.FlushAsync();
                     Operation();
                     await PcStore.RevertProfileIfDueAsync(this);
                 }
@@ -152,6 +154,7 @@ public class MonitorService : Service
         long now = Java.Lang.JavaSystem.CurrentTimeMillis(), okAt = p.GetLong("s_okat", 0), seen = p.GetLong("sd_seen", 0);
         if (_offlineAlerted || okAt == 0 || now - okAt < 120_000 || now - seen < 20 * 60_000) return;
         _offlineAlerted = true;
+        ErrorReport.Add("offline", "Relógio sem conexão com o PC há mais de 2 min", "Nenhum caminho (Bluetooth, Wi‑Fi ou Tailscale) entregou leitura.");
         nm.Notify(IdOffline, Note(ChAlert, "PC fora de alcance", "Nenhum caminho (Bluetooth, Wi‑Fi ou Tailscale) responde há mais de 2 minutos.").Build());
         Vibrate(this, new long[] { 0, 200, 120, 200 });
     }
