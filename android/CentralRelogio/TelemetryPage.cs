@@ -116,8 +116,8 @@ sealed class TelemetryPage(Context ctx, HudState st) : RoundPage(ctx, st)
     {
         var s = St.S;
         string label = PcStore.ChannelLabel(_ctx, s);
-        long age = s.At > 0 ? s.AgeMs / 1000 : -1;
-        AColor state = !s.Online || age < 0 ? Pal.Bad : age <= 10 ? Pal.Good : age <= 60 ? Pal.Warn : Pal.Bad;
+        long age = s.OkAt > 0 ? Math.Max(0, Java.Lang.JavaSystem.CurrentTimeMillis() - s.OkAt) / 1000 : -1;
+        AColor state = label == "Offline" || age < 0 ? Pal.Bad : age <= 10 ? Pal.Good : age <= 60 ? Pal.Warn : Pal.Bad;
         string when = age < 0 ? "Sem leitura ainda" : age < 60 ? $"Leitura há {age} s" : $"Leitura há {age / 60} min";
         float hw = w * 0.24f, top = w * 0.05f, h = w * 0.22f, off = -(1 - _d) * (top + h + w * 0.02f), r = h * 0.4f;
         float l = c - hw, t = top + off, rt = c + hw, b = t + h;

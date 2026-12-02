@@ -455,6 +455,17 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.8.0",
+          "data": "2026-12-02",
+          "titulo": "Ponte que se recupera sozinha",
+          "novo": [
+            "Canal de verdade na gaveta: BT • Celular só quando o Bluetooth do relógio está ligado e o celular está por perto; fora disso a conversa vai pela nuvem do Google e aparece como Nuvem • Celular, e o relógio já passa a falar direto com o PC.",
+            "Failover automático BT • Celular, Wi‑Fi Local e Tailscale (o endereço do PC no Tailscale é aprendido com o PC ligado). Cada caminho tem tempo curto; o que falha sai da fila e é testado em segundo plano a cada 3 s, 6 s, 12 s até voltar, e volta sozinho para o melhor. Ligar o Bluetooth testa os caminhos do celular na hora.",
+            "A gaveta mostra Offline em vermelho depois de mais de 10 s sem leitura válida por nenhum caminho, e a idade da leitura passa a contar da última leitura de verdade.",
+            "Um único aviso no relógio (vibração e notificação) se nenhum caminho responder por mais de 2 minutos seguidos; some sozinho quando a conexão volta. Trocas de rota não avisam, e o PC desligado de propósito não gera o aviso."
+          ]
+        },
+        {
           "v": "1.7.0",
           "data": "2026-12-02",
           "titulo": "Gaveta de conexão na Tela 1",

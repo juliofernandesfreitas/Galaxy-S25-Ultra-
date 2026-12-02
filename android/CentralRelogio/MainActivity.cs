@@ -158,7 +158,18 @@ public class MainActivity : Activity
             {
                 s = PcStore.As<StatusDto>(await link.GetAsync("/api/status"));
                 // A placa de rede do PC (para ligar pela rede) muda pouco: lê de vez em quando.
-                if (++_powerTick % 10 == 1) try { p = PcStore.As<PowerDto>(await link.GetAsync("/api/power")); } catch { }
+                if (++_powerTick % 10 == 1)
+                {
+                    try { p = PcStore.As<PowerDto>(await link.GetAsync("/api/power")); } catch { }
+                    // Endereço do PC no Tailscale (3.17+): vira o terceiro caminho, depois do Bluetooth e do Wi‑Fi local.
+                    try
+                    {
+                        var rm = await link.GetAsync("/api/remote");
+                        if (rm.TryGetProperty("tailscale", out var ts) && ts.TryGetProperty("ip", out var ipv) && ipv.GetString() is { Length: > 0 } ip)
+                            _prefs.Edit()!.PutString("host_ts", ip)!.Apply();
+                    }
+                    catch { }
+                }
             }
             catch (UnauthorizedLinkException ex) { err = "unauth"; _err = ex.Message; }
             catch (Exception) { err = "off"; }
@@ -167,7 +178,7 @@ public class MainActivity : Activity
                 if (gen != _gen) return;
                 if (err == "unauth")
                 {
-                    if (link is DirectLink)
+                    if (PcStore.Mode(this) == "wifi")
                     {
                         _prefs.Edit()!.Remove("token")!.Apply();
                         Toast.MakeText(this, _err, ToastLength.Long)?.Show();
@@ -299,6 +310,7 @@ public class MainActivity : Activity
                     case "cancel": await PcStore.ShutdownAsync(this, "cancel"); msg = "Cancelado"; break;
                     default:
                         await link.PostAsync("/api/power", new { action });
+                        _prefs.Edit()!.PutLong("sd_seen", Java.Lang.JavaSystem.CurrentTimeMillis())!.Apply(); // desligar de propósito não gera o alerta de "fora de alcance"
                         msg = action switch { "shutdown" => "Desliga em 30 s", "restart" => "Reinicia em 30 s", _ => "PC suspenso" };
                         break;
                 }
