@@ -6,8 +6,19 @@ public partial class MainForm
 {
     const string AutoEntry = "Automático (achar sozinho)";
 
-    void BuildBootSwitchSection(TableLayoutPanel t, Action<TableLayoutPanel, string, Control, string?> rowOf)
+    void BuildBootSwitchSection(TableLayoutPanel t, Action<TableLayoutPanel, string, Control, string?> rowOf, Func<string, bool, CheckBox> check)
     {
+        // 3.27: sem o aviso de 30 s (vale para Desligar, Reiniciar e Reiniciar no outro sistema pedidos pelo PC, celular ou relógio)
+        var skip = check("Desligar e reiniciar na hora, sem o aviso de 30 s", _cfg.Power.SkipTimer);
+        skip.CheckedChanged += (_, _) => { _cfg.Power.SkipTimer = skip.Checked; _saver.Request(); };
+        var skipHint = new Label
+        {
+            AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Theme.SubText, Margin = new Padding(0, 2, 0, 6),
+            Text = "Desligar, Reiniciar e Reiniciar no outro sistema rodam 2 s depois da confirmação do aparelho. O desligamento agendado, o timer e o fim do download continuam avisando.",
+        };
+        rowOf(t, "Sem aviso de 30 s", skip, null);
+        t.Controls.Add(skipHint); t.SetColumnSpan(skipHint, 2);
+
         var status = new Label { AutoSize = true, MaximumSize = new Size(520, 0), ForeColor = Theme.SubText, Margin = new Padding(0, 6, 0, 4), Text = "Procurando as entradas do firmware…" };
         var combo = new NiceCombo { Width = 300 };
         var go = new NiceButton("Reiniciar no Linux", NiceButton.Kind.Danger) { Enabled = false, Width = 220 };
@@ -66,7 +77,7 @@ public partial class MainForm
             if (state is not { Available: true, Entry: { } entry }) return;
             if (_power == null) return;
             if (_power.PendingAction != null) { MessageBox.Show(this, "Já tem um reinício ou desligamento contando. Cancele antes.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (MessageBox.Show(this, $"Reiniciar o PC agora no {state.TargetLabel}? Salve o que estiver aberto. Aparece um aviso de 30 s que dá para cancelar.",
+            if (MessageBox.Show(this, $"Reiniciar o PC agora no {state.TargetLabel}? Salve o que estiver aberto. " + (_cfg.Power.SkipTimer ? "Reinicia em 2 s, sem o aviso." : "Aparece um aviso de 30 s que dá para cancelar."),
                     "Reiniciar no " + state.TargetLabel, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             _power.RestartInto(entry, state.TargetLabel, $"Reiniciar no {state.TargetLabel}. Pedido neste PC.");
         };

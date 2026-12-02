@@ -525,6 +525,8 @@ public class PowerScheduleDto
     public string? ShutdownAt { get; set; }
     public bool SkipIfGame { get; set; }
     public bool AfterIdleNetwork { get; set; }
+    /// <summary>Sem o aviso de 30 s nos comandos Desligar, Reiniciar e Reiniciar no outro sistema (servidor 3.27+).</summary>
+    public bool SkipTimer { get; set; }
     /// <summary>Timer "desligar daqui a N min" (servidor 3.21+).</summary>
     public int? TimerMinutes { get; set; }
     public int? TimerSecondsLeft { get; set; }

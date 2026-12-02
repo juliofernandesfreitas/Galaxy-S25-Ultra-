@@ -41,7 +41,10 @@ public sealed class PowerControl : IDisposable
     public string? PendingTargetLabel => _boot == null ? null : _bootLabel;
 
     /// <summary>Reinicia no outro sistema depois do aviso de 30 s (que dá para cancelar; só no fim o BootNext é armado).</summary>
-    public void RestartInto(BootEntry entry, string label, string reason) => StartCountdown("restart", reason, entry, label);
+    public void RestartInto(BootEntry entry, string label, string reason) => StartCountdown("restart", reason, entry, label, fromCommand: true);
+
+    /// <summary>Espera antes de executar quando "sem aviso de 30 s" está ligado: dá tempo da resposta HTTP chegar e de cancelar.</summary>
+    public const int ImmediateMs = 2000;
 
 
     /// <summary>Liga (minutos) ou desliga (null) o timer de desligar.</summary>
@@ -75,8 +78,8 @@ public sealed class PowerControl : IDisposable
             case "cancel": Cancel(); break;
             case "lock": Run("loginctl", "lock-sessions"); break;
             case "sleep": Later(1500, () => Run("systemctl", "suspend")); break;
-            case "restart": StartCountdown("restart", "Pedido pelo celular."); break;
-            case "shutdown": StartCountdown("shutdown", "Pedido pelo celular."); break;
+            case "restart": StartCountdown("restart", "Pedido pelo celular.", fromCommand: true); break;
+            case "shutdown": StartCountdown("shutdown", "Pedido pelo celular.", fromCommand: true); break;
         }
     }
 
@@ -152,11 +155,21 @@ public sealed class PowerControl : IDisposable
         return sum;
     }
 
-    void StartCountdown(string action, string reason, BootEntry? boot = null, string? bootLabel = null)
+    void StartCountdown(string action, string reason, BootEntry? boot = null, string? bootLabel = null, bool fromCommand = false)
     {
-        if (PendingAction == action && _boot?.Id == boot?.Id) return;
+        bool now = fromCommand && _cfg.Power.SkipTimer;
+        // Mesmo pedido já contando: ignora (com "sem aviso" ligado, o pedido novo troca o aviso de 30 s pela execução)
+        if (PendingAction == action && _boot?.Id == boot?.Id && !(now && PendingAt is DateTime p && p > DateTime.Now.AddMilliseconds(ImmediateMs + 500))) return;
         _boot = boot; _bootLabel = bootLabel;
         PendingAction = action;
+        if (now)
+        {
+            // Sem aviso de 30 s: executa em 2 s (a resposta ao celular sai antes da rede cair; "cancelar" ainda vale nesse tempo)
+            PendingAt = DateTime.Now.AddMilliseconds(ImmediateMs);
+            PendingReason = reason;
+            _countdown.Start();
+            return;
+        }
         // CENTRALDOPC_COUNTDOWN: só para os testes (aviso mais curto)
         int sec = int.TryParse(Environment.GetEnvironmentVariable("CENTRALDOPC_COUNTDOWN"), out var t) && t is >= 1 and <= 30 ? t : CountdownSec;
         PendingAt = DateTime.Now.AddSeconds(sec);

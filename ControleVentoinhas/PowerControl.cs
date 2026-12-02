@@ -45,7 +45,10 @@ public sealed class PowerControl : IDisposable
     public string? PendingTargetLabel => _boot == null ? null : _bootLabel;
 
     /// <summary>Reinicia no outro sistema depois do aviso de 30 s (que dá para cancelar; só no fim o BootNext é armado).</summary>
-    public void RestartInto(BootEntry entry, string label, string reason) => StartCountdown("restart", reason, entry, label);
+    public void RestartInto(BootEntry entry, string label, string reason) => StartCountdown("restart", reason, entry, label, fromCommand: true);
+
+    /// <summary>Espera antes de executar quando "sem aviso de 30 s" está ligado: dá tempo da resposta HTTP chegar e de cancelar.</summary>
+    public const int ImmediateMs = 2000;
 
     /// <summary>Aviso para a tela (bandeja): título e texto. Sempre na thread da interface.</summary>
     public event Action<string, string>? Notice;
@@ -76,8 +79,8 @@ public sealed class PowerControl : IDisposable
             case "cancel": Cancel(); break;
             case "lock": LockWorkStation(); break;
             case "sleep": Later(1500, () => Application.SetSuspendState(PowerState.Suspend, false, false)); break;
-            case "restart": StartCountdown("restart", "Pedido pelo celular."); break;
-            case "shutdown": StartCountdown("shutdown", "Pedido pelo celular."); break;
+            case "restart": StartCountdown("restart", "Pedido pelo celular.", fromCommand: true); break;
+            case "shutdown": StartCountdown("shutdown", "Pedido pelo celular.", fromCommand: true); break;
         }
     }
 
@@ -154,11 +157,22 @@ public sealed class PowerControl : IDisposable
         return sum;
     }
 
-    void StartCountdown(string action, string reason, BootEntry? boot = null, string? bootLabel = null)
+    void StartCountdown(string action, string reason, BootEntry? boot = null, string? bootLabel = null, bool fromCommand = false)
     {
-        if (PendingAction == action && _boot?.Id == boot?.Id) return;   // já está contando
+        // Já está contando o mesmo pedido (com "sem aviso" ligado e um aviso de 30 s em andamento, o pedido novo vale)
+        if (PendingAction == action && _boot?.Id == boot?.Id && !(fromCommand && _cfg.Power.SkipTimer && _win != null)) return;
         CloseWindow();
         _boot = boot; _bootLabel = bootLabel;
+        if (fromCommand && _cfg.Power.SkipTimer)
+        {
+            // Sem a janela de 30 s: executa em 2 s (a resposta ao celular sai antes da rede cair; "cancelar" ainda vale nesse tempo)
+            PendingAction = action;
+            PendingAt = DateTime.Now.AddMilliseconds(ImmediateMs);
+            PendingReason = reason;
+            var at = PendingAt;
+            Later(ImmediateMs, () => { if (PendingAction == action && PendingAt == at) Execute(action); });
+            return;
+        }
         PendingAction = action;
         PendingAt = DateTime.Now.AddSeconds(CountdownSec);
         PendingReason = reason;

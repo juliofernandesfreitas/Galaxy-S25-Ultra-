@@ -218,6 +218,12 @@ public class PowerPrefs
     public string? ShutdownAt { get; set; }
     /// <summary>Não desliga sozinho (horário ou fim do download) com um jogo aberto.</summary>
     public bool SkipIfGame { get; set; } = true;
+    /// <summary>
+    /// "Executar ações de energia sem o aviso de 30 s" (3.27): Desligar, Reiniciar e Reiniciar no outro sistema pedidos por
+    /// celular, relógio ou janela rodam logo após a confirmação do aparelho. Horário agendado, timer e fim do download
+    /// continuam com o aviso. Desligado por padrão.
+    /// </summary>
+    public bool SkipTimer { get; set; }
 
     public static bool TryTime(string? s, out TimeSpan t) =>
         TimeSpan.TryParseExact(s?.Trim(), new[] { @"hh\:mm", @"h\:mm" }, System.Globalization.CultureInfo.InvariantCulture, out t) && t < TimeSpan.FromDays(1);

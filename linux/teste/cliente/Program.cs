@@ -236,6 +236,34 @@ if (efi != null)
     for (int i = 0; i < 40 && !fim; i++) { await Task.Delay(250); fim = File.Exists(rb); }
     Check(fim && File.ReadAllText(Path.Combine(efi, "bootnext")).Trim() == "0001", "boot: no fim do aviso arma o BootNext 0001 e reinicia");
     File.Delete(Path.Combine(efi, "bootnext"));
+
+    // ---- 3.27: sem o aviso de 30 s (skipTimer) ----
+    var pwSkip0 = await phone.GetAsync<JsonElement>("/api/power");
+    Check(pwSkip0.GetProperty("schedule").GetProperty("skipTimer").GetBoolean() == false, "energia: skipTimer vem desligado");
+    var pwSkip1 = await phone.PostAsync<JsonElement>("/api/power/schedule", new { skipTimer = true });
+    Check(pwSkip1.GetProperty("schedule").GetProperty("skipTimer").GetBoolean(), "energia: skipTimer ligado aparece no schedule");
+    // Cancelar nos 2 s do pedido imediato ainda cancela e não arma o BootNext
+    File.Delete(rb);
+    await phone.PostAsync<JsonElement>("/api/bootswitch", new { confirm = true });
+    var pendSk = await phone.GetAsync<JsonElement>("/api/power");
+    Check(pendSk.GetProperty("pending").ValueKind == JsonValueKind.Object && pendSk.GetProperty("pending").GetProperty("secondsLeft").GetInt32() <= 2, "energia: skipTimer -> o pedido sai em até 2 s (não 30)");
+    await phone.PostAsync<JsonElement>("/api/power", new { action = "cancel" });
+    await Task.Delay(3500);
+    Check(!File.Exists(rb) && !File.Exists(Path.Combine(efi, "bootnext")), "energia: cancelar dentro dos 2 s impede o reinício e não arma o BootNext");
+    // Sem cancelar: executa em poucos segundos, bem antes do aviso de 6 s do teste
+    await phone.PostAsync<JsonElement>("/api/bootswitch", new { confirm = true });
+    var t0 = DateTime.UtcNow;
+    bool imediato = false;
+    for (int i = 0; i < 24 && !imediato; i++) { await Task.Delay(250); imediato = File.Exists(rb); }
+    Check(imediato && (DateTime.UtcNow - t0).TotalSeconds < 5.5, "energia: skipTimer -> reinicia no outro sistema em ~2 s, sem esperar o aviso");
+    File.Delete(Path.Combine(efi, "bootnext")); File.Delete(rb);
+    await phone.PostAsync<JsonElement>("/api/power/schedule", new { skipTimer = false });
+    // Com ele desligado, volta o aviso de 30 s (no teste, o aviso é de CENTRALDOPC_COUNTDOWN)
+    await phone.PostAsync<JsonElement>("/api/bootswitch", new { confirm = true });
+    await Task.Delay(3200);
+    Check(!File.Exists(rb), "energia: skipTimer desligado -> continua esperando o aviso");
+    await phone.PostAsync<JsonElement>("/api/power", new { action = "cancel" });
+    File.Delete(Path.Combine(efi, "bootnext"));
 }
 
 // ---------- Luzes RGB (OpenRGB) ----------
