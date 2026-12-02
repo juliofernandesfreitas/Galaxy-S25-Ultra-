@@ -12,7 +12,7 @@
     <Product>Central do PC</Product>
     <AssemblyName>CentralDoPC</AssemblyName>
     <RootNamespace>ControleVentoinhas</RootNamespace>
-    <Version>3.26.0</Version>
+    <Version>3.26.1</Version>
     <NoWarn>$(NoWarn);WFO5001;WFO1000</NoWarn>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>

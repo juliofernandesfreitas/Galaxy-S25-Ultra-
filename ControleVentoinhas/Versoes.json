@@ -7,6 +7,12 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.26.1", "data": "2026-12-02", "titulo": "Correção do Reiniciar no outro sistema",
+          "corrigido": [
+            "No Windows, a leitura das entradas do firmware falhava com \"No data is available for encoding 850\". Agora a Central registra as páginas de código do Windows ao abrir e, se mesmo assim faltar, lê em UTF-8."
+          ]
+        },
+        {
           "v": "3.26.0", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema",
           "novo": [
             "Botão Reiniciar no Linux (no Windows) e Reiniciar no Windows (no Debian): o PC reinicia direto no outro sistema só desta vez, sem mexer na ordem de boot do firmware.",
