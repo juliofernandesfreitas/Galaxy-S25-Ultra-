@@ -26,6 +26,8 @@ namespace CentralRelogio;
 public class PcTileService : TileService
 {
     const string ResVersion = "3";
+    /// <summary>Validade do desenho: depois disso o sistema pede outro (leitura nova a cada 5 s com o bloco aberto).</summary>
+    const int FreshMs = 5_000;
     const string JavaTile = "com.juliofreitas.controleventoinhas.relogio.PcTile";
     static int Argb(Android.Graphics.Color c) => c.ToArgb();
 
@@ -44,13 +46,42 @@ public class PcTileService : TileService
         try
         {
             if (click != null) RunClick(ctx, click);
-            else if (PcStore.Paired(ctx) && PcStore.Load(ctx).AgeMs > 20_000)
+            else if (PcStore.Paired(ctx) && PcStore.Load(ctx).AgeMs > 8_000)
                 // Leitura velha: busca em segundo plano; quando chegar, o bloco é redesenhado. O desenho de agora não espera.
                 Task.Run(async () => { try { await PcStore.RefreshAsync(ctx, 5000); PcStore.NotifyViews(ctx, force: true); } catch { } });
         }
         catch { }
         future.Set(Safe(ctx));
         return future;
+    }
+
+    // ---------- Bloco aberto na tela: acompanha o PC em tempo real ----------
+
+    static CancellationTokenSource _live;
+
+    /// <summary>O bloco entrou na tela: pede leitura nova já e repete a cada 3 s enquanto ele estiver à vista.</summary>
+    protected override void OnTileEnterEvent(EventBuilders.TileEnterEvent requestParams)
+    {
+        base.OnTileEnterEvent(requestParams);
+        var ctx = ApplicationContext;
+        CancellationToken ct;
+        lock (typeof(PcTileService)) { _live?.Cancel(); _live = new CancellationTokenSource(); ct = _live.Token; }
+        try { PcStore.NotifyViews(ctx, force: true); } catch { }
+        Task.Run(async () =>
+        {
+            long end = Java.Lang.JavaSystem.CurrentTimeMillis() + 5 * 60_000; // segurança: se o aviso de saída se perder, para sozinho
+            while (!ct.IsCancellationRequested && Java.Lang.JavaSystem.CurrentTimeMillis() < end)
+            {
+                if (PcStore.Paired(ctx)) { try { await PcStore.RefreshAsync(ctx, 3000); } catch { } }
+                try { await Task.Delay(3000, ct); } catch { return; }
+            }
+        });
+    }
+
+    protected override void OnTileLeaveEvent(EventBuilders.TileLeaveEvent requestParams)
+    {
+        base.OnTileLeaveEvent(requestParams);
+        lock (typeof(PcTileService)) { _live?.Cancel(); _live = null; }
     }
 
 #pragma warning disable CS0618, CS0672
@@ -135,7 +166,7 @@ public class PcTileService : TileService
         {
             ResVersion, ctx.PackageName ?? "", Java.Lang.Class.FromType(typeof(MainActivity)).Name, string.IsNullOrEmpty(s.Name) ? "PC" : s.Name,
             mode.ToString(), cpu, gpu, cpuC.ToString(), gpuC.ToString(), status, statusC.ToString(), line, warn.ToString(), buttons,
-            acc.ToString(), text.ToString(), sub.ToString(), warn.ToString(), bad.ToString(), (s.ShutdownKind != null ? 30_000 : 120_000).ToString(),
+            acc.ToString(), text.ToString(), sub.ToString(), warn.ToString(), bad.ToString(), FreshMs.ToString(),
         };
         return JavaClass().GetMethod("build", StringClass).Invoke(null, new Java.Lang.String(string.Join("\u001f", f)));
     }

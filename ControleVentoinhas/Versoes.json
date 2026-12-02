@@ -455,6 +455,15 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.6.1",
+          "data": "2026-12-02",
+          "titulo": "Bloco acompanha o PC ao vivo",
+          "corrigido": [
+            "Os números do bloco ficavam parados enquanto ele estava aberto na tela: agora ele pede leitura nova ao abrir e a cada 3 s enquanto está à vista, e é redesenhado a cada leitura (no mínimo 1,5 s entre um desenho e outro).",
+            "O desenho do bloco passa a valer só 5 s, para o relógio pedir outro sozinho."
+          ]
+        },
+        {
           "v": "1.6.0",
           "data": "2026-12-02",
           "titulo": "Telas 1 e 2 refeitas e bloco corrigido",

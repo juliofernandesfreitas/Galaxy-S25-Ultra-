@@ -51,6 +51,8 @@ a cada versão nova, ponha a entrada no topo do produto `relogio` em `ControleVe
   se o desenho falhar. O desenho é em Java (`Java/PcTile.java`, `AndroidJavaSource`), com a API original da ProtoLayout: a ligação C#
   devolvia nulos no aparelho (NullPointerException). O C# chama `PcTile.build(...)` por reflexão com os textos e cores prontos.
   Dá para testar o Java numa JVM comum (jars extraídos dos AARs do NuGet). Regras do R8 em `proguard-rules.pro`.
+  Ao vivo (1.6.1): `OnTileEnterEvent` lê o PC a cada 3 s enquanto o bloco está à vista (`OnTileLeaveEvent` para); `PcStore.NotifyViews`
+  pede o redesenho a cada leitura (mínimo 1,5 s, com um pedido agendado para a última leitura); validade do desenho = 5 s.
 - `PcStore.cs`: PC pareado, última leitura guardada (o bloco e a complicação mostram dela) e o desligar com contagem.
 - `PcTileService.cs` (bloco), `CpuComplicationService.cs` (complicação "CPU do PC"), `MonitorService.cs` (serviço em
   primeiro plano `specialUse`: alerta vibrando, avisos do PC e desligamento com Cancelar; chave "Avisos" no app).
