@@ -7,6 +7,12 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.26.3", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema: entradas repetidas",
+          "corrigido": [
+            "Quando o firmware tem duas entradas com o mesmo nome (por exemplo duas \"debian\" depois de reinstalar o Linux), a Central usa a primeira da lista, que o firmware tenta antes, em vez de pedir para você escolher."
+          ]
+        },
+        {
           "v": "3.26.2", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema: desempate",
           "mudou": [
             "Com mais de uma entrada parecida com Debian no firmware, a Central escolhe a que se chama exatamente \"debian\". Se ainda sobrar dúvida, o aviso mostra os nomes das entradas para você escolher em Configurações."
