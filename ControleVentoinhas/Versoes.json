@@ -455,6 +455,20 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.11.0",
+          "data": "2026-12-02",
+          "titulo": "Perfis em cartões",
+          "novo": [
+            "Aba Perfis refeita: um cartão por perfil, um por tela. Arraste para cima ou para baixo (ou gire a coroa) e o cartão encaixa no meio; os vizinhos encolhem e ficam mais fracos.",
+            "Cada perfil tem cor e ícone próprios: BIOS (auto) verde, Silencioso ciano, Equilibrado azul, Desempenho âmbar, Game laranja e IA verde‑limão.",
+            "Botão grande ATIVAR/ATIVO com pulso na borda e vibração, e a pílula de duração que alterna Permanente, 15, 30 e 60 min a cada toque.",
+            "Indicador PERFIS (n/total) no topo; com tempo marcado, o cartão ativo mostra quando o perfil de antes volta (toque em ATIVO para ficar nele)."
+          ],
+          "mudou": [
+            "Os cartões são os perfis que o PC tem. O perfil da IA só aparece depois de criado no PC (nome começando com IA)."
+          ]
+        },
+        {
           "v": "1.10.0",
           "data": "2026-12-02",
           "titulo": "Aba Perfis e bloco mais limpo",
