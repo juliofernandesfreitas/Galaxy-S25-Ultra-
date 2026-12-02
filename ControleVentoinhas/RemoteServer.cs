@@ -58,7 +58,7 @@ public record StatusDto(string App, string Version, string Name, bool SafetyActi
     RecordingDto? Recording = null, HardwareDto? Hardware = null, long? UptimeSec = null,
     CaseSetup? Case = null, RgbLookDto? Rgb = null, ClimaDto? Clima = null,
     ShutdownDto? Shutdown = null, List<NoticeDto>? Notices = null,
-    string? Os = null);
+    string? Os = null, string? PcId = null);
 
 record PairRequest(string? Code, string? Device);
 record NameRequest(string? Name);
@@ -211,6 +211,7 @@ public sealed partial class RemoteServer : IDisposable
             _saveNow();
         }
         ServerId = _cfg.RemoteId;
+        PcIdentity.Warm();
         Notices = new PcNotices(cfg, () => _host.Sessions.GameRunning, () => _hw.Latest.GpuLoad)
         {
             Active = () => _app != null && !LoopbackOnly,
@@ -450,7 +451,7 @@ public sealed partial class RemoteServer : IDisposable
         // Os outros celulares pareados recebem o aviso (campo "notices" do status) e a linha do tempo registra
         Notices.Add("paired", "Novo celular pareado", $"{device} às {DateTime.Now:HH:mm}");
         _ui.Post(_ => { try { Timeline?.RemoteCommand("Novo aparelho pareado: " + device, $"Pareado pelo código, do endereço {ip}.", 1); } catch { } }, null);
-        return Results.Json(new { token, name = PcName, id = ServerId, os = OsFamily }, Json);
+        return Results.Json(new { token, name = PcName, id = ServerId, os = OsFamily, pcId = PcIdentity.Id }, Json);
     }
 
     static string Base64Url(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -497,7 +498,7 @@ public sealed partial class RemoteServer : IDisposable
             _host.Clima.ToDto(),
             ShutdownPlan.Next(_host.Power, _cfg, _host.Sessions.GameRunning),
             Notices.Recent() is { Count: > 0 } n ? n : null,
-            BootSwitch.OsKey);
+            BootSwitch.OsKey, PcIdentity.Id);
     }
 
     HardwareDto? _hardware;
@@ -590,6 +591,7 @@ public sealed partial class RemoteServer : IDisposable
             // o celular vê que é o outro sistema e usa o pareamento dele, sem pedir o código de novo.
             ctx.Response.Headers["X-CV-Id"] = ServerId;
             ctx.Response.Headers["X-CV-Os"] = OsFamily;
+            if (PcIdentity.Id is { } pc) ctx.Response.Headers["X-CV-Pc"] = pc;   // o mesmo no Windows e no Linux do mesmo PC
             var path = ctx.Request.Path;
             bool open = path.Equals("/api/info", StringComparison.OrdinalIgnoreCase)
                         || path.Equals("/api/pair", StringComparison.OrdinalIgnoreCase);
@@ -603,7 +605,7 @@ public sealed partial class RemoteServer : IDisposable
         app.UseResponseCompression();
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 
-        app.MapGet("/api/info", () => Results.Json(new { app = AppId, version = Version, name = PcName, pairingRequired = true, id = ServerId, os = OsFamily }, Json));
+        app.MapGet("/api/info", () => Results.Json(new { app = AppId, version = Version, name = PcName, pairingRequired = true, id = ServerId, os = OsFamily, pcId = PcIdentity.Id }, Json));
         app.MapPost("/api/pair", Pair);
         app.MapGet("/api/status", async () => Results.Json(_last ?? await OnUi(BuildStatus), Json));
 
@@ -790,7 +792,7 @@ public sealed partial class RemoteServer : IDisposable
                 }
                 udp.Client.Bind(new IPEndPoint(IPAddress.Any, DiscoveryPort));
                 byte[] reply = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
-                    new { app = AppId, name = PcName, port = Port, version = Version, id = ServerId, os = OsFamily }, Json));
+                    new { app = AppId, name = PcName, port = Port, version = Version, id = ServerId, os = OsFamily, pcId = PcIdentity.Id }, Json));
                 attempt = 0;
                 int errors = 0;
                 while (!ct.IsCancellationRequested)

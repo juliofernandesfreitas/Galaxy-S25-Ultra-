@@ -10,6 +10,7 @@
     <Compile Include="../../../android/ControleVentoinhasMobile/Services/Models.cs" />
     <Compile Include="../../../ControleVentoinhas/Airflow.cs" />
     <Compile Include="../../../ControleVentoinhas/BootSwitch.cs" />
+    <Compile Include="../../../ControleVentoinhas/PcIdentity.cs" />
     <Compile Include="../../../android/ControleVentoinhasMobile/Services/ModelsFull.cs" />
     <Compile Include="../../../android/ControleVentoinhasMobile/Services/ApiClient.cs" />
     <Compile Include="../../../android/ControleVentoinhasMobile/Services/Discovery.cs" />

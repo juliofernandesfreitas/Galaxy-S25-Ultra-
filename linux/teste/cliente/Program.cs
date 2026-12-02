@@ -17,6 +17,27 @@ string localToken = janela.GetProperty("token").GetString()!;
 var anon = new ApiClient("127.0.0.1", port);
 var info = await anon.GetInfoAsync();
 Check(info.App == "ControleVentoinhas" && info.PairingRequired, "GET /api/info sem chave");
+
+// ---------- Identidade do PC físico (3.27) ----------
+{
+    using var raw = new HttpClient();
+    using var resp = await raw.GetAsync($"http://127.0.0.1:{port}/api/info");
+    var infoJson = JsonDocument.Parse(await resp.Content.ReadAsStringAsync()).RootElement;
+    string? pcId = infoJson.TryGetProperty("pcId", out var pv) && pv.ValueKind == JsonValueKind.String ? pv.GetString() : null;
+    bool hex16 = pcId is { Length: 16 } && pcId.All(c => "0123456789abcdef".Contains(c));
+    Check(hex16, $"pcId: /api/info traz 16 letras/números minúsculos ({pcId})");
+    Check(resp.Headers.TryGetValues("X-CV-Pc", out var hv) && hv.First() == pcId, "pcId: o cabeçalho X-CV-Pc é o mesmo");
+    Check(ControleVentoinhas.PcIdentity.Id == pcId, "pcId: o servidor usa a mesma identidade deste PC");
+    var a = ControleVentoinhas.PcIdentity.FromUuid("{4C4C4544-0042-5710-8031-B4C04F4D3532}");
+    var b = ControleVentoinhas.PcIdentity.FromUuid("4c4c4544-0042-5710-8031-b4c04f4d3532");
+    Check(a != null && a == b && a.Length == 16, "pcId: o UUID da placa-mãe vira o mesmo id (maiúscula, chaves e traços não importam)");
+    Check(ControleVentoinhas.PcIdentity.FromUuid("00000000-0000-0000-0000-000000000000") == null
+          && ControleVentoinhas.PcIdentity.FromUuid("FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF") == null
+          && ControleVentoinhas.PcIdentity.FromUuid("") == null && ControleVentoinhas.PcIdentity.FromUuid(null) == null,
+          "pcId: UUID vazio, só zeros ou só F não vale");
+    Check(ControleVentoinhas.PcIdentity.FromMac("AA:BB:CC:00:11:22") == ControleVentoinhas.PcIdentity.FromMac("aabbcc001122")
+          && ControleVentoinhas.PcIdentity.FromMac("AA:BB:CC:00:11:22") != a, "pcId: o MAC (reserva) tem o seu próprio id, estável");
+}
 try { await anon.GetStatusAsync(); Check(false, "status sem chave deveria dar 401"); }
 catch (ApiException e) { Check(e.Unauthorized, "status sem chave -> 401"); }
 
