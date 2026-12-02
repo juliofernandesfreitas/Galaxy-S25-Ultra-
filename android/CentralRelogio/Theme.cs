@@ -25,6 +25,8 @@ static class Pal
         new("selecao", "Seleção Brasileira", AColor.ParseColor("#19C25B"), AColor.ParseColor("#FEDD00"), AColor.ParseColor("#5B9BFF")),
         // Relatividade: desvio para o azul (CPU) e para o vermelho (GPU), com o destaque em branco.
         new("relatividade", "Relatividade", AColor.ParseColor("#60A5FA"), AColor.ParseColor("#FB923C"), AColor.ParseColor("#F8FAFC")),
+        // Grafite: prata e aço azulado, quase monocromático, para quem quer o mostrador mais sóbrio.
+        new("grafite", "Grafite", AColor.ParseColor("#E6EBF1"), AColor.ParseColor("#7FA3C7"), AColor.ParseColor("#CBD5E1")),
     };
 
     public static RelogioTheme Cur = Themes[0];

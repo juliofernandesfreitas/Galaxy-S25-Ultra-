@@ -43,17 +43,19 @@ a cada versão nova, ponha a entrada no topo do produto `relogio` em `ControleVe
   arm + arm64. `PcLink.cs`: `PhoneLink` (Bluetooth: manda `/cv/req` ao `WatchBridgeService` do celular, que responde
   `/cv/resp`), `DirectLink` (Wi‑Fi do relógio, `PcStore.UseWifi` prende o processo no Wi‑Fi) e `AutoLink` (padrão: celular,
   com Wi‑Fi de reserva). Modo em `PcStore.Mode` (auto/phone/wifi). O código da 1.1.0 foi recuperado do APK.
-- Interface (1.5): `MainActivity` hospeda `PagerLayout` com três `RoundPage` desenhadas em Canvas (`TelemetryPage`, `PowerPage`,
-  `SettingsPage`) e `DotsView`; `HudState` é o estado compartilhado e `Theme.cs` tem `Pal` (4 temas, fundo #000000) e `Hud.Line/Block`
-  (texto que reduz a letra ou quebra em 2 linhas, nunca reticências). Coroa troca o perfil só na tela 1 (ou no modo clean);
+- Interface (1.6): `MainActivity` hospeda `PagerLayout` com três `RoundPage` desenhadas em Canvas (`TelemetryPage`, `PowerPage`,
+  `SettingsPage`) e `DotsView`; `HudState` é o estado compartilhado e `Theme.cs` tem `Pal` (5 temas, fundo #000000) e `Hud.Line/Block`
+  (texto que reduz a letra ou quebra em 2 linhas, nunca reticências). Tela 1 sem anéis (pílula do perfil, CPU/GPU com barrinha, Online/Offline); tela 2 = 4 botões + "Desligar PC em:" 15m/30m/1h. Coroa troca o perfil só na tela 1 (ou no modo clean), somando o eixo Scroll em unidades de giro;
   toque longo na tela 1 alterna completo/clean. Arrastar à direita na tela 1 sai do app (`windowSwipeToDismiss` desligado em `styles.xml`).
 - Bloco: `PcTileService` desenha sempre da última leitura salva (nunca espera a rede) e cai num texto de erro (grava `tile-erro.txt`)
-  se o desenho falhar. As medidas passam por reflexão Java (`Dim`), não por JNI cru.
+  se o desenho falhar. O desenho é em Java (`Java/PcTile.java`, `AndroidJavaSource`), com a API original da ProtoLayout: a ligação C#
+  devolvia nulos no aparelho (NullPointerException). O C# chama `PcTile.build(...)` por reflexão com os textos e cores prontos.
+  Dá para testar o Java numa JVM comum (jars extraídos dos AARs do NuGet). Regras do R8 em `proguard-rules.pro`.
 - `PcStore.cs`: PC pareado, última leitura guardada (o bloco e a complicação mostram dela) e o desligar com contagem.
 - `PcTileService.cs` (bloco), `CpuComplicationService.cs` (complicação "CPU do PC"), `MonitorService.cs` (serviço em
   primeiro plano `specialUse`: alerta vibrando, avisos do PC e desligamento com Cancelar; chave "Avisos" no app).
-- A ligação C# da ProtoLayout 1.4 veio sem `DimensionBuilders` (dp, sp, expand) e sem os métodos que recebem medida:
-  `PcTileService.Dim` chama esses métodos por reflexão Java. Vários `Build()` voltam como `ILayoutElement`: use `JavaCast<T>()`.
+- Não monte layouts da ProtoLayout em C# (a ligação veio sem `DimensionBuilders` e com `Build()` devolvendo `ILayoutElement`):
+  mexa em `Java/PcTile.java`.
 - Sem SDK Android aqui? `android-apk.yml` também compila o relógio. O APK do relógio só vai para
   `/mnt/project-files/app-android/relogio/` (não para `ControleVentoinhas/`), e só quando o usuário pedir.
 - Nunca foi testado num Galaxy Watch real: ao mexer no bloco ou na complicação, mantenha o código defensivo.

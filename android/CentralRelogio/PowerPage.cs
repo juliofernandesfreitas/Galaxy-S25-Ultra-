@@ -5,30 +5,28 @@ using AColor = Android.Graphics.Color;
 namespace CentralRelogio;
 
 /// <summary>
-/// Tela 2, energia: um anel dividido em sete setores iguais (Ligar, Suspender, Reiniciar, Desligar e os timers de
-/// 15 min, 30 min e 1 h) em volta de um centro que mostra o estado do PC ou a contagem do desligamento.
-/// Suspender, Reiniciar e Desligar pedem um segundo toque (armam por 3 s). Com contagem ativa, tocar no centro cancela.
+/// Tela 2, energia, em duas partes que cabem no redondo: quatro botões grandes (Ligar, Suspender, Reiniciar e
+/// Desligar, os três últimos pedem um segundo toque) e, embaixo, "Desligar PC em:" com 15 min, 30 min e 1 h.
+/// Com um desligamento marcado, a parte de baixo vira a contagem regressiva; tocar nela cancela.
 /// </summary>
 sealed class PowerPage(Context ctx, HudState st) : RoundPage(ctx, st)
 {
-    const int N = 7;
-    const float Gap = 3.4f;
     readonly RectF _r = new();
+    readonly Android.Graphics.Path _clip = new();
     int _total = 1;
     string? _key;
 
-    record Seg(string Id, string Label, string Ask, bool Confirm);
+    record Btn(string Id, string Label, string Ask, bool Confirm);
 
-    static readonly Seg[] Segs =
+    static readonly Btn[] Main =
     {
-        new("wake", "Ligar", "Ligar o PC", false),
+        new("wake", "Ligar", "ligar o PC", false),
         new("sleep", "Suspender", "suspender", true),
         new("restart", "Reiniciar", "reiniciar", true),
         new("shutdown", "Desligar", "desligar", true),
-        new("t15", "15 min", "", false),
-        new("t30", "30 min", "", false),
-        new("t60", "1 h", "", false),
     };
+
+    static readonly Btn[] Timers = { new("t15", "15m", "", false), new("t30", "30m", "", false), new("t60", "1h", "", false) };
 
     AColor ColorOf(string id) => id switch
     {
@@ -37,96 +35,138 @@ sealed class PowerPage(Context ctx, HudState st) : RoundPage(ctx, st)
 
     bool Active => St.S.Online && St.S.ShutdownKind != null && St.S.ShutdownKind != "schedule";
 
+    // Medidas (em frações da largura w): tudo simétrico em torno do eixo central.
+    RectF MainRect(int i, float w)
+    {
+        float c = w / 2f, bw = w * 0.30f, gap = w * 0.022f, h = w * 0.158f;
+        float left = i % 2 == 0 ? c - gap / 2f - bw : c + gap / 2f;
+        float top = i / 2 == 0 ? w * 0.125f : w * 0.305f;
+        return new RectF(left, top, left + bw, top + h);
+    }
+
+    RectF TimerRect(int i, float w)
+    {
+        float c = w / 2f, bw = w * 0.205f, gap = w * 0.02f, total = 3 * bw + 2 * gap;
+        float left = c - total / 2f + i * (bw + gap);
+        return new RectF(left, w * 0.578f, left + bw, w * 0.578f + w * 0.128f);
+    }
+
+    RectF PanelRect(float w) => new(w * 0.173f, w * 0.52f, w * 0.827f, w * 0.725f);
+
+    static RectF Grow(RectF r, float d) => new(r.Left - d, r.Top - d, r.Right + d, r.Bottom + d);
+
     protected override void OnTap(float x, float y)
     {
-        float w = Width, c = w / 2f, dx = x - c, dy = y - c, r = (float)Math.Sqrt(dx * dx + dy * dy);
-        if (r < w * 0.235f)
+        float w = Width, pad = w * 0.01f;
+        for (int i = 0; i < Main.Length; i++)
+            if (Grow(MainRect(i, w), pad).Contains(x, y)) { Press(Main[i]); return; }
+        if (Active)
         {
-            if (Active) { Hud.Haptic(this, true); St.Power?.Invoke("cancel"); }
+            if (Grow(PanelRect(w), pad).Contains(x, y)) { Hud.Haptic(this, true); St.Power?.Invoke("cancel"); }
             return;
         }
-        if (r > w * 0.5f) return;
-        double ang = Math.Atan2(dx, -dy); // 0 = em cima, cresce para a direita
-        if (ang < 0) ang += Math.PI * 2;
-        int k = (int)Math.Floor(ang / (Math.PI * 2 / N) + 0.5) % N;
-        var seg = Segs[k];
-        Hud.Haptic(this, !seg.Confirm);
-        if (seg.Confirm)
+        for (int i = 0; i < Timers.Length; i++)
+            if (Grow(TimerRect(i, w), pad).Contains(x, y)) { Press(Timers[i]); return; }
+    }
+
+    void Press(Btn b)
+    {
+        Hud.Haptic(this, !b.Confirm);
+        if (b.Confirm)
         {
-            if (St.ArmedNow(seg.Id)) { St.Armed = null; St.Power?.Invoke(seg.Id); }
-            else { St.Armed = seg.Id; St.ArmedUntil = HudState.Now + 3000; Invalidate(); PostDelayed(Invalidate, 3100); }
+            if (St.ArmedNow(b.Id)) { St.Armed = null; St.Power?.Invoke(b.Id); }
+            else { St.Armed = b.Id; St.ArmedUntil = HudState.Now + 3000; Invalidate(); PostDelayed(Invalidate, 3100); }
         }
-        else St.Power?.Invoke(seg.Id);
+        else St.Power?.Invoke(b.Id);
     }
 
     protected override void OnDraw(Canvas canvas)
     {
-        float w = Width, c = w / 2f, rm = w * 0.335f, th = w * 0.19f;
+        float w = Width, c = w / 2f;
         canvas.DrawColor(Pal.Black);
-        _r.Set(c - rm, c - rm, c + rm, c + rm);
-        float span = 360f / N;
-        for (int k = 0; k < N; k++)
-        {
-            var seg = Segs[k];
-            var col = ColorOf(seg.Id);
-            bool armed = St.ArmedNow(seg.Id);
-            float start = -90 + k * span - span / 2 + Gap / 2;
-            P.SetStyle(Paint.Style.Stroke);
-            P.StrokeCap = Paint.Cap.Butt;
-            P.StrokeWidth = th;
-            P.Color = armed ? col : Pal.Tint(col, 46);
-            canvas.DrawArc(_r, start, span - Gap, false, P);
-            // Filete fino na borda externa, na cor do setor: mostra de relance o que é cada um.
-            _r.Inset(-th / 2f + w * 0.004f, -th / 2f + w * 0.004f);
-            P.StrokeWidth = w * 0.008f;
-            P.Color = col;
-            canvas.DrawArc(_r, start, span - Gap, false, P);
-            _r.Set(c - rm, c - rm, c + rm, c + rm);
+        for (int i = 0; i < Main.Length; i++) Button(canvas, MainRect(i, w), Main[i], w, w * 0.056f);
 
-            double a = k * Math.PI * 2 / N;
-            float x = c + rm * (float)Math.Sin(a), y = c - rm * (float)Math.Cos(a);
-            Hud.Line(canvas, seg.Label, x, y + w * 0.017f, w * 0.052f, armed ? Pal.Black : Pal.Text, Pal.Body, w * 0.17f, bold: true);
+        if (Active) Countdown(canvas, w, c);
+        else
+        {
+            _key = null;
+            Hud.Line(canvas, "Desligar PC em:", c, w * 0.545f, w * 0.047f, Pal.Sub, Pal.Body, w * 0.6f);
+            for (int i = 0; i < Timers.Length; i++) Button(canvas, TimerRect(i, w), Timers[i], w, w * 0.058f);
         }
-        Hub(canvas, w, c);
+        Status(canvas, w, c);
     }
 
-    void Hub(Canvas canvas, float w, float c)
+    void Button(Canvas canvas, RectF r, Btn b, float w, float size)
+    {
+        var col = ColorOf(b.Id);
+        bool armed = St.ArmedNow(b.Id);
+        float rad = r.Height() * 0.36f;
+        P.SetStyle(Paint.Style.Fill);
+        P.Color = armed ? col : Pal.Tint(col, 40);
+        canvas.DrawRoundRect(r, rad, rad, P);
+        if (!armed)
+        {
+            P.SetStyle(Paint.Style.Stroke);
+            P.StrokeWidth = w * 0.006f;
+            P.Color = Pal.Tint(col, 170);
+            canvas.DrawRoundRect(r, rad, rad, P);
+        }
+        float maxW = r.Width() - w * 0.04f;
+        if (armed && b.Confirm)
+        {
+            Hud.Line(canvas, "Confirmar", r.CenterX(), r.CenterY() - r.Height() * 0.02f, size, Pal.Black, Pal.Body, maxW, bold: true);
+            Hud.Line(canvas, b.Label.ToLowerInvariant(), r.CenterX(), r.CenterY() + r.Height() * 0.3f, size * 0.7f, Pal.Black, Pal.Body, maxW);
+        }
+        else Hud.Line(canvas, b.Label, r.CenterX(), r.CenterY() + size * 0.34f, size, Pal.Text, Pal.Body, maxW, bold: true);
+    }
+
+    /// <summary>Desligamento marcado: o painel mostra quanto falta (e enche conforme o tempo passa). Tocar cancela.</summary>
+    void Countdown(Canvas canvas, float w, float c)
     {
         var s = St.S;
-        float rr = w * 0.185f;
-        string? armed = Segs.FirstOrDefault(sg => St.ArmedNow(sg.Id))?.Ask is { Length: > 0 } ask ? ask : null;
-        string? flash = St.FlashNow;
-
-        if (Active)
+        string key = s.ShutdownKind + "|" + s.ShutdownAction;
+        int? left = s.ShutdownLeft;
+        if (key != _key) { _key = key; _total = left ?? 1; }
+        else if (left is int l && l > _total) _total = l;
+        bool urgent = s.ShutdownKind == "pending";
+        var col = urgent ? Pal.Bad : Pal.Warn;
+        var r = PanelRect(w);
+        float rad = w * 0.07f;
+        P.SetStyle(Paint.Style.Fill);
+        P.Color = Pal.Tint(col, 34);
+        canvas.DrawRoundRect(r, rad, rad, P);
+        float frac = left is int lf ? Math.Clamp(lf / (float)Math.Max(1, _total), 0, 1) : 1;
+        if (frac > 0.01f)
         {
-            string key = s.ShutdownKind + "|" + s.ShutdownAction;
-            int? left = s.ShutdownLeft;
-            if (key != _key) { _key = key; _total = left ?? 1; }
-            else if (left is int l && l > _total) _total = l;
-            bool urgent = s.ShutdownKind == "pending";
-            var col = urgent ? Pal.Bad : Pal.Warn;
-            _r.Set(c - rr, c - rr, c + rr, c + rr);
-            P.SetStyle(Paint.Style.Stroke);
-            P.StrokeCap = Paint.Cap.Round;
-            P.StrokeWidth = w * 0.03f;
-            P.Color = Pal.Track;
-            canvas.DrawArc(_r, -90, 360, false, P);
-            float frac = left is int lf ? Math.Clamp(lf / (float)Math.Max(1, _total), 0, 1) : 1;
-            if (frac > 0.005f) { P.Color = col; canvas.DrawArc(_r, -90, 360 * frac, false, P); }
-            string verb = s.ShutdownAction == "restart" ? "Reinicia em" : "Desliga em";
-            Hud.Line(canvas, verb, c, c - w * 0.08f, w * 0.05f, Pal.Sub, Pal.Body, w * 0.27f);
-            Hud.Line(canvas, left is int sec ? PcStore.Clock(sec) : "--", c, c + w * 0.045f, w * 0.15f, Pal.Text, Pal.Num, w * 0.27f);
-            Hud.Line(canvas, armed != null ? "Toque de novo" : "Toque: cancelar", c, c + w * 0.115f, w * 0.045f, armed != null ? Pal.Warn : col, Pal.Body, w * 0.27f);
-            return;
+            canvas.Save();
+            _clip.Reset();
+            _clip.AddRoundRect(r, rad, rad, Android.Graphics.Path.Direction.Cw!);
+            canvas.ClipPath(_clip);
+            P.Color = Pal.Tint(col, 70);
+            canvas.DrawRect(r.Left, r.Top, r.Left + r.Width() * frac, r.Bottom, P);
+            canvas.Restore();
         }
-        _key = null;
-        Hud.Line(canvas, s.Name, c, c - w * 0.055f, w * 0.062f, Pal.Text, Pal.Body, w * 0.27f, bold: true);
-        string line; AColor lc;
-        if (armed != null) { line = "Toque de novo"; lc = Pal.Warn; }
-        else if (flash != null) { line = flash; lc = St.MsgColor; }
-        else if (!s.Online) { line = "Offline"; lc = Pal.Bad; }
-        else { line = "Online"; lc = Pal.Good; }
-        Hud.Line(canvas, line, c, c + w * 0.02f, w * 0.054f, lc, Pal.Body, w * 0.27f);
-        if (armed != null) Hud.Line(canvas, "para " + armed, c, c + w * 0.085f, w * 0.045f, Pal.Sub, Pal.Body, w * 0.27f);
+        P.SetStyle(Paint.Style.Stroke);
+        P.StrokeWidth = w * 0.006f;
+        P.Color = Pal.Tint(col, 190);
+        canvas.DrawRoundRect(r, rad, rad, P);
+        float maxW = r.Width() - w * 0.06f;
+        string verb = s.ShutdownAction == "restart" ? "Reinicia em" : "Desliga em";
+        Hud.Line(canvas, verb, c, r.Top + w * 0.058f, w * 0.044f, Pal.Sub, Pal.Body, maxW);
+        Hud.Line(canvas, left is int sec ? PcStore.Clock(sec) : "--", c, r.Top + w * 0.143f, w * 0.095f, Pal.Text, Pal.Num, maxW);
+        Hud.Line(canvas, "Toque para cancelar", c, r.Bottom - w * 0.022f, w * 0.04f, col, Pal.Body, maxW);
+    }
+
+    /// <summary>Uma linha na base: o aviso do toque de confirmação, a resposta do último comando ou o estado do PC.</summary>
+    void Status(Canvas canvas, float w, float c)
+    {
+        var s = St.S;
+        var armed = Main.FirstOrDefault(b => St.ArmedNow(b.Id) && b.Confirm);
+        string line; AColor col;
+        if (armed != null) { line = "Toque de novo para " + armed.Ask; col = Pal.Warn; }
+        else if (St.FlashNow is { } flash) { line = flash; col = St.MsgColor; }
+        else if (!s.Online) { line = s.Name + " · Offline"; col = Pal.Bad; }
+        else { line = s.Name + " · Online"; col = Pal.Good; }
+        Hud.Line(canvas, line, c, w * 0.815f, w * 0.05f, col, Pal.Body, w * 0.5f);
     }
 }

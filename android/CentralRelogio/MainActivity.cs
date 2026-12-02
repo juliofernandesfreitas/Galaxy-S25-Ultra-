@@ -71,6 +71,7 @@ public class MainActivity : Activity
     {
         base.OnResume();
         _resumed = true;
+        _pager?.RequestFocus();
         if (Ready && _pager != null) { Poll(++_gen); Tick(++_tick); MonitorService.Sync(this); }
     }
 
@@ -108,11 +109,15 @@ public class MainActivity : Activity
         var pages = new RoundPage[] { new TelemetryPage(this, _st), new PowerPage(this, _st), new SettingsPage(this, _st) };
         foreach (var p in pages) { _pager.Add(p); _pages.Add(p); }
         root.AddView(_pager, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        // Foco ativo no pager: o giro da coroa sempre tem para onde ir.
+        _pager.Focusable = true;
+        _pager.FocusableInTouchMode = true;
         var dots = new DotsView(this, _pager, _st);
         _pages.Add(dots);
         root.AddView(dots, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         _pager.Moved = () => dots.Invalidate();
         SetContentView(root);
+        _pager.RequestFocus();
         SyncState();
         Redraw();
         if (_resumed) { Poll(++_gen); Tick(++_tick); }
@@ -244,23 +249,31 @@ public class MainActivity : Activity
     static string Short(string s) => s.Length > 40 ? s[..40] : s;
 
     /// <summary>
-    /// A coroa troca o perfil na primeira tela (e no modo clean, em qualquer uma). Cada passo vibra. Nas outras
-    /// telas ela não faz nada, para um giro sem querer não mudar nada.
+    /// A coroa (e o aro de toque do Galaxy Watch 7) troca o perfil na primeira tela (e no modo clean, em qualquer uma).
+    /// Cada passo vibra. Nas outras telas ela não faz nada, para um giro sem querer não mudar nada.
+    /// O evento é pego aqui, na Activity, antes de qualquer view: nenhuma página pode "comer" o giro.
+    /// O valor do eixo é somado em unidades de giro (horário = positivo); um passo a cada 0,6 unidade, no máximo
+    /// um a cada 90 ms, para um giro rápido não pular vários perfis de uma vez.
     /// </summary>
+    long _crownAt, _crownMoveAt;
+
     public override bool DispatchGenericMotionEvent(MotionEvent? ev)
     {
-        if (ev != null && ev.Action == MotionEventActions.Scroll && ev.IsFromSource(InputSourceType.RotaryEncoder) && _pager != null)
+        if (ev != null && ev.Action == MotionEventActions.Scroll && _pager != null && ev.GetAxisValue(Axis.Scroll) != 0f)
         {
             if (_pager.Index == 0 || _st.Clean)
             {
-                // Sentido horário = próximo perfil. O valor do eixo vem negativo no horário.
-                _crown += -ev.GetAxisValue(Axis.Scroll);
-                float step = Math.Max(24f, ViewConfiguration.Get(this)!.ScaledVerticalScrollFactor * 0.5f);
-                int moves = (int)(_crown / step);
-                if (moves != 0)
+                float v = -ev.GetAxisValue(Axis.Scroll); // o eixo vem negativo no sentido horário
+                long now = SystemClock.ElapsedRealtime();
+                if (now - _crownAt > 400 || Math.Sign(v) != Math.Sign(_crown)) _crown = 0;
+                _crownAt = now;
+                _crown += v;
+                if (Math.Abs(_crown) >= 0.6f && now - _crownMoveAt >= 90)
                 {
-                    _crown -= moves * step;
-                    StepProfile(Math.Sign(moves));
+                    int dir = _crown > 0 ? 1 : -1;
+                    _crown = 0;
+                    _crownMoveAt = now;
+                    StepProfile(dir);
                     try { _pager.PerformHapticFeedback(Build.VERSION.SdkInt >= (BuildVersionCodes)34 ? (FeedbackConstants)18 : FeedbackConstants.ClockTick); } catch { }
                 }
             }
