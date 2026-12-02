@@ -7,6 +7,12 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.26.2", "data": "2026-12-02", "titulo": "Reiniciar no outro sistema: desempate",
+          "mudou": [
+            "Com mais de uma entrada parecida com Debian no firmware, a Central escolhe a que se chama exatamente \"debian\". Se ainda sobrar dúvida, o aviso mostra os nomes das entradas para você escolher em Configurações."
+          ]
+        },
+        {
           "v": "3.26.1", "data": "2026-12-02", "titulo": "Correção do Reiniciar no outro sistema",
           "corrigido": [
             "No Windows, a leitura das entradas do firmware falhava com \"No data is available for encoding 850\". Agora a Central registra as páginas de código do Windows ao abrir e, se mesmo assim faltar, lê em UTF-8."
