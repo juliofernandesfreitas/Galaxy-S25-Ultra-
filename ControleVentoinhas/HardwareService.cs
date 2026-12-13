@@ -331,6 +331,15 @@ public sealed class HardwareService : IDisposable
 #if WINDOWS
     internal bool Preview { get; private init; }
 
+    // Teste integrado: mantém os bloqueios do modo de prévia mesmo com sensores reais.
+    internal static HardwareService ReadOnlyPreview(AppConfig cfg)
+    {
+        if (AppConfig.FolderOverride == null) throw new InvalidOperationException();
+        var hw = new HardwareService { Preview = true };
+        try { hw.OpenCore(cfg); return hw; }
+        catch { hw.Dispose(); throw; }
+    }
+
     internal static HardwareService Offline(AppConfig cfg)
     {
         var hw = new HardwareService { Preview = true };
@@ -343,6 +352,13 @@ public sealed class HardwareService : IDisposable
     {
 #if WINDOWS
         if (Preview) throw new InvalidOperationException();
+#endif
+        OpenCore(cfg);
+    }
+
+    void OpenCore(AppConfig cfg)
+    {
+#if WINDOWS
         _opened = true; // Dispose também tenta fechar uma abertura parcial.
         StartupLog.Run("LibreHardwareMonitor.Open", _pc.Open);
 #else
@@ -437,6 +453,9 @@ public sealed class HardwareService : IDisposable
         }
         foreach (var p in cfg.Profiles)
             foreach (var f in Fans) AppConfig.SettingsIn(p, f.Id);
+#if WINDOWS
+        if (!Preview)
+#endif
         cfg.Save();
 
         _plan = ControlPlan.From(cfg, this);

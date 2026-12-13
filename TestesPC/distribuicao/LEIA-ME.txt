@@ -1,0 +1,68 @@
+CENTRAL DO PC  3.28.1    |    Windows 11 x64
+Guia de instalação e recuperação    •    13/12/2026
+
+PRIMEIRA ABERTURA
+1. Extraia todos os arquivos do ZIP em uma nova pasta local. Deixe o EXE, a
+   fonte do QuestPDF, os dois arquivos do app e integridade.sha256 juntos.
+2. Se houver uma Central aberta, escolha Sair no ícone da bandeja.
+3. Abra "Modo seguro.cmd" para conferir o pacote e testar módulos, ou
+   "Instalar ou reparar.cmd" para instalar sem iniciar o monitoramento.
+   O executável mantém a solicitação de administrador da versão original.
+4. Depois da instalação, abra a Central pelo Menu Iniciar para retomar o
+   funcionamento normal. Só então os seus perfis voltarão a ser aplicados.
+   Para usar a cópia portátil, abra CentralDoPC.exe e recuse a oferta de instalação.
+
+MODO SEGURO
+O comando .\CentralDoPC.exe --safe-mode abre uma janela independente.
+O modo seguro não controla a temperatura. Ele não envia comandos manuais
+às ventoinhas, não inicia overclock e não altera a tensão. Cada teste é
+executado em um processo separado, com limite de 60 segundos na interface.
+
+Comece com Arquivos, Configurações, Gabinete e Janela principal. Depois
+escolha Janela e sensores reais. O teste se encerra sozinho. Se falhar, teste
+CPU, GPU, placa-mãe, armazenamento, NVIDIA e OpenRGB individualmente.
+Um recurso indisponível não identifica sozinho a causa de uma queda.
+Após duas execuções normais interrompidas, a próxima oferece o modo seguro.
+
+REGISTROS
+Abra %LOCALAPPDATA%\CentralDoPC\Diagnostico pelo Explorador de Arquivos.
+Se a pasta local não permitir gravação, consulte %TEMP%\CentralDoPC\Diagnostico.
+No modo seguro, Exportar ZIP inclui o resumo e os registros técnicos.
+Os arquivos de configuração, tokens, perfis, sessões e dumps ficam fora do ZIP.
+A coleta opcional de minidumps do Windows fica em Minidumps locais.
+Dumps podem conter dados privados. Não os compartilhe em um repositório.
+
+MANUTENÇÃO PELO POWERSHELL
+Abra o PowerShell na pasta extraída. Escolha um comando de cada vez.
+
+.\CentralDoPC.exe --safe-mode
+.\CentralDoPC.exe --instalar
+.\CentralDoPC.exe --reparar
+.\CentralDoPC.exe --atualizar
+.\CentralDoPC.exe --reverter
+.\CentralDoPC.exe --desinstalar
+
+Instalar, reparar e atualizar usam a versão da pasta extraída, após confirmação.
+Para atualizar, use o ZIP da versão desejada. O fluxo de atualização automática
+continua disponível para quem instalou. Para reparar, use um ZIP íntegro.
+Desinstalar preserva os dados pessoais da Central. Os atalhos .cmd são da
+pasta extraída. Para abrir o modo seguro da instalação execute no PowerShell
+
+& "$env:ProgramFiles\Central do PC\CentralDoPC.exe" --safe-mode
+
+REVERSÃO
+Se a atualização falhar, a Central tenta desfazer a troca. Para retornar à cópia
+anterior verificada use --reverter no EXE 3.28.1 da pasta extraída. Essa opção
+exige uma instalação anterior e pode restaurar a 3.28.0 com a falha conhecida.
+Se precisar voltar à 3.27.1, use o ZIP oficial indicado no relatório técnico.
+Desinstale a 3.28.1 sem apagar os dados, extraia o ZIP anterior em outra pasta
+e abra o executável dele. Verifique a preferência de atualização automática
+antes de continuar usando uma versão antiga.
+
+A Central lê %APPDATA%\ControleVentoinhas. Este pacote não restaura nem
+substitui a pasta ControleVentoinhas_BACKUP. Não copie dados por cima de
+uma configuração nova sem antes preservar a pasta ativa separadamente.
+
+Em caso de falha de controle ou temperatura anormal, interrompa a carga e
+verifique a refrigeração. Nenhum processo consegue garantir a devolução
+do controle se for encerrado à força ou se o driver deixar de responder.

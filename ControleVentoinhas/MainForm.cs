@@ -148,7 +148,7 @@ public partial class MainForm : Form, IRemoteHost
                 string m = ocMsg; ocMsg = null;
                 BeginInvoke(() => MessageBox.Show(this, m, "Overclock da placa de vídeo", MessageBoxButtons.OK, MessageBoxIcon.Warning));
             }
-            if (_hw.BoardChipMissing)
+            if (!_hw.Preview && _hw.BoardChipMissing)
                 BeginInvoke(() => MessageBox.Show(this,
                     "Não consegui ler o chip da placa-mãe, então as ventoinhas do gabinete e os sensores da placa não aparecem.\n\n" +
                     "Quase sempre é outro programa usando o chip ao mesmo tempo. Feche a versão antiga deste programa (ícone perto do relógio → Sair), " +

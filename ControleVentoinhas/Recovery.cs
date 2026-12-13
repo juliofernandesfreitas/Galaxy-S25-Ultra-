@@ -16,6 +16,7 @@ internal static class Recovery
         ["montagem"] = "Simulação de montagem • cálculo sem controle",
         ["diagnostico"] = "Janela de diagnóstico • sem coleta",
         ["interface"] = "Janela principal • dados de teste, sem controle",
+        ["integrado"] = "Janela e sensores reais • leitura sem controle",
         ["oculto"] = "Inicialização minimizada • dados de teste",
         ["pawnio"] = "Registro do PawnIO",
         ["cpu"] = "LibreHardwareMonitor • CPU",
@@ -129,13 +130,13 @@ internal static class Recovery
                 using (var hw = HardwareService.Offline(cfg))
                 using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(50)))
                     return MountAdvisor.Run(MountAdvisor.FromLive(cfg, hw, new History()), null, timeout.Token).Plans.Count > 0;
-            case "timeline": case "interface": case "oculto":
+            case "timeline": case "interface": case "oculto": case "integrado":
                 string isolated = Directory.CreateTempSubdirectory("CentralPC-teste-").FullName;
                 string? previous = AppConfig.FolderOverride;
                 AppConfig.FolderOverride = isolated;
                 try
                 {
-                    if (id != "timeline") return Preview(cfg, id == "oculto");
+                    if (id != "timeline") return Preview(cfg, id == "oculto", id == "integrado");
                     using var hw = HardwareService.Offline(cfg);
                     using var sessions = new SessionController(cfg, hw);
                     using var timeline = new EventTimeline(cfg, hw, sessions, null);
@@ -185,12 +186,18 @@ internal static class Recovery
         finally { pc.Close(); }
     }
 
-    internal static bool Preview(AppConfig cfg, bool hidden)
+    internal static bool Preview(AppConfig cfg, bool hidden, bool sensors = false)
     {
         if (AppConfig.FolderOverride == null) throw new InvalidOperationException();
         cfg.RemoteEnabled = cfg.Rgb.Enabled = cfg.Clima.Enabled = cfg.Datalog.AutoRecord = false;
-        using var hw = HardwareService.Offline(cfg);
-        using var form = new MainForm(cfg, hw, hidden, "Gabinete") { Opacity = 0, Enabled = false, ShowInTaskbar = false };
+        using var hw = sensors ? HardwareService.ReadOnlyPreview(cfg) : HardwareService.Offline(cfg);
+        if (sensors)
+        {
+            var snapshot = hw.Latest;
+            StartupLog.Write($"LEITURA cpu={snapshot.Cpu != null} gpu={snapshot.Gpu != null} canais={hw.Fans.Count} rpm={snapshot.Fans.Count(f => f.Rpm > 0)}");
+            if (!hw.Preview || hw.Fans.Count == 0 || snapshot.Fans.Any(f => f.Applied.HasValue)) return false;
+        }
+        using var form = new MainForm(cfg, hw, hidden, sensors ? "Ventoinhas" : "Gabinete") { Opacity = 0, Enabled = false, ShowInTaskbar = false };
         bool shown = false, ready = false;
         form.Shown += (_, _) => shown = true;
         using var timer = new System.Windows.Forms.Timer { Interval = 150 };
@@ -198,7 +205,8 @@ internal static class Recovery
         {
             timer.Stop();
             StartupLog.Write($"PREVIEW handle={form.IsHandleCreated} visible={form.Visible} shown={shown} started={form.RuntimeStarted}");
-            ready = form.IsHandleCreated && form.Visible != hidden && shown != hidden && form.RuntimeStarted;
+            ready = form.IsHandleCreated && form.Visible != hidden && shown != hidden && form.RuntimeStarted
+                && hw.Fans.All(f => f.Applied == null);
             form.QuitForHandoff();
         };
         timer.Start();
