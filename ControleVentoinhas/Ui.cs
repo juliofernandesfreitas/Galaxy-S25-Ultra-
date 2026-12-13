@@ -1179,7 +1179,7 @@ public class NiceCombo : ComboBox
         using (var bg = new SolidBrush(sel ? Theme.Mix(Theme.Surface2, Theme.Accent, 0.35f) : Theme.Surface2)) g.FillRectangle(bg, e.Bounds);
         if (e.Index >= 0)
         {
-            string text = GetItemText(Items[e.Index]);
+            string text = GetItemText(Items[e.Index]) ?? "";
             var r = new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 8, e.Bounds.Height);
             TextRenderer.DrawText(g, text, Font, r, sel ? Color.White : Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }

@@ -81,6 +81,7 @@ public partial class MainForm
                     "Reiniciar no " + state.TargetLabel, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             _power.RestartInto(entry, state.TargetLabel, $"Reiniciar no {state.TargetLabel}. Pedido neste PC.");
         };
+        if (_hw.Preview) return;
         HandleCreated += (_, _) => Load();
         if (IsHandleCreated) Load();
     }

@@ -89,7 +89,7 @@ public class GabinetePage : Panel
         mountFlow.Controls.AddRange(new Control[] { _mountGo, _mountText, _mountList });
         mountFlow.Resize += (_, _) =>
         {
-            int w = mountFlow.ClientSize.Width - 2;
+            int w = Math.Max(1, mountFlow.ClientSize.Width - 2);
             _mountGo.Width = w; _mountText.Width = w; _mountList.Width = w;
             foreach (var it in _mountItems) it.Width = w;
             FitMountText();
@@ -102,10 +102,6 @@ public class GabinetePage : Panel
             if (snapNow == null) return;
             MountJob.Shared.Start(MountAdvisor.FromLive(_cfg, _hw, _history));
         };
-        MountJob.Shared.Changed += OnMountChanged;
-        Disposed += (_, _) => MountJob.Shared.Changed -= OnMountChanged;
-        ShowMount(MountJob.Shared.State);
-
         _fanCard = new Card { Padding = new Padding(14, 12, 14, 12) };
         var fanList = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Surface };
         var filterRow = new Panel { Height = 46, BackColor = Theme.Surface, Margin = new Padding(0, 0, 0, 8) };
@@ -210,6 +206,10 @@ public class GabinetePage : Panel
         Resize += (_, _) => LayoutPage();
         ApplyScenario(0);
         ShowInfo();
+        // ShowMount chama LayoutPage. Todos os cartões e cenários precisam existir primeiro.
+        MountJob.Shared.Changed += OnMountChanged;
+        Disposed += (_, _) => MountJob.Shared.Changed -= OnMountChanged;
+        ShowMount(MountJob.Shared.State);
     }
 
     /// <summary>Chave com o nome do lado (clicar no nome também liga e desliga).</summary>
@@ -226,7 +226,16 @@ public class GabinetePage : Panel
         return p;
     }
 
+    bool _layingOut;
     void LayoutPage()
+    {
+        if (_layingOut || Disposing || IsDisposed) return;
+        _layingOut = true;
+        try { ArrangeCards(); }
+        finally { _layingOut = false; }
+    }
+
+    void ArrangeCards()
     {
         const int pad = 16, gap = 14;
         int avail = ClientSize.Width - pad * 2;
@@ -237,8 +246,10 @@ public class GabinetePage : Panel
         int scenH = 46 + Scenarios.Length * 64 + 8;
         int fanH = 46 + 54 + _fanRows.Count * 58 + 44;
         int loadH = 46 + 28 + 2 * (18 + 30) + 16;
-        int mountH = 46 + 40 + _mountText.Height + 6 + _mountItems.Count * 64 + 8;
         _scenCard.Bounds = new Rectangle(x, y, leftW, scenH);
+        // A largura altera a quebra de linhas e a altura da descrição.
+        _mountCard.Width = leftW;
+        int mountH = 46 + 40 + _mountText.Height + 6 + _mountItems.Count * 64 + 8;
         _mountCard.Bounds = new Rectangle(x, y + scenH + gap, leftW, mountH);
         int y2 = y + scenH + mountH + gap * 2;
         _fanCard.Bounds = new Rectangle(x, y2, leftW, fanH);
@@ -270,7 +281,7 @@ public class GabinetePage : Panel
     void OnMountChanged()
     {
         if (IsDisposed || !IsHandleCreated) return;
-        try { BeginInvoke(() => ShowMount(MountJob.Shared.State)); } catch (InvalidOperationException) { }
+        try { BeginInvoke(() => { if (!Disposing && !IsDisposed) ShowMount(MountJob.Shared.State); }); } catch (InvalidOperationException) { }
     }
 
     void ShowMount(MountState st)

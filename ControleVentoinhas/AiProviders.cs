@@ -165,7 +165,8 @@ public static class AiClient
         catch (AiHttpException e) when (e.Status == HttpStatusCode.NotFound)
         {
             // Modelo aposentado ou nome errado: pergunta ao Google quais existem e usa um Flash.
-            var model = _geminiFallbackModel ?? await PickGeminiModelAsync(s.Key!, ct) ?? throw e;
+            var model = _geminiFallbackModel ?? await PickGeminiModelAsync(s.Key!, ct);
+            if (model == null) throw;
             var text = await GeminiOnceAsync(model, s, system, user, schema, ct);
             _geminiFallbackModel = model;
             return text;

@@ -478,6 +478,11 @@ public class AppConfig
 
     public static string FilePath => Path.Combine(Folder, "config.json");
 
+#if WINDOWS
+    internal static AppConfig ParseStartup(string json) =>
+        JsonSerializer.Deserialize<AppConfig>(json, JsonOpts) ?? throw new InvalidDataException();
+#endif
+
     public static AppConfig Load() => LoadFrom(FilePath) ?? new AppConfig();
 
     public static AppConfig? LoadFrom(string path)

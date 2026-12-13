@@ -11,7 +11,7 @@ public partial class MainForm
         _rgb = new RgbService(_hw, _cfg.Rgb);
         _rgb.StatusChanged += () =>
         {
-            try { if (IsHandleCreated && !IsDisposed) BeginInvoke(() => _rgbPage?.RefreshStatus()); } catch { }
+            try { if (IsHandleCreated && !IsDisposed) BeginInvoke(() => { if (!IsDisposed && !Disposing && !_exiting) _rgbPage?.RefreshStatus(); }); } catch { }
         };
         _rgbPage = new RgbPage(_cfg, () => _rgb, RgbChanged);
         AddPage("RGB", _rgbPage);

@@ -211,6 +211,9 @@ public sealed partial class RemoteServer : IDisposable
             _saveNow();
         }
         ServerId = _cfg.RemoteId;
+#if WINDOWS
+        if (!hw.Preview)
+#endif
         PcIdentity.Warm();
         _guestSweep = new System.Threading.Timer(_ => SweepGuests(), null, 30_000, 30_000);
         Notices = new PcNotices(cfg, () => _host.Sessions.GameRunning, () => _hw.Latest.GpuLoad)
@@ -236,7 +239,14 @@ public sealed partial class RemoteServer : IDisposable
             try
             {
                 var app = Build(port, stopping.Token);
+#if WINDOWS
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                StartupLog.Write("INICIO Kestrel");
+#endif
                 await app.StartAsync();
+#if WINDOWS
+                StartupLog.Write($"OK Kestrel {System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms");
+#endif
                 _app = app; _stopping = stopping; Port = port;
                 if (!LoopbackOnly)
                 {
@@ -248,6 +258,9 @@ public sealed partial class RemoteServer : IDisposable
             catch (Exception ex)
             {
                 stopping.Dispose();
+#if WINDOWS
+                StartupLog.Error("Kestrel", ex);
+#endif
                 LastError = BindError(ex, port);
             }
         }

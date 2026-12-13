@@ -144,7 +144,6 @@ public sealed class NvmlTuner : IGpuTuner
         IntPtr lib = IntPtr.Zero;
         foreach (var path in new[]
         {
-            "nvml.dll",
             Path.Combine(Environment.SystemDirectory, "nvml.dll"),
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NVIDIA Corporation", "NVSMI", "nvml.dll"),
         })
@@ -165,9 +164,9 @@ public sealed class NvmlTuner : IGpuTuner
         _lib = lib;
         why = "";
         var init = Fn<FnVoid>("nvmlInit_v2") ?? Fn<FnVoid>("nvmlInit");
-        _shutdown = Fn<FnVoid>("nvmlShutdown");
         _err = Fn<FnErr>("nvmlErrorString");
         if (init == null || init() != NVML_SUCCESS) { why = "Não consegui iniciar a NVML."; return; }
+        _shutdown = Fn<FnVoid>("nvmlShutdown");
         var count = Fn<FnUint>("nvmlDeviceGetCount_v2") ?? Fn<FnUint>("nvmlDeviceGetCount");
         if (count == null || count(out uint n) != NVML_SUCCESS || n == 0) { why = "Nenhuma placa NVIDIA encontrada."; return; }
         var byIndex = Fn<FnHandleByIndex>("nvmlDeviceGetHandleByIndex_v2") ?? Fn<FnHandleByIndex>("nvmlDeviceGetHandleByIndex");
@@ -369,11 +368,16 @@ public sealed class NvApiOc
 
     NvApiOc(IntPtr gpu, FnPstates get, FnPstates set) { _gpu = gpu; _get = get; _set = set; }
 
+    // Os delegates consultados vivem enquanto o módulo permanecer carregado.
+    static readonly Lazy<IntPtr> Module = new(() =>
+        NativeLibrary.TryLoad(Path.Combine(Environment.SystemDirectory, "nvapi64.dll"), out var lib) ? lib : IntPtr.Zero);
+
     public static NvApiOc? TryOpen()
     {
         try
         {
-            if (!NativeLibrary.TryLoad("nvapi64.dll", out var lib) || !NativeLibrary.TryGetExport(lib, "nvapi_QueryInterface", out var q)) return null;
+            var lib = Module.Value;
+            if (lib == IntPtr.Zero || !NativeLibrary.TryGetExport(lib, "nvapi_QueryInterface", out var q)) return null;
             var query = Marshal.GetDelegateForFunctionPointer<FnQuery>(q);
             T? F<T>(uint id) where T : Delegate { var p = query(id); return p == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<T>(p); }
             var init = F<FnInit>(ID_Initialize); var en = F<FnEnum>(ID_EnumPhysicalGPUs);

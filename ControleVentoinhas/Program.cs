@@ -3,140 +3,170 @@ namespace ControleVentoinhas;
 static class Program
 {
     const string Title = "Central do PC";
-
-    /// <summary>Abriu logo depois de instalar uma atualização (mostra o aviso perto do relógio).</summary>
     public static bool JustUpdated { get; private set; }
-
-    /// <summary>Roda sem janela e sem ícone, como SYSTEM, antes do login (3.27: --antes-do-login).</summary>
     public static bool BeforeLogin { get; private set; }
-
-    /// <summary>Erro que impede abrir: caixa de mensagem; sem janela (antes do login) não há ninguém para ler, vai para o arquivo.</summary>
-    static void Fatal(string text, MessageBoxIcon icon)
-    {
-        if (!BeforeLogin) { MessageBox.Show(text, Title, MessageBoxButtons.OK, icon); return; }
-        try
-        {
-            Directory.CreateDirectory(AppConfig.Folder);
-            File.AppendAllText(Path.Combine(AppConfig.Folder, "antes-do-login-erro.txt"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {text}\r\n");
-        }
-        catch { }
-    }
+    static HardwareService? _hardware;
 
     [STAThread]
-    static void Main(string[] args)
+    static int Main(string[] args)
     {
-        // Páginas de código do Windows (850, 1252...): o .NET só traz UTF-8/16 por padrão. O bcdedit e outros programas
-        // do sistema escrevem na página OEM; sem isto, Encoding.GetEncoding(850) dá "No data is available for encoding 850".
-        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        StartupLog.Open();
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is Exception ex) StartupLog.Error("processo", ex);
+            StopHardware();
+        };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => StopHardware();
+        TaskScheduler.UnobservedTaskException += (_, e) => StartupLog.Error("tarefa", e.Exception);
         BeforeLogin = args.Contains(PreLoginTask.ModeArg);
+        bool probe = args.Any(a => a.StartsWith("--teste=", StringComparison.Ordinal));
+        try
+        {
+            // Evita a caixa Continuar do WinForms com o controle de ventoinhas ainda rodando.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+            StartupLog.Run("WinForms", () => ApplicationConfiguration.Initialize());
+            if (probe) return Recovery.RunProbe(args.First(a => a.StartsWith("--teste=", StringComparison.Ordinal))[8..]);
+            return Run(args);
+        }
+        catch (Exception ex)
+        {
+            StopHardware();
+            StartupLog.Error("fatal", ex);
+            if (!BeforeLogin && !probe)
+            {
+                string text = $"A Central foi interrompida em {StartupLog.LastStage} ({ex.GetType().Name}).\n" +
+                    (StartupLog.Available ? "Registros em " + StartupLog.Folder : "Não foi possível gravar o registro.");
+                if (args.Contains("--safe-mode")) MessageBox.Show(text, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                else if (MessageBox.Show(text + "\n\nAbrir o modo seguro?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Error) == DialogResult.Yes)
+                    try { Recovery.RestartSafe(); } catch (Exception e) { StartupLog.Error("recuperacao", e); }
+            }
+            return 1;
+        }
+    }
+
+    static void StopHardware()
+    {
+        try { _hardware?.Shutdown(); } catch (Exception ex) { StartupLog.Error("parada", ex); }
+    }
+
+    static int Run(string[] args)
+    {
+        StartupLog.Run("codificacao", () => System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance));
         if (BeforeLogin)
         {
-            // Sem a pasta do usuário não há config.json para servir: não abre (nunca cria uma configuração nova no SYSTEM)
-            if (PreLoginTask.ConfigArg(args) is not { Length: > 0 } cf || !Directory.Exists(cf) || !File.Exists(Path.Combine(cf, "config.json"))) return;
+            if (PreLoginTask.ConfigArg(args) is not { Length: > 0 } cf || !File.Exists(Path.Combine(cf, "config.json"))) return 1;
             AppConfig.FolderOverride = cf;
         }
+        StartupLog.Mark("instancia");
         using var mutex = new Mutex(true, @"Global\ControleVentoinhas_UnicaInstancia", out bool first);
-        // "Aplicativos instalados → Desinstalar"
-        if (args.Contains("--desinstalar"))
-        {
-            ApplicationConfiguration.Initialize();
-            if (!first)
-                MessageBox.Show("Feche a Central do PC antes de desinstalar (ícone perto do relógio → Sair).", Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            else
-                Installer.Uninstall();
-            return;
-        }
-        if (!first && BeforeLogin) return;   // já tem uma Central rodando (a do usuário ou outra sem janela)
+        bool maintenance = !BeforeLogin && args.Any(Recovery.Commands.Contains);
         bool handedOver = false;
         if (!first)
         {
+            if (BeforeLogin) return 0;
             bool acquired = false;
-            // A Central sem janela (antes do login) está servindo: pede a vez e espera ela sair (devolve as ventoinhas à BIOS, salva)
-            bool handoff = PreLogin.HostRunning();
-            if (handoff) { PreLogin.AskHostToQuit(); handedOver = true; }
-            if (args.Contains("--reiniciar") || handoff)
+            if (PreLogin.HostRunning()) { PreLogin.AskHostToQuit(); handedOver = true; }
+            if (args.Contains("--reiniciar") || handedOver)
             {
-                // Espera a versão anterior terminar de fechar (devolver as ventoinhas à BIOS, salvar)
-                try { acquired = mutex.WaitOne(handoff ? 45000 : 60000); }
+                try { acquired = mutex.WaitOne(handedOver ? 45000 : 60000); }
                 catch (AbandonedMutexException) { acquired = true; }
             }
             if (!acquired)
             {
-                MessageBox.Show("A Central do PC já está aberta.\nProcure o ícone perto do relógio do Windows.",
-                    Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
+                MessageBox.Show("A Central já está aberta. Feche pelo ícone perto do relógio antes de continuar.", Title);
+                return 2;
             }
         }
 
-        // Versão nova já baixada: entra agora, antes de mexer no hardware, e o exe novo abre no lugar deste
-        Installer.CleanupOld();
-        if (Installer.ApplyPending())
+        StartupLog.Inspect();
+        if (maintenance) return Recovery.Maintenance(args);
+        if (!BeforeLogin && StartupLog.Failures >= 2 &&
+            MessageBox.Show($"A Central foi interrompida {StartupLog.Failures} vezes seguidas.\nÚltima etapa registrada: {StartupLog.Previous}\n\nAbrir em modo seguro?",
+                Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+            return Recovery.Maintenance(["--safe-mode"]);
+
+        if (!BeforeLogin && !args.Contains("--minimizado") && !args.Contains("--reiniciar") && !Installer.IsInstalled &&
+            Recovery.OfferInstall()) return 0;
+
+        StartupLog.Begin();
+        if (StartupLog.Run("atualizacao.pendente", Installer.ApplyPending))
         {
-            try { Installer.StartInstalled(args.Where(a => a != "--atualizado").Append("--atualizado")); return; } catch { }
+            try { Installer.StartInstalled(args.Where(a => a != "--atualizado").Append("--atualizado")); }
+            catch { Installer.Rollback(); throw; }
+            StartupLog.Complete();
+            return 0;
         }
 
-        var cfg = AppConfig.Load();
-        cfg.EnsureDefaults();
-
-        // Atalhos: --perfil="Nome do perfil"  --pagina=Gráficos
+        var cfg = StartupLog.Run("configuracao", LoadConfig);
         string? Arg(string name) => args.FirstOrDefault(a => a.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase))?[(name.Length + 1)..].Trim('"');
-        if (Arg("--perfil") is string perfil && cfg.Profiles.Any(p => p.Name.Equals(perfil, StringComparison.OrdinalIgnoreCase)))
-            cfg.ActiveProfile = cfg.Profiles.First(p => p.Name.Equals(perfil, StringComparison.OrdinalIgnoreCase)).Name;
-
-        ApplicationConfiguration.Initialize();
-        Application.SetColorMode(cfg.Theme switch
+        if (Arg("--perfil") is string perfil && cfg.Profiles.FirstOrDefault(p => p.Name.Equals(perfil, StringComparison.OrdinalIgnoreCase)) is { } profile)
+            cfg.ActiveProfile = profile.Name;
+        StartupLog.Run("tema", () =>
         {
-            ThemeMode.Claro => SystemColorMode.Classic,
-            ThemeMode.Escuro => SystemColorMode.Dark,
-            _ => SystemColorMode.System
+            Application.SetColorMode(cfg.Theme switch
+            {
+                ThemeMode.Claro => SystemColorMode.Classic,
+                ThemeMode.Escuro => SystemColorMode.Dark,
+                _ => SystemColorMode.System
+            });
+            Theme.Dark = Application.IsDarkModeEnabled;
         });
-        Theme.Dark = Application.IsDarkModeEnabled;
 
-        if (!LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled)
-        {
-            Fatal("O driver PawnIO não está instalado. Ele é necessário para controlar as ventoinhas.\n\n" +
-                  "Instale com:  winget install namazso.PawnIO", MessageBoxIcon.Error);
-            return;
-        }
-
+        if (!StartupLog.Run("PawnIO", () => LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled))
+            return Unavailable("O driver PawnIO não está instalado.");
         JustUpdated = args.Contains("--atualizado");
-        // Reabrindo (atualização ou reinício): a versão anterior pode ainda estar soltando o driver; tenta de novo por alguns segundos
-        var hw = new HardwareService();
+        var hw = StartupLog.Run("hardware.criar", () => new HardwareService());
         for (int attempt = 1; ; attempt++)
         {
-            try { hw.Open(cfg); break; }
+            try { StartupLog.Run("hardware.abrir", () => hw.Open(cfg)); break; }
             catch (Exception ex)
             {
-                try { hw.Dispose(); } catch { }
+                hw.Dispose();
                 if ((args.Contains("--reiniciar") || handedOver) && attempt < 6) { Thread.Sleep(2000); hw = new HardwareService(); continue; }
-                Fatal("Não consegui acessar o hardware:\n" + ex.Message, MessageBoxIcon.Error);
-                return;
+                return Unavailable($"Não consegui acessar o hardware ({ex.GetType().Name}).");
             }
         }
-        using var hwScope = hw;
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => hw.Shutdown();
-        Application.ThreadException += (_, e) =>
+        using (hw)
         {
-            hw.RestoreAll();
-            Fatal("Erro inesperado (as ventoinhas voltaram para a BIOS):\n" + e.Exception.Message, MessageBoxIcon.Error);
-        };
-
-        if (hw.Fans.Count == 0)
-        {
-            Fatal("Nenhuma ventoinha controlável foi encontrada.", MessageBoxIcon.Warning);
-            return;
-        }
-
-        var form = new MainForm(cfg, hw, args.Contains("--minimizado") || BeforeLogin, Arg("--pagina"));
-        if (BeforeLogin)
-        {
-            // Quem abre a Central do usuário pede a vez pelo evento; ela sai pelo mesmo caminho do "Sair" da bandeja
-            PreLogin.BecomeHost(() =>
+            _hardware = hw;
+            if (hw.Fans.Count == 0) return Unavailable("Nenhuma ventoinha controlável foi encontrada.");
+            using var form = StartupLog.Run("MainForm", () => new MainForm(cfg, hw, args.Contains("--minimizado") || BeforeLogin, Arg("--pagina")));
+            if (BeforeLogin)
             {
-                for (int i = 0; i < 600 && !form.IsHandleCreated; i++) Thread.Sleep(100);
-                try { form.BeginInvoke(form.QuitForHandoff); } catch { }
-            });
+                PreLogin.BecomeHost(() =>
+                {
+                    for (int i = 0; i < 600 && !form.IsHandleCreated; i++) Thread.Sleep(100);
+                    try { form.BeginInvoke(form.QuitForHandoff); } catch { }
+                });
+            }
+            StartupLog.Mark("Application.Run");
+            Application.Run(form);
+            StartupLog.Mark("encerramento");
         }
-        Application.Run(form);
+        _hardware = null;
+        StartupLog.Complete();
+        return 0;
+    }
+
+    internal static AppConfig LoadConfig()
+    {
+        AppConfig cfg;
+        try
+        {
+            var json = File.ReadAllText(AppConfig.FilePath);
+            cfg = AppConfig.ParseStartup(json);
+        }
+        catch (FileNotFoundException) when (!BeforeLogin) { cfg = new(); }
+        catch (DirectoryNotFoundException) when (!BeforeLogin) { cfg = new(); }
+        cfg.EnsureDefaults();
+        return cfg;
+    }
+
+    static int Unavailable(string reason)
+    {
+        StartupLog.Write("INDISPONIVEL " + StartupLog.LastStage);
+        if (!BeforeLogin && MessageBox.Show(reason + "\n\nAbrir em modo seguro?", Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+            Recovery.RestartSafe();
+        return 1;
     }
 }
