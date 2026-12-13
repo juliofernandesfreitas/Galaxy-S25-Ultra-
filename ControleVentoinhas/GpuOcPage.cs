@@ -61,7 +61,14 @@ public class GpuOcPage : Panel
         Controls.Add(_stack);
         Resize += (_, _) => { Ui.CenterPadding(this); FitWidths(); };
 
-        _t = GpuTuners.Detect(_hw.GpuTemp?.Hardware.Name, out _why);
+        if (hw.Preview) _why = "Detecção desativada no teste.";
+        else
+        {
+            string why = "";
+            _t = StartupLog.Run("NVIDIA.NVML.NVAPI", () => GpuTuners.Detect(_hw.GpuTemp?.Hardware.Name, out why));
+            _why = why;
+            if (_t == null) StartupLog.Write("NVIDIA indisponível");
+        }
 
         // ---- Aviso ----
         var warn = NewCard(Theme.Warn);
@@ -505,6 +512,7 @@ public class GpuOcPage : Panel
     public void Shutdown()
     {
         _timer.Stop();
+        if (_hw.Preview) return;
         try
         {
             if (_t != null && _ours && !_t.Current.IsStock) _t.Apply(GpuOcSettings.Stock);

@@ -12,7 +12,8 @@
     <Product>Central do PC</Product>
     <AssemblyName>CentralDoPC</AssemblyName>
     <RootNamespace>ControleVentoinhas</RootNamespace>
-    <Version>3.28.0</Version>
+    <Version>3.28.1</Version>
+    <DebugType>embedded</DebugType>
     <NoWarn>$(NoWarn);WFO5001;WFO1000</NoWarn>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
@@ -37,6 +38,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="TestesPC" />
     <EmbeddedResource Include="logo.ico" LogicalName="ControleVentoinhas.logo.ico" />
     <EmbeddedResource Include="Versoes.json" LogicalName="Versoes.json" />
     <None Include="logo.png" />

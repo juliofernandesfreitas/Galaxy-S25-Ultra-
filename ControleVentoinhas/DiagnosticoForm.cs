@@ -68,7 +68,7 @@ public sealed class DiagnosticoForm : Form
 
         _go.Click += (_, _) => Start();
         PcDiagnostics.Shared.Changed += OnChanged;
-        FormClosed += (_, _) => PcDiagnostics.Shared.Changed -= OnChanged;
+        Disposed += (_, _) => PcDiagnostics.Shared.Changed -= OnChanged;
         Shown += (_, _) =>
         {
             Refresh(PcDiagnostics.Shared.State(_cfg));
@@ -81,7 +81,7 @@ public sealed class DiagnosticoForm : Form
     void OnChanged()
     {
         if (IsDisposed || !IsHandleCreated) return;
-        try { BeginInvoke(() => Refresh(PcDiagnostics.Shared.State(_cfg))); } catch (InvalidOperationException) { }
+        try { BeginInvoke(() => { if (!Disposing && !IsDisposed) Refresh(PcDiagnostics.Shared.State(_cfg)); }); } catch (InvalidOperationException) { }
     }
 
     void Start()
@@ -121,7 +121,7 @@ public sealed class DiagnosticoForm : Form
     void Fill(DiagReport r)
     {
         _list.SuspendLayout();
-        foreach (Control c in _list.Controls) c.Dispose();
+        while (_list.Controls.Count > 0) _list.Controls[0].Dispose();
         _list.Controls.Clear();
         if (r.AiNote != null)
             _list.Controls.Add(new DiagRow(new DiagItem { Level = DiagLevels.Dica, Area = "Sistema", Title = "Sem a revisão da IA", Detail = r.AiNote }) { Muted = true });

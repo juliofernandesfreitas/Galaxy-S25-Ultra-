@@ -70,13 +70,9 @@ public static partial class Installer
     /// <summary>Copia este programa (e os arquivos que vão junto) para a pasta de instalação, cria os atalhos e o desinstalador.</summary>
     public static void Install()
     {
-        Directory.CreateDirectory(InstallDir);
-        string src = Path.GetDirectoryName(CurrentExe)!;
-        var files = new List<(string From, string To)> { (CurrentExe, InstalledExe) };
-        foreach (var c in Companions)
-            if (File.Exists(Path.Combine(src, c))) files.Add((Path.Combine(src, c), Path.Combine(InstallDir, c)));
-        ReplaceFiles(files, copy: true);
-        File.WriteAllText(Path.Combine(InstallDir, VersionFile), AppInfo.Version);
+        if (IsInstalled) throw new InvalidOperationException("Para reparar, use uma cópia íntegra extraída do ZIP.");
+        Deploy(Path.GetDirectoryName(CurrentExe)!, InstallDir, Current);
+        if (File.Exists(StageReady)) File.Delete(StageReady);
         Register(AppInfo.Version);
     }
 
@@ -101,7 +97,7 @@ public static partial class Installer
             foreach (var f in Directory.GetFiles(InstallDir)) kb += new FileInfo(f).Length / 1024;
             k.SetValue("EstimatedSize", (int)Math.Min(kb, int.MaxValue), RegistryValueKind.DWord);
         }
-        catch { }
+        catch (Exception ex) { StartupLog.Error("registro.instalacao", ex); throw; }
     }
 
     static void Shortcut(string lnk)
@@ -120,48 +116,6 @@ public static partial class Installer
             Marshal.FinalReleaseComObject(sc);
         }
         finally { Marshal.FinalReleaseComObject(shell); }
-    }
-
-    /// <summary>
-    /// Troca os arquivos: o antigo vira ".old" (o Windows deixa renomear até o exe que está rodando) e o novo entra no lugar.
-    /// Se qualquer um falhar, desfaz os que já foram trocados.
-    /// </summary>
-    static void ReplaceFiles(List<(string From, string To)> files, bool copy)
-    {
-        var done = new List<string>();
-        try
-        {
-            foreach (var (from, to) in files)
-            {
-                if (string.Equals(Path.GetFullPath(from), Path.GetFullPath(to), StringComparison.OrdinalIgnoreCase)) continue;
-                if (File.Exists(to)) File.Move(to, to + ".old", true);
-                done.Add(to);
-                if (copy) File.Copy(from, to, true); else File.Move(from, to, true);
-            }
-        }
-        catch
-        {
-            foreach (var to in done)
-            {
-                try
-                {
-                    if (File.Exists(to + ".old")) { if (File.Exists(to)) File.Delete(to); File.Move(to + ".old", to); }
-                }
-                catch { }
-            }
-            throw;
-        }
-    }
-
-    /// <summary>Apaga os ".old" que ficaram da última troca (ao abrir o programa).</summary>
-    public static void CleanupOld()
-    {
-        try
-        {
-            if (!Directory.Exists(InstallDir)) return;
-            foreach (var f in Directory.GetFiles(InstallDir, "*.old")) try { File.Delete(f); } catch { }
-        }
-        catch { }
     }
 
     [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size; public uint Time; }
@@ -187,6 +141,7 @@ public static partial class Installer
         if (MessageBox.Show("Desinstalar a Central do PC?\n\nOs perfis e ajustes ficam guardados (se instalar de novo, eles voltam).",
                 AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try { if (Autostart.IsEnabled()) Autostart.Disable(); } catch { }
+        try { if (PreLogin.IsEnabled()) PreLogin.Disable(); } catch { }
         RemoteServer.CloseFirewall();
         foreach (var lnk in new[]
                  {
@@ -195,17 +150,34 @@ public static partial class Installer
                  })
             try { File.Delete(lnk); } catch { }
         try { RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64).DeleteSubKeyTree(UninstallKey, false); } catch { }
-        // A pasta só sai depois que este exe fechar
+        // Remover apenas os arquivos do produto. O Windows pode manter o executável em uso.
         string dir = InstallDir;
-        if (Directory.Exists(dir) && dir.EndsWith(AppName, StringComparison.OrdinalIgnoreCase))
-            try
+        bool reboot = false;
+        if (Directory.Exists(dir))
+        {
+            foreach (string sub in new[] { StageDir, PreviousDir })
+                if (Directory.Exists(sub)) Directory.Delete(sub, true);
+            foreach (string name in Managed)
             {
-                Process.Start(new ProcessStartInfo("cmd.exe", $"/c timeout /t 3 /nobreak > nul & rmdir /s /q \"{dir}\"")
-                { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
+                string path = Path.Combine(dir, name);
+                if (!File.Exists(path)) continue;
+                try { File.Delete(path); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    string pending = path + ".remover-" + Guid.NewGuid().ToString("N");
+                    File.Move(path, pending);
+                    if (!MoveFileEx(pending, null, 4)) throw new IOException("Falha ao agendar remoção.");
+                    reboot = true;
+                }
             }
-            catch { }
-        MessageBox.Show("Pronto. A Central do PC foi desinstalada.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+        }
+        MessageBox.Show(reboot ? "Desinstalada. O Windows removerá o arquivo em uso na próxima reinicialização." :
+            "A Central do PC foi desinstalada.", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool MoveFileEx(string from, string? to, int flags);
 
     // ===================================================================================
     //  Atualização automática: as versões novas vêm dos Releases do GitHub (um .zip por versão).
@@ -342,7 +314,7 @@ public static partial class Installer
         }
         var fi = new FileInfo(zip);
         if (r.Size > 0 && fi.Length != r.Size) throw new InvalidOperationException("o download veio incompleto");
-        if (r.Sha256 != null)
+        if (r.Sha256 == null) throw new InvalidDataException("Falta o SHA-256 do pacote.");
         {
             string got;
             await using (var fs = File.OpenRead(zip)) got = Convert.ToHexString(await SHA256.HashDataAsync(fs, ct)).ToLowerInvariant();
@@ -361,6 +333,7 @@ public static partial class Installer
             Directory.Delete(StageFiles, true);
             Directory.Move(tmp, StageFiles);
         }
+        Verify(StageFiles, r.Version);
         File.WriteAllText(StageReady, r.Version.ToString());
     }
 
@@ -371,15 +344,15 @@ public static partial class Installer
         if (v == null || !IsInstalled) return false;
         try
         {
-            var files = Directory.GetFiles(StageFiles).Select(f => (f, Path.Combine(InstallDir, Path.GetFileName(f)))).ToList();
-            ReplaceFiles(files, copy: false);
-            File.WriteAllText(Path.Combine(InstallDir, VersionFile), v.ToString());
+            Deploy(StageFiles, InstallDir, v);
             try { Directory.Delete(StageDir, true); } catch { }
-            Register(v.ToString());   // versão nova em "Aplicativos instalados"
+            // A troca já foi verificada. Uma falha de registro não deve manter o binário antigo rodando.
+            try { Register(v.ToString()); } catch { }
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            StartupLog.Error("atualizacao.aplicar", ex);
             // Não deu (antivírus segurando um arquivo, por exemplo): fica na versão atual e tenta baixar de novo depois
             try { Directory.Delete(StageDir, true); } catch { }
             return false;

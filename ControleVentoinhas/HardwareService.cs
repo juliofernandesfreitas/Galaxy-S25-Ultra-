@@ -103,6 +103,9 @@ public sealed class HardwareSnapshot
     public required float? Gpu { get; init; }
     public required bool SafetyActive { get; init; }
     public required bool Paused { get; init; }
+#if WINDOWS
+    public bool ControlFault { get; init; }
+#endif
     public required string ActiveProfile { get; init; }
     /// <summary>Mesma ordem de <see cref="HardwareService.Fans"/>.</summary>
     public required FanReading[] Fans { get; init; }
@@ -325,10 +328,27 @@ public sealed class HardwareService : IDisposable
     static bool IsGpuHw(IHardware h) =>
         h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel;
 
+#if WINDOWS
+    internal bool Preview { get; private init; }
+
+    internal static HardwareService Offline(AppConfig cfg)
+    {
+        var hw = new HardwareService { Preview = true };
+        hw._latest = hw.BuildSnapshot(ControlPlan.From(cfg, hw));
+        return hw;
+    }
+#endif
+
     public void Open(AppConfig cfg)
     {
+#if WINDOWS
+        if (Preview) throw new InvalidOperationException();
+        _opened = true; // Dispose também tenta fechar uma abertura parcial.
+        StartupLog.Run("LibreHardwareMonitor.Open", _pc.Open);
+#else
         _pc.Open();
         _opened = true;
+#endif
         IEnumerable<IHardware> Walk(IHardware h) => new[] { h }.Concat(h.SubHardware.SelectMany(Walk));
         // O chip da placa-mãe (SuperIO) só é achado se nenhum outro programa estiver usando o barramento
         // naquele instante (programa antigo aberto, HWiNFO, Armoury Crate...). Tenta de novo algumas vezes.
@@ -341,7 +361,12 @@ public sealed class HardwareService : IDisposable
         BoardChipMissing = _all.Any(h => h.HardwareType == HardwareType.Motherboard) && !_all.Any(h => h.HardwareType == HardwareType.SuperIO);
         foreach (var hw in _all)
         {
+#if WINDOWS
+            try { StartupLog.Run("sensor." + hw.HardwareType, hw.Update); }
+            catch { } // já registrado, a leitura inicial é opcional
+#else
             try { hw.Update(); } catch { }
+#endif
         }
         BoardName = _all.FirstOrDefault(h => h.HardwareType == HardwareType.Motherboard)?.Name ?? "";
 
@@ -437,6 +462,9 @@ public sealed class HardwareService : IDisposable
     /// <summary>Começa a ler sensores e controlar as ventoinhas numa thread própria.</summary>
     public void Start(ControlPlan plan)
     {
+#if WINDOWS
+        if (Preview || !_opened) throw new InvalidOperationException();
+#endif
         _plan = plan;
         if (_thread != null) return;
         _running = true;
@@ -489,7 +517,22 @@ public sealed class HardwareService : IDisposable
             int dtMs = last < 0 ? plan.IntervalMs : (int)Math.Clamp(now - last, 1, 10_000);
             last = now;
 
+#if WINDOWS
+            try
+            {
+                _controlFault = false;
+                Step(plan, dtMs);
+            }
+            catch (Exception ex)
+            {
+                _controlFault = true;
+                RestoreAll();
+                ReportFault("hardware.ciclo", ex);
+            }
+            if (_controlFault) PublishFault(plan);
+#else
             try { Step(plan, dtMs); } catch { }
+#endif
 
             int wait = plan.IntervalMs - (int)(clock.ElapsedMilliseconds - now);
             if (wait > 0) _wake.WaitOne(wait);
@@ -515,7 +558,19 @@ public sealed class HardwareService : IDisposable
             foreach (var hw in _used)
             {
                 if (hw.HardwareType == HardwareType.Storage && !storageNow) continue;
+#if WINDOWS
+                try { hw.Update(); }
+                catch (Exception ex)
+                {
+                    // Não usar a última temperatura como se fosse uma amostra nova.
+                    _controlFault = true;
+                    RestoreAll();
+                    ReportFault("sensor." + hw.HardwareType, ex);
+                    return;
+                }
+#else
                 try { hw.Update(); } catch { }
+#endif
             }
 
             if (++_rpmLookupTick % 5 == 1 && FindMissingRpmSensors()) _usedFor = null;
@@ -527,6 +582,15 @@ public sealed class HardwareService : IDisposable
                 ReadDiskHealth();
             }
 
+#if WINDOWS
+            if (!ValidThermals(CpuTemp?.Value, GpuTemp?.Value, GpuTemp != null || Fans.Any(f => f.IsGpu)))
+            {
+                _controlFault = true;
+                RestoreAll();
+                ReportFault("temperatura.indisponivel");
+                return;
+            }
+#endif
             float cpuT = CpuTemp?.Value ?? 0, gpuT = GpuTemp?.Value ?? 0;
             float hottest = Math.Max(cpuT, gpuT);
             bool was = _safetyActive;
@@ -561,7 +625,16 @@ public sealed class HardwareService : IDisposable
                         ApplyFan(fan, st, cal, sec);
                     if (done != null) (calDone ??= new()).Add(done.Value);
                 }
-                catch (Exception ex) { fan.Status = "Erro: " + ex.Message; fan.Alert = true; }
+                catch (Exception ex)
+                {
+                    fan.Status = "Erro: " + ex.Message; fan.Alert = true;
+#if WINDOWS
+                    _controlFault = true;
+                    RestoreAll();
+                    ReportFault("ventoinha.controle", ex);
+                    return;
+#endif
+                }
                 if (CheckStopped(fan, cal, dtMs)) (stopped ??= new()).Add(fan);
             }
 
@@ -778,7 +851,7 @@ public sealed class HardwareService : IDisposable
     float? CurveTemp(FanChannel fan, string source, FanSettings st, float sec)
     {
         var raw = ReadTemp(source);
-        if (raw is not float t || float.IsNaN(t)) return null;
+        if (raw is not float t || !float.IsFinite(t)) return null;
         if (st.SmoothingSec > 0.1f && fan.Smoothed.TryGetValue(source, out var prev))
         {
             float alpha = 1 - MathF.Exp(-sec / st.SmoothingSec);
@@ -913,8 +986,9 @@ public sealed class HardwareService : IDisposable
 
         if (fan.Applied is null || Math.Abs(next - fan.Applied.Value) >= 0.5f || (next != fan.Applied && next == goal))
         {
+            if (!float.IsFinite(next)) throw new InvalidOperationException();
+            fan.Applied = next; // Se a escrita falhar no meio, RestoreAll ainda tentará SetDefault.
             control.SetSoftware(next);
-            fan.Applied = next;
         }
         fan.Status = status;
     }
@@ -1017,12 +1091,53 @@ public sealed class HardwareService : IDisposable
         }
 
         float p = Math.Clamp(run.Percent, fan.HwMin, fan.HwMax);
-        if (fan.Applied != p) { fan.ControlSensor.Control!.SetSoftware(p); fan.Applied = p; }
+        if (fan.Applied != p) { fan.Applied = p; fan.ControlSensor.Control!.SetSoftware(p); }
         string what = run.Phase == 0 ? "medindo rotação máxima" : run.Phase == 1 ? "descendo" : "procurando partida";
         fan.Status = $"Calibrando · {p:0}% · {what} ({run.TotalMs / 1000} s)";
         fan.Alert = false;
         return true;
     }
+
+#if WINDOWS
+    bool _controlFault;
+    long _lastFault;
+
+    // Depois de uma falha não exibir a amostra antiga como atual. Nenhum acesso
+    // adicional ao dispositivo que acabou de falhar, nem eventos sob _hwLock.
+    internal void PublishFault(ControlPlan plan)
+    {
+        Interlocked.Exchange(ref _holdUntilTicks, 0);
+        foreach (var fan in Fans)
+        {
+            fan.IdentifyUntil = DateTime.MinValue;
+            if (fan.Calibration == null && !fan.CalibrationRequested) continue;
+            fan.Calibration = null;
+            fan.CalibrationRequested = fan.CalibrationCancel = false;
+            Raise(() => CalibrationFinished?.Invoke(fan, null, "Calibração interrompida por falha de leitura ou controle."));
+        }
+        var snap = new HardwareSnapshot
+        {
+            Time = DateTime.Now, Cpu = null, Gpu = null, SafetyActive = false, Paused = true,
+            ControlFault = true, ActiveProfile = plan.ActiveProfile, Temps = new Dictionary<string, float?>(),
+            Fans = Fans.Select(f => new FanReading(f.Id, f.Info.Name, f.Info.Visible, f.IsGpu,
+                null, f.Applied, null, f.Applied == null ? "Falha de leitura ou controle" : "Falha ao devolver controle", true)).ToArray()
+        };
+        _latest = snap;
+        Raise(() => Updated?.Invoke(snap));
+    }
+
+    internal static bool ValidThermals(float? cpu, float? gpu, bool requireGpu) =>
+        cpu is > 0 and < 150 && (!requireGpu || gpu is > 0 and < 150);
+
+    void ReportFault(string stage, Exception? error = null)
+    {
+        long now = Environment.TickCount64;
+        if (_lastFault != 0 && now - _lastFault < 30000) return;
+        _lastFault = now;
+        if (error != null) StartupLog.Error(stage, error);
+        else StartupLog.Write("INDISPONIVEL " + stage);
+    }
+#endif
 
     /// <summary>Devolve todas as ventoinhas ao controle da BIOS/driver (a thread continua rodando).</summary>
     public void RestoreAll()
@@ -1034,10 +1149,21 @@ public sealed class HardwareService : IDisposable
             {
                 try
                 {
-                    if (fan.Applied != null) fan.ControlSensor.Control?.SetDefault();
+                    if (fan.Applied != null)
+                    {
+                        var ctl = fan.ControlSensor.Control ?? throw new InvalidOperationException();
+                        ctl.SetDefault();
+                    }
                     fan.Applied = null;
+                    fan.InZeroRpm = false;
+                    fan.Smoothed.Clear();
+                    fan.TempUsedBy.Clear();
                 }
+#if WINDOWS
+                catch (Exception ex) { ReportFault("ventoinha.restaurar", ex); }
+#else
                 catch { }
+#endif
             }
         }
     }
@@ -1048,7 +1174,7 @@ public sealed class HardwareService : IDisposable
         _running = false;
         _wake.Set();
         var t = _thread;
-        if (t != null && t != Thread.CurrentThread) t.Join(3000);
+        if (t != null && t.IsAlive && t != Thread.CurrentThread) t.Join(3000);
         RestoreAll();
     }
 
@@ -1058,7 +1184,18 @@ public sealed class HardwareService : IDisposable
         Shutdown();
         lock (_hwLock)
         {
+#if WINDOWS
+            try
+            {
+                long start = Stopwatch.GetTimestamp();
+                StartupLog.Write("INICIO LibreHardwareMonitor.Close");
+                _pc.Close();
+                StartupLog.Write($"OK LibreHardwareMonitor.Close {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms");
+            }
+            catch (Exception ex) { StartupLog.Error("LibreHardwareMonitor.Close", ex); }
+#else
             try { _pc.Close(); } catch { }
+#endif
             _opened = false;
         }
     }

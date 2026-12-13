@@ -7,6 +7,11 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.28.1", "data": "2026-12-13", "titulo": "Inicialização e recuperação no Windows",
+          "corrigido": ["A janela podia fechar antes de aparecer porque o assistente de montagem calculava as posições antes de criar todos os cartões."],
+          "novo": ["Modo seguro (--safe-mode), testes individuais e exportação do registro de inicialização.", "Instalação, reparo e reversão antes de acessar o hardware."]
+        },
+        {
           "v": "3.28.0", "data": "2026-12-02", "titulo": "Diagnóstico com um toque e assistente de montagem",
           "novo": [
             "Diagnóstico com um toque (botão na barra de cima, no Windows e no Linux): nota de 0 a 100 e a lista do que melhorar, olhando temperaturas, ventoinhas, discos, memória RAM, drivers e sistema. Se a IA (Gemini) estiver configurada, ela revisa a lista; sem ela, valem as regras do programa.",
