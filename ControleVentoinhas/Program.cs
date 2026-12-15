@@ -58,14 +58,16 @@ static class Program
             AppConfig.FolderOverride = cf;
         }
         StartupLog.Mark("instancia");
-        using var mutex = new Mutex(true, @"Global\ControleVentoinhas_UnicaInstancia", out bool first);
+        using var mutex = PreLogin.OpenInstance(out bool first);
+        using var quit = BeforeLogin && first ? PreLogin.CreateQuitEvent() : null;
         bool maintenance = !BeforeLogin && args.Any(Recovery.Commands.Contains);
         bool handedOver = false;
         if (!first)
         {
             if (BeforeLogin) return 0;
             bool acquired = false;
-            if (PreLogin.HostRunning()) { PreLogin.AskHostToQuit(); handedOver = true; }
+            handedOver = PreLogin.AskHostToQuit();
+            if (handedOver) StartupLog.Mark("prelogin.transferencia");
             if (args.Contains("--reiniciar") || handedOver)
             {
                 try { acquired = mutex.WaitOne(handedOver ? 45000 : 60000); }
@@ -131,9 +133,9 @@ static class Program
             _hardware = hw;
             if (hw.Fans.Count == 0) return Unavailable("Nenhuma ventoinha controlável foi encontrada.");
             using var form = StartupLog.Run("MainForm", () => new MainForm(cfg, hw, args.Contains("--minimizado") || BeforeLogin, Arg("--pagina")));
-            if (BeforeLogin)
+            if (quit != null)
             {
-                PreLogin.BecomeHost(() =>
+                PreLogin.BecomeHost(quit, () =>
                 {
                     for (int i = 0; i < 600 && !form.IsHandleCreated; i++) Thread.Sleep(100);
                     try { form.BeginInvoke(form.QuitForHandoff); } catch { }
