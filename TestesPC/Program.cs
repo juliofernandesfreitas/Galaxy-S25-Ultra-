@@ -1,5 +1,6 @@
 using ControleVentoinhas;
 using System.IO.Compression;
+using System.Security.Principal;
 
 namespace CentralTests;
 
@@ -30,6 +31,7 @@ static class Smoke
             Application.SetCompatibleTextRenderingDefault(false);
             string logs = Path.Combine(root.FullName, "logs");
             StartupLog.Open(logs);
+            TestPreLogin();
             AppConfig.FolderOverride = Path.Combine(root.FullName, "config");
             var fresh = Program.LoadConfig();
             Check(fresh.Profiles.Count >= 4 && !File.Exists(AppConfig.FilePath), "configuração nova sem gravação");
@@ -130,6 +132,35 @@ static class Smoke
         {
             try { root.Delete(true); } catch (IOException) { }
         }
+    }
+
+    static void TestPreLogin()
+    {
+        string id = @"Local\CentralTeste-" + Guid.NewGuid().ToString("N");
+        string signal = id + "-sair";
+        using var host = PreLogin.OpenInstance(out bool first, id);
+        Check(first && !PreLogin.AskHostToQuit(signal), "instância comum sem sinal de saída");
+        using var quit = PreLogin.CreateQuitEvent(signal);
+        using var identity = WindowsIdentity.GetCurrent();
+        if (!identity.IsSystem && !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+        {
+            Check(Throws<UnauthorizedAccessException>(() => { using var client = PreLogin.OpenInstance(out _, id); }),
+                "conta sem elevação não pode reabrir o mutex da Central");
+            Check(Throws<UnauthorizedAccessException>(() => PreLogin.AskHostToQuit(signal)) && !quit.WaitOne(0),
+                "conta sem elevação não pode pedir a saída do servidor");
+            return;
+        }
+        var other = Task.Run(() =>
+        {
+            using var client = PreLogin.OpenInstance(out bool created, id);
+            if (created || client.WaitOne(0) || !PreLogin.AskHostToQuit(signal)) return false;
+            if (!client.WaitOne(5000)) return false;
+            client.ReleaseMutex();
+            return true;
+        });
+        Check(quit.WaitOne(5000), "pedido de saída antes de abrir a janela");
+        host.ReleaseMutex();
+        Check(other.GetAwaiter().GetResult(), "segunda instância aguarda a primeira sair");
     }
 
     public class NoAccess : System.Reflection.DispatchProxy

@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 
 namespace ControleVentoinhas;
@@ -15,7 +17,7 @@ namespace ControleVentoinhas;
 /// </summary>
 static class PreLogin
 {
-    public const string HostMutex = @"Global\ControleVentoinhas_AntesDoLogin";
+    public const string InstanceMutex = @"Global\ControleVentoinhas_UnicaInstancia";
     public const string QuitEvent = @"Global\ControleVentoinhas_SairAntesDoLogin";
 
     static int Schtasks(string args)
@@ -43,15 +45,30 @@ static class PreLogin
 
     // ---------- Instância sem janela (SYSTEM) ----------
 
-    static Mutex? _hostMutex;
-    static EventWaitHandle? _quit;
+    // A ACL padrão do SYSTEM impede o aplicativo elevado de abrir os objetos globais.
+    static readonly SecurityIdentifier SystemSid = new(WellKnownSidType.LocalSystemSid, null);
+    static readonly SecurityIdentifier Admins = new(WellKnownSidType.BuiltinAdministratorsSid, null);
 
-    /// <summary>A instância sem janela se anuncia (mutex) e abre o evento que a do usuário usa para pedir a vez.</summary>
-    public static void BecomeHost(Action requestExit)
+    internal static Mutex OpenInstance(out bool first, string name = InstanceMutex)
     {
-        _hostMutex = new Mutex(true, HostMutex);
-        _quit = new EventWaitHandle(false, EventResetMode.ManualReset, QuitEvent);
-        var quit = _quit;
+        var acl = new MutexSecurity();
+        // Create também pede acesso total ao abrir um mutex já existente.
+        acl.AddAccessRule(new MutexAccessRule(SystemSid, MutexRights.FullControl, AccessControlType.Allow));
+        acl.AddAccessRule(new MutexAccessRule(Admins, MutexRights.FullControl, AccessControlType.Allow));
+        return MutexAcl.Create(true, name, out first, acl);
+    }
+
+    internal static EventWaitHandle CreateQuitEvent(string name = QuitEvent)
+    {
+        var acl = new EventWaitHandleSecurity();
+        acl.AddAccessRule(new EventWaitHandleAccessRule(SystemSid, EventWaitHandleRights.FullControl, AccessControlType.Allow));
+        acl.AddAccessRule(new EventWaitHandleAccessRule(Admins, EventWaitHandleRights.Modify, AccessControlType.Allow));
+        return EventWaitHandleAcl.Create(false, EventResetMode.ManualReset, name, out _, acl);
+    }
+
+    /// <summary>O evento já existe durante a inicialização e retém um pedido antecipado.</summary>
+    public static void BecomeHost(EventWaitHandle quit, Action requestExit)
+    {
         var t = new Thread(() =>
         {
             try { quit.WaitOne(); requestExit(); } catch { }
@@ -59,19 +76,10 @@ static class PreLogin
         t.Start();
     }
 
-    /// <summary>Tem uma instância sem janela rodando? (aberta pelo usuário, que é administrador)</summary>
-    public static bool HostRunning()
-    {
-        try { return Mutex.TryOpenExisting(HostMutex, out var m) && Dispose(m); }
-        catch (UnauthorizedAccessException) { return true; }   // existe, mas não deixa abrir: conta como rodando
-        catch { return false; }
-    }
-
-    static bool Dispose(IDisposable d) { d.Dispose(); return true; }
-
     /// <summary>Pede para a instância sem janela sair (ela devolve as ventoinhas à BIOS e solta o mutex da instância única).</summary>
-    public static void AskHostToQuit()
+    public static bool AskHostToQuit(string name = QuitEvent)
     {
-        try { if (EventWaitHandle.TryOpenExisting(QuitEvent, out var ev)) { ev.Set(); ev.Dispose(); } } catch { }
+        if (!EventWaitHandleAcl.TryOpenExisting(name, EventWaitHandleRights.Modify, out var ev)) return false;
+        using (ev) return ev.Set();
     }
 }
