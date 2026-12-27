@@ -1,6 +1,6 @@
 # Interface do Windows acelerada pela placa de vídeo
 
-Situação: proposta, aguardando aprovação.
+Situação: aprovado. A aba Gabinete fica para o futuro (continua só na tela atual).
 
 ## Para quê
 Trocar de aba sem travar. A tela atual (WinForms) desenha pelo processador, numa linha de execução só.
@@ -22,7 +22,7 @@ Medição sem hardware, em máquina de teste: abas levam até cerca de um quarto
 
 | Aba | Trabalho no Windows |
 |---|---|
-| Ventoinhas, Gabinete, Gráficos, Sensores | ligar às rotas locais e conferir com o hardware real |
+| Ventoinhas, Gráficos, Sensores | ligar às rotas locais e conferir com o hardware real |
 | Linha do tempo, Sessões | incluir FPS de jogos, que o Linux não tem |
 | Energia, Saúde, RGB, Versões | conferir |
 | Configurações | somar o que é só do Windows: iniciar com o Windows, antes do login, perfil por jogo, BitLocker, instalação |
@@ -31,11 +31,11 @@ Medição sem hardware, em máquina de teste: abas levam até cerca de um quarto
 Ficam como estão: modo seguro e recuperação, instalador, leitura dos sensores, proteção de 85 °C.
 
 ## Etapas (cada uma utilizável)
-1. Protótipo: a janela nova abre no Windows ao lado da atual, em modo de teste, com Ventoinhas e Gabinete.
+1. Protótipo: a janela nova abre no Windows ao lado da atual, em modo de teste, com Ventoinhas e Configurações.
    Critério: o usuário troca de aba e diz se está fluido; o registro confirma os tempos.
-2. Demais abas já existentes.
+2. Demais abas já existentes, menos o Gabinete.
 3. Overclock e os itens só do Windows.
-4. A janela nova vira a padrão; a antiga fica como reserva por uma versão, depois sai.
+4. A janela nova vira a padrão. A antiga continua enquanto o Gabinete não for levado (etapa futura).
 
 ## Riscos
 - O ganho só está confirmado depois da etapa 1; se não for fluida no PC do usuário, paramos ali.
