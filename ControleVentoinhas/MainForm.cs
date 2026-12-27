@@ -194,7 +194,7 @@ public partial class MainForm : Form, IRemoteHost
         _hw.Updated += OnHardwareUpdated;
         _sessions.StateChanged += () =>
         {
-            _hw.ReadAllSensors = _sessions.Current != null || _pages["Sensores"].page.Visible;
+            _hw.ReadAllSensors = _sessions.Current != null || _pages["Sensores"].page.Visible || Watching;
             _ocPage?.OnGameChanged(_sessions.Current is { Pid: not null } cur ? cur.Exe : null);
             if (_sessions.Current is { } rec && rec.Pid != null)
                 ShowBalloon(3000, "Gravando datalog", $"{rec.Name}: as temperaturas desta sessão estão sendo gravadas.", ToolTipIcon.Info, "Sessões");
@@ -269,6 +269,7 @@ public partial class MainForm : Form, IRemoteHost
             StartupLog.Run("clima.inicio", _clima.Start);
             if (_cfg.RemoteEnabled) _ = StartRemote();
         }
+        if (Environment.GetCommandLineArgs().Contains("--janela-nova")) OpenNewWindow();
         StartupLog.Mark(_startHidden ? "pronto.oculto" : "pronto.visivel");
     }
 
@@ -608,7 +609,7 @@ public partial class MainForm : Form, IRemoteHost
         }
         finally { if (atomic) SetComposited(_content, false); }
         _currentPage = name;
-        _hw.ReadAllSensors = name == "Sensores" || _sessions.Current != null;
+        _hw.ReadAllSensors = name == "Sensores" || _sessions.Current != null || Watching;
         if (name == "Ventoinhas") FitPanels();
         if (name == "Sensores") _sensors?.RefreshValues(_hw.Latest);
         MedirTroca(name, medida);
@@ -1816,6 +1817,7 @@ public partial class MainForm : Form, IRemoteHost
         _energy.Save(); _saude.Dispose();
         SaveHistory();
         _remote.Dispose();
+        CloseNewWindow();
         _tray.Visible = false;
         _tray.Dispose();
         _trayIcon?.Dispose();

@@ -122,6 +122,14 @@ public interface IRemoteHost
     // ---- Backup pelo celular (3.21) ----
     /// <summary>Troca toda a configuração (já validada, com o pareamento e a rede daqui) e reabre o programa/serviço.</summary>
     void RestoreConfig(AppConfig imported);
+
+    // ---- Janela do próprio PC (/api/local) ----
+    bool Identify(string fanId);
+    /// <summary>null = começou (ou cancelou); senão o motivo.</summary>
+    string? Calibrate(string fanId, bool cancel);
+    void SetDatalog(bool? autoRecord, bool? detect, List<string>? apps, int? keep);
+    /// <summary>A aba Sensores da janela está aberta: lê todos os sensores por 30 s.</summary>
+    void WatchSensors();
 }
 
 /// <summary>Configurações gerais pedidas pelo celular; null = não muda.</summary>

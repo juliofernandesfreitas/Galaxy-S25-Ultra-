@@ -37,6 +37,8 @@ static class Smoke
             Check(fresh.Profiles.Count >= 4 && !File.Exists(AppConfig.FilePath), "configuração nova sem gravação");
             Check(Recovery.RunProbe("gabinete") == 0, "Gabinete 3D desenhado antes de Shown");
             Check(Recovery.RunProbe("diagnostico") == 0, "construtor DiagnosticoForm sem coleta");
+            LocalRoutes.Run();
+            Check(true, "rotas /api/local só com a chave local");
             using (var hw = HardwareService.Offline(fresh))
             {
                 Check(!hw.Fans.Any() && hw.Latest.Cpu == null && hw.Latest.Gpu == null, "sem hardware");

@@ -231,6 +231,7 @@ public sealed class JanelaPrincipal : Window
             ("Sessões", Icone.Tipo.Play), ("Energia", Icone.Tipo.Tomada), ("Saúde", Icone.Tipo.Coracao), ("RGB", Icone.Tipo.Lampada), ("Configurações", Icone.Tipo.Engrenagem), ("Versões", Icone.Tipo.Etiqueta),
         })
         {
+            if (nome == "Gabinete" && OperatingSystem.IsWindows()) continue;   // no Windows fica na tela atual por enquanto
             var item = new ItemDock(nome, icone, Tinta(nome));
             if (nome is "Configurações" or "Linha do tempo") item.MinWidth = 104;
             item.Clicado += () => Mostrar(nome);
