@@ -593,6 +593,7 @@ public partial class MainForm : Form, IRemoteHost
         // Sem isto o Windows desenha a aba nova peça por peça por cima da antiga (parece travar).
         // Com WS_EX_COMPOSITED ele monta tudo fora da tela e mostra de uma vez; só durante a troca,
         // para não pesar nas animações e na rolagem.
+        var medida = System.Diagnostics.Stopwatch.StartNew();
         bool atomic = name != _currentPage && Visible && _content.IsHandleCreated;
         if (atomic) SetComposited(_content, true);
         try
@@ -610,6 +611,7 @@ public partial class MainForm : Form, IRemoteHost
         _hw.ReadAllSensors = name == "Sensores" || _sessions.Current != null;
         if (name == "Ventoinhas") FitPanels();
         if (name == "Sensores") _sensors?.RefreshValues(_hw.Latest);
+        MedirTroca(name, medida);
     }
 
     const int ExStyle = -20, Composited = 0x02000000;
