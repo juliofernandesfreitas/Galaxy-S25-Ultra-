@@ -26,5 +26,10 @@ jobs:
           New-Item -ItemType Directory pacote | Out-Null
           Copy-Item $files pacote
           Get-ChildItem pacote | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name } | Set-Content pacote/integridade.sha256 -Encoding ascii
-          dotnet run --project TestesPC -c Release -- --medir
           dotnet run --project TestesPC -c Release -- pacote
+      - name: Pacote para experimentar no PC
+        uses: actions/upload-artifact@v4
+        with:
+          name: CentralDoPC-teste
+          path: pacote
+          retention-days: 7

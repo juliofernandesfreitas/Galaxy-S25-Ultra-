@@ -590,16 +590,39 @@ public partial class MainForm : Form, IRemoteHost
 
     void ShowPage(string name)
     {
-        foreach (var (key, (btn, page)) in _pages)
+        // Sem isto o Windows desenha a aba nova peça por peça por cima da antiga (parece travar).
+        // Com WS_EX_COMPOSITED ele monta tudo fora da tela e mostra de uma vez; só durante a troca,
+        // para não pesar nas animações e na rolagem.
+        bool atomic = name != _currentPage && Visible && _content.IsHandleCreated;
+        if (atomic) SetComposited(_content, true);
+        try
         {
-            bool on = key == name;
-            page.Visible = on;
-            btn.Selected = on;
+            foreach (var (key, (btn, page)) in _pages)
+            {
+                bool on = key == name;
+                page.Visible = on;
+                btn.Selected = on;
+            }
+            if (atomic) RedrawWindow(_content.Handle, IntPtr.Zero, IntPtr.Zero, RedrawNow);
         }
+        finally { if (atomic) SetComposited(_content, false); }
         _currentPage = name;
         _hw.ReadAllSensors = name == "Sensores" || _sessions.Current != null;
         if (name == "Ventoinhas") FitPanels();
         if (name == "Sensores") _sensors?.RefreshValues(_hw.Latest);
+    }
+
+    const int ExStyle = -20, Composited = 0x02000000;
+    const uint RedrawNow = 0x0001 | 0x0004 | 0x0080 | 0x0100;   // invalida, apaga, inclui os filhos e desenha já
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern nint GetWindowLongPtr(IntPtr hwnd, int index);
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern nint SetWindowLongPtr(IntPtr hwnd, int index, nint value);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
+
+    static void SetComposited(Control c, bool on)
+    {
+        nint style = GetWindowLongPtr(c.Handle, ExStyle);
+        SetWindowLongPtr(c.Handle, ExStyle, on ? style | Composited : style & ~(nint)Composited);
     }
 
     /// <summary>Abre a aba Linha do tempo no evento (clique na marca de um gráfico ou no aviso).</summary>
