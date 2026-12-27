@@ -180,12 +180,28 @@ static class Smoke
             Installer.Verify(target) == expected, "reversão e verificação da versão pública 3.27.1");
     }
 
+    // A atualização acontece com o exe antigo carregado no mesmo caminho: o Windows responde a versão
+    // dele para esse caminho mesmo depois da troca. Uma DLL do sistema faz o papel do programa antigo.
+    static void TestUpdateOverRunning(string package, string root, Version version)
+    {
+        string target = Directory.CreateDirectory(Path.Combine(root, "em-uso")).FullName;
+        string exe = Path.Combine(target, Installer.ExeName);
+        File.Copy(Path.Combine(Environment.SystemDirectory, "version.dll"), exe);
+        var handle = System.Runtime.InteropServices.NativeLibrary.Load(exe);
+        try
+        {
+            Check(Installer.Deploy(package, target, version, savePrevious: false) == version, "atualização com o programa antigo em uso");
+        }
+        finally { System.Runtime.InteropServices.NativeLibrary.Free(handle); }
+    }
+
     static void TestPackage(string package, string root)
     {
         var target = Path.Combine(root, "instalado");
         var version = Installer.Current;
         Check(Installer.Verify(package, version) == version, "pacote de distribuição");
         Check(Installer.Deploy(package, target, version) == version, "instalação isolada");
+        TestUpdateOverRunning(package, root, version);
         string font = Path.Combine(target, "QuestPDF.Fonts.Lato.br");
         File.AppendAllText(font, "X");
         Check(Throws<InvalidDataException>(() => Installer.Verify(target)), "adulteração rejeitada");
