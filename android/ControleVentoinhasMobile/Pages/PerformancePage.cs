@@ -9,6 +9,7 @@ public sealed class PerformancePage : LivePage
 {
     static readonly CultureInfo Br = new("pt-BR");
     readonly Gauge _cpu = new("Processador", Ui.Cpu), _gpu = new("Placa de vídeo", Ui.Gpu), _ram = new("Memória RAM", Ui.Ram), _fps = new("FPS", Ui.Fps, "");
+    readonly GpuCard _vram = new();
     readonly ChartCard _chart = new("Últimos 5 minutos", 170);
     readonly Label _empty = Ui.Sub("O PC ainda não mandou as leituras de uso. Elas precisam do programa do PC 3.5 ou mais novo.", 14);
     DateTime _chartAt;
@@ -22,6 +23,8 @@ public sealed class PerformancePage : LivePage
         grid.Add(_fps.View, 1, 1);
         Body.Add(grid);
         Body.Add(_empty);
+        Body.Add(Ui.Section("Placa de vídeo"));
+        Body.Add(_vram.View);
         Body.Add(Ui.Section("Gráfico"));
         Body.Add(_chart);
         Body.Add(Ui.Sub("O celular guarda os últimos 5 minutos enquanto o app está aberto (ou com os alertas ligados).", 12));
@@ -33,6 +36,7 @@ public sealed class PerformancePage : LivePage
         _empty.IsVisible = p == null;
         _cpu.Set(p?.CpuLoad, Join(Mhz(p?.CpuClockMhz), Watts(p?.CpuPowerW)));
         _gpu.Set(p?.GpuLoad, Join(Mhz(p?.GpuClockMhz), Watts(p?.GpuPowerW)));
+        _vram.Set(s.Temp("virtual:gpu")?.Value, p, s.Hardware?.Gpu);
         float? totalGb = ParseGb(s.Hardware?.Ram);
         _ram.Set(p?.RamLoad, p?.RamLoad is { } r && totalGb is { } t ? $"{(r / 100f * t).ToString("0.0", Br)} de {t:0} GB" : s.Hardware?.Ram ?? "");
         _fps.Set(p?.Fps, p?.Fps == null ? "Sem jogo aberto" : Join(p.FpsApp, p.FrameTimeMs is { } ft ? $"{ft.ToString("0.0", Br)} ms" : null), max: 165);
@@ -61,6 +65,41 @@ public sealed class PerformancePage : LivePage
         if (string.IsNullOrEmpty(text)) return null;
         var digits = new string(text.TakeWhile(c => char.IsDigit(c) || c == '.' || c == ',').ToArray()).Replace(',', '.');
         return float.TryParse(digits, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : null;
+    }
+
+    /// <summary>VRAM em uso (com barra), temperatura e clocks da placa de vídeo.</summary>
+    sealed class GpuCard
+    {
+        public View View { get; }
+        readonly Label _name = Ui.Sub("", 12);
+        readonly Label _used = new() { LineBreakMode = LineBreakMode.NoWrap };
+        readonly ProgressBar _bar = Ui.Meter(Ui.Gpu);
+        readonly Label _temp = new(), _mem = new(), _core = new();
+
+        public GpuCard()
+        {
+            _bar.Margin = new Thickness(0, 4, 0, 10);
+            var row = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = 8 };
+            row.Add(Cell("Temperatura", _temp), 0, 0);
+            row.Add(Cell("Memória", _mem), 1, 0);
+            row.Add(Cell("Núcleo", _core), 2, 0);
+            View = Ui.Card(new VerticalStackLayout { Children = { Ui.Caption("VRAM em uso", Ui.Gpu), _used, _bar, row, _name } }, 14, Ui.Gpu);
+        }
+
+        static View Cell(string title, Label value) => new VerticalStackLayout { Children = { Ui.Caption(title, Ui.SubText), value } };
+
+        public void Set(float? temp, PerfDto? p, string? name)
+        {
+            float? used = p?.GpuMemUsedMb, total = p?.GpuMemTotalMb;
+            Ui.SetBig(_used, used is { } u ? Gb(u) : "--", total is { } t ? $" de {Gb(t)} GB" : " GB", Ui.Text, 36);
+            _bar.SetSmooth(used is { } a && total is { } b && b > 0 ? Math.Clamp(a / b, 0, 1) : 0);
+            Ui.SetBig(_temp, temp is { } c ? c.ToString("0") : "--", " °C", temp is null ? Ui.Text : Ui.Heat(temp), 22);
+            Ui.SetBig(_mem, p?.GpuMemClockMhz is { } m ? m.ToString("0") : "--", " MHz", Ui.Text, 22);
+            Ui.SetBig(_core, p?.GpuClockMhz is { } n ? n.ToString("0") : "--", " MHz", Ui.Text, 22);
+            _name.Text = used == null && p != null ? "A VRAM precisa do programa do PC 3.29 ou mais novo (ou a placa não informa)." : name ?? "";
+        }
+
+        static string Gb(float mb) => (mb / 1024f).ToString("0.0", Br);
     }
 
     /// <summary>Cartão com o número grande, a barra e uma linha de detalhe.</summary>

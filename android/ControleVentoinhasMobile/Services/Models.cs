@@ -64,6 +64,10 @@ public class PerfDto
     public float? Fps { get; set; }
     public float? FrameTimeMs { get; set; }
     public string? FpsApp { get; set; }
+    /// <summary>Memória da placa de vídeo (servidor 3.29+): clock em MHz e VRAM em MB.</summary>
+    public float? GpuMemClockMhz { get; set; }
+    public float? GpuMemUsedMb { get; set; }
+    public float? GpuMemTotalMb { get; set; }
 }
 
 public class DiskDto

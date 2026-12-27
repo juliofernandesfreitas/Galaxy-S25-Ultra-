@@ -124,6 +124,9 @@ public sealed class HardwareSnapshot
     /// <summary>Frequência média dos núcleos do processador e do núcleo da placa de vídeo (MHz).</summary>
     public float? CpuClockMhz { get; init; }
     public float? GpuClockMhz { get; init; }
+    public float? GpuMemClockMhz { get; init; }
+    public float? GpuMemUsedMb { get; init; }
+    public float? GpuMemTotalMb { get; init; }
 
     public float? ReadTemp(string id) =>
         HardwareService.Virtual(id, Cpu, Gpu, out var v) ? v : Temps.TryGetValue(id, out var t) ? t : null;
@@ -225,6 +228,7 @@ public sealed class HardwareService : IDisposable
     /// <summary>Frequências (para o modo jogo do celular).</summary>
     ISensor[] _cpuClocks = Array.Empty<ISensor>();
     ISensor? _gpuClock;
+    ISensor? _gpuMemClock, _gpuMemUsed, _gpuMemTotal;
     /// <summary>Saúde dos discos (SMART), atualizada a cada 5 minutos. Seguro de ler de qualquer thread.</summary>
     public IReadOnlyList<DiskHealth> Disks => _disks;
     volatile IReadOnlyList<DiskHealth> _disks = Array.Empty<DiskHealth>();
@@ -408,7 +412,12 @@ public sealed class HardwareService : IDisposable
         if (_cpuClocks.Length == 0)
             _cpuClocks = cpu?.Sensors.Where(s => s.SensorType == SensorType.Clock && s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase)).Take(1).ToArray() ?? Array.Empty<ISensor>();
         _gpuClock = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Clock && s.Name == "GPU Core")
-                 ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Clock);
+                 ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Clock && s.Name != "GPU Memory");
+        // Memória da placa (VRAM): clock e quanto está em uso (MB). Placas só com D3D informam só o usado.
+        _gpuMemClock = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Clock && s.Name == "GPU Memory");
+        _gpuMemUsed = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.SmallData && s.Name == "GPU Memory Used")
+                   ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.SmallData && s.Name == "D3D Dedicated Memory Used");
+        _gpuMemTotal = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.SmallData && s.Name == "GPU Memory Total");
 
         Temps.Add(new TempSource { Id = TempIds.Cpu, Label = "★ Processador (CPU)" });
         Temps.Add(new TempSource { Id = TempIds.Gpu, Label = "★ Placa de vídeo (GPU)" });
@@ -704,7 +713,7 @@ public sealed class HardwareService : IDisposable
         var sensors = new List<ISensor>();
         if (CpuTemp != null) sensors.Add(CpuTemp);
         if (GpuTemp != null) sensors.Add(GpuTemp);
-        foreach (var e in new[] { CpuPower, GpuPower, GpuPowerPct, CpuLoad, GpuLoad, _gpuClock })
+        foreach (var e in new[] { CpuPower, GpuPower, GpuPowerPct, CpuLoad, GpuLoad, _gpuClock, _gpuMemClock, _gpuMemUsed, _gpuMemTotal })
             if (e != null) sensors.Add(e);
         sensors.AddRange(_cpuClocks);
         foreach (var f in Fans)
@@ -761,6 +770,9 @@ public sealed class HardwareService : IDisposable
             GpuLoad = GpuLoad?.Value,
             CpuClockMhz = AvgClock(),
             GpuClockMhz = _gpuClock?.Value is float gc && gc > 0 ? gc : null,
+            GpuMemClockMhz = _gpuMemClock?.Value is float mc && mc > 0 ? mc : null,
+            GpuMemUsedMb = _gpuMemUsed?.Value,
+            GpuMemTotalMb = _gpuMemTotal?.Value is float mt && mt > 0 ? mt : null,
         };
     }
 
