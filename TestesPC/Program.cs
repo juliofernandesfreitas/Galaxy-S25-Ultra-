@@ -31,6 +31,12 @@ static class Smoke
             Application.SetCompatibleTextRenderingDefault(false);
             string logs = Path.Combine(root.FullName, "logs");
             StartupLog.Open(logs);
+            if (args is ["--janela", var janela, var saida])
+            {
+                AppConfig.FolderOverride = Path.Combine(root.FullName, "config");
+                JanelaNova.Run(Path.GetFullPath(janela), Path.GetFullPath(saida));
+                return 0;
+            }
             TestPreLogin();
             AppConfig.FolderOverride = Path.Combine(root.FullName, "config");
             var fresh = Program.LoadConfig();

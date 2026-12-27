@@ -93,6 +93,7 @@ public sealed class JanelaPrincipal : Window
         // monitor: confere a taxa do novo (meio segundo depois de parar de arrastar)
         var taxa = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (s, _) => { ((DispatcherTimer)s!).Stop(); Tela.Ajustar(this); });
         Opened += (_, _) => { Anim.Host = this; Tela.Ajustar(this); };
+        if (Environment.GetEnvironmentVariable("CENTRALDOPC_MEDIR") is { Length: > 0 } pasta) Opened += (_, _) => _ = AutoTesteAsync(pasta);
         PositionChanged += (_, _) => { taxa.Stop(); taxa.Start(); };
 
         KeyDown += (_, e) =>

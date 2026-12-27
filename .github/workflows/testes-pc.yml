@@ -31,6 +31,26 @@ jobs:
         run: |
           dotnet publish linux/Janela -c Release -r win-x64 --self-contained -o pacote/janela
           Set-Content "pacote/Abrir janela nova.cmd" '@start "" "%~dp0CentralDoPC.exe" --janela-nova' -Encoding ascii
+      - name: Abrir a janela nova sozinha e medir
+        timeout-minutes: 6
+        run: |
+          dotnet publish TestesPC -c Release -r win-x64 --self-contained -o medidor
+          ./medidor/TestesPC.exe --janela pacote/janela/centraldopc.exe medidas
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Medidas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: medidas
+          path: medidas
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Medidor para rodar no PC
+        uses: actions/upload-artifact@v4
+        with:
+          name: medidor
+          path: medidor
+          retention-days: 7
       - name: Pacote para experimentar no PC
         uses: actions/upload-artifact@v4
         with:
