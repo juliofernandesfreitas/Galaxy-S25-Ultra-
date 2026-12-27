@@ -31,7 +31,8 @@ public record FanDto(string Id, string Name, bool IsGpu, float? Rpm, float? Appl
 
 /// <summary>Modo jogo: uso, frequências, consumo e FPS. Qualquer campo pode ser null (sensor ou recurso indisponível).</summary>
 public record PerfDto(float? CpuLoad, float? GpuLoad, float? RamLoad, float? CpuClockMhz, float? GpuClockMhz,
-    float? CpuPowerW, float? GpuPowerW, float? PcPowerW, float? Fps, float? FrameTimeMs, string? FpsApp);
+    float? CpuPowerW, float? GpuPowerW, float? PcPowerW, float? Fps, float? FrameTimeMs, string? FpsApp,
+    float? GpuMemClockMhz = null, float? GpuMemUsedMb = null, float? GpuMemTotalMb = null);
 
 /// <summary>Saúde de um SSD/HD (SMART). Health: "Boa", "Atenção" ou "Crítica".</summary>
 public record DiskDto(string Id, string Name, float? LifePercent, float? WrittenTb, float? Temp, string Health, bool Alert, string? Reason);
@@ -492,7 +493,8 @@ public sealed partial class RemoteServer : IDisposable
             Clean(snap.CpuLoad), Clean(snap.GpuLoad), Clean(SystemInfo.RamLoad()),
             Clean(snap.CpuClockMhz, 0), Clean(snap.GpuClockMhz, 0),
             Clean(pw?.Cpu ?? snap.CpuW), Clean(pw?.Gpu ?? snap.GpuW), Clean(pw?.Wall, 0),
-            fps?.Fps, fps?.FrameMs, fps?.App);
+            fps?.Fps, fps?.FrameMs, fps?.App,
+            Clean(snap.GpuMemClockMhz, 0), Clean(snap.GpuMemUsedMb, 0), Clean(snap.GpuMemTotalMb, 0));
         var disks = _hw.Disks.Select(d => new DiskDto(d.Id, d.Name, Clean(d.LifePercent, 0), Clean(d.WrittenTb, 2), Clean(d.Temp, 0),
             d.HealthText, d.Level > 0, d.Level > 0 ? d.Reason : null)).ToList();
 

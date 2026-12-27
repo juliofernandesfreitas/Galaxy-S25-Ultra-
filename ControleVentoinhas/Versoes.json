@@ -6,6 +6,7 @@
       "nome": "Programa do PC",
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
+        {"v": "3.29.0", "data": "2026-12-27", "titulo": "Memória da placa de vídeo no celular", "novo": ["O PC agora envia ao celular a VRAM em uso e total e o clock da memória da placa de vídeo."]},
         {
           "v": "3.28.1", "data": "2026-12-13", "titulo": "Inicialização e recuperação no Windows",
           "corrigido": ["A janela podia fechar antes de aparecer porque o assistente de montagem calculava as posições antes de criar todos os cartões."],
@@ -313,6 +314,7 @@
       "nome": "Aplicativo",
       "sub": "Central do PC no celular",
       "versoes": [
+        {"v": "2.32.0", "data": "2026-12-27", "titulo": "Monitor da placa de vídeo", "novo": ["Cartão \"Placa de vídeo\" na tela Desempenho: VRAM em uso, temperatura, clock da memória e do núcleo (precisa do programa do PC 3.29)."]},
         {
           "v": "2.31.0", "data": "2026-12-02", "titulo": "Diagnóstico e assistente de montagem",
           "novo": [

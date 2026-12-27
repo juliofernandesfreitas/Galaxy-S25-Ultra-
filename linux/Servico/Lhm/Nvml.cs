@@ -24,6 +24,7 @@ sealed class NvidiaGpu : Hw
     [DllImport(Lib)] static extern int nvmlDeviceGetEnforcedPowerLimit(IntPtr device, out uint milliwatts);
     [DllImport(Lib)] static extern int nvmlDeviceGetUtilizationRates(IntPtr device, out Utilization util);
     [DllImport(Lib)] static extern int nvmlDeviceGetClockInfo(IntPtr device, int type, out uint mhz);
+    [DllImport(Lib)] static extern int nvmlDeviceGetMemoryInfo(IntPtr device, out Memory mem);
     [DllImport(Lib)] static extern int nvmlDeviceGetNumFans(IntPtr device, out uint count);
     [DllImport(Lib)] static extern int nvmlDeviceGetFanSpeed_v2(IntPtr device, uint fan, out uint percent);
     [DllImport(Lib)] static extern int nvmlDeviceGetFanSpeed(IntPtr device, out uint percent);
@@ -35,6 +36,7 @@ sealed class NvidiaGpu : Hw
     [DllImport(Lib)] static extern IntPtr nvmlErrorString(int result);
 
     [StructLayout(LayoutKind.Sequential)] struct Utilization { public uint Gpu, Memory; }
+    [StructLayout(LayoutKind.Sequential)] struct Memory { public ulong Total, Free, Used; }
     [StructLayout(LayoutKind.Sequential)] struct FanSpeedInfo { public uint Version, Fan, Speed; }
 
     static bool _init;
@@ -44,7 +46,7 @@ sealed class NvidiaGpu : Hw
     readonly int _index;
     readonly uint _fans;
     bool _rpmWorks = true;
-    float? _temp, _load, _watts, _powerPct, _clock, _memClock, _fanPct, _rpm;
+    float? _temp, _load, _watts, _powerPct, _clock, _memClock, _memUsed, _memTotal, _fanPct, _rpm;
     uint _limitMw;
 
     NvidiaGpu(IntPtr dev, int index, string name) : base(name, HardwareType.GpuNvidia, new Identifier("gpu-nvidia", index.ToString()))
@@ -59,6 +61,8 @@ sealed class NvidiaGpu : Hw
         if (_limitMw > 0) Add("GPU Power", 1, SensorType.Load, () => _powerPct);
         Add("GPU Core", 0, SensorType.Clock, () => _clock);
         Add("GPU Memory", 1, SensorType.Clock, () => _memClock);
+        Add("GPU Memory Used", 0, SensorType.SmallData, () => _memUsed);
+        Add("GPU Memory Total", 1, SensorType.SmallData, () => _memTotal);
         if (_fans > 0 || _fanPct != null)
         {
             if (_rpm != null) Add("GPU Fan", 0, SensorType.Fan, () => _rpm);
@@ -126,6 +130,12 @@ sealed class NvidiaGpu : Hw
         catch { _watts = _powerPct = null; }
         try { _clock = nvmlDeviceGetClockInfo(_dev, 0, out var c) == Ok ? c : null; } catch { _clock = null; }
         try { _memClock = nvmlDeviceGetClockInfo(_dev, 2, out var c) == Ok ? c : null; } catch { _memClock = null; }
+        try
+        {
+            if (nvmlDeviceGetMemoryInfo(_dev, out var m) == Ok) { _memUsed = m.Used / 1048576f; _memTotal = m.Total / 1048576f; }
+            else _memUsed = _memTotal = null;
+        }
+        catch { _memUsed = _memTotal = null; }
         try
         {
             if (_fans > 0 && nvmlDeviceGetFanSpeed_v2(_dev, 0, out var p) == Ok) _fanPct = p;

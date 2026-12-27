@@ -259,6 +259,15 @@ sealed class HwmonChip : Hw
             c.Add("GPU Core", 0, SensorType.Load, () => Sysfs.Long(Path.Combine(d.Device, "gpu_busy_percent")));
         if (File.Exists(Path.Combine(d.Path, "freq1_input")))
             c.Add("GPU Core", 0, SensorType.Clock, () => Sysfs.Long(Path.Combine(d.Path, "freq1_input")) is long hz ? hz / 1_000_000f : null);
+        // Memória da placa: clock (freq2 = mclk) e VRAM em uso/total (bytes, na pasta do dispositivo).
+        if (File.Exists(Path.Combine(d.Path, "freq2_input")))
+            c.Add("GPU Memory", 1, SensorType.Clock, () => Sysfs.Long(Path.Combine(d.Path, "freq2_input")) is long hz ? hz / 1_000_000f : null);
+        if (d.Device != null)
+            foreach (var (nome, arquivo, i) in new[] { ("GPU Memory Used", "mem_info_vram_used", 0), ("GPU Memory Total", "mem_info_vram_total", 1) })
+            {
+                var caminho = Path.Combine(d.Device, arquivo);
+                if (File.Exists(caminho)) c.Add(nome, i, SensorType.SmallData, () => Sysfs.Long(caminho) is long b ? b / 1048576f : null);
+            }
         c.AddFans(fanName: _ => "GPU Fan", autoMode: 2);
         return c;
     }

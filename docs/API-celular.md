@@ -75,7 +75,8 @@ Desde a versão 3.5.0 o status também traz (todos opcionais; servidor antigo n�
 ```json
 "intervalMs": 1000,
 "perf": { "cpuLoad": 37.5, "gpuLoad": 82.0, "ramLoad": 55.0, "cpuClockMhz": 4550, "gpuClockMhz": 1733,
-          "cpuPowerW": 65.2, "gpuPowerW": 71.0, "pcPowerW": 189, "fps": 143.2, "frameTimeMs": 6.98, "fpsApp": "cs2" },
+          "cpuPowerW": 65.2, "gpuPowerW": 71.0, "pcPowerW": 189, "fps": 143.2, "frameTimeMs": 6.98, "fpsApp": "cs2",
+          "gpuMemClockMhz": 3504, "gpuMemUsedMb": 1536, "gpuMemTotalMb": 4096 },
 "disks": [{ "id": "/nvme/0", "name": "Samsung SSD 970 EVO", "lifePercent": 92, "writtenTb": 12.31,
             "temp": 41, "health": "Boa", "alert": false, "reason": null }],
 "recording": { "name": "Counter-Strike 2", "seconds": 754 },
@@ -89,6 +90,7 @@ E cada item de `fans` ganha `"role": "intake|exhaust|cpu|gpu|other"`.
   estimativa do PC na tomada, a mesma da aba Energia). `fps`/`frameTimeMs`/`fpsApp`: média do último 1 s
   do programa em primeiro plano (ou do jogo sendo gravado), medido pelo ETW (DirectX 9 a 12). `null` sem jogo,
   com OpenGL/Vulkan sem DXGI, ou enquanto nenhum celular está conectado pelo WebSocket (o PC só mede com alguém vendo).
+  `gpuMemClockMhz`, `gpuMemUsedMb` e `gpuMemTotalMb` (3.29+): clock da memória da placa de vídeo e VRAM em uso/total.
 - `disks`: saúde do SMART, lida a cada 5 min. `health` é "Boa", "Atenção" ou "Crítica"; `reason` explica quando não é boa.
   `lifePercent`/`writtenTb` são `null` em HD ou disco que não informa.
 - `recording`: sessão (datalog) sendo gravada agora, ou `null`.
