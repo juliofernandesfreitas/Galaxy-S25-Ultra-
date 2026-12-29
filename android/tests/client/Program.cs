@@ -254,5 +254,22 @@ Check(pw327.Schedule?.SkipTimer == true, "3.27: schedule.skipTimer");
 var pr327 = System.Text.Json.JsonSerializer.Deserialize<PairResult>("""{"token":"t","name":"PC","id":"i","os":"Linux","pcId":"pc0123456789abcd"}""", Json.Options)!;
 Check(pr327.PcId == "pc0123456789abcd", "3.27: pareamento traz pcId");
 
+// Pacote 3.30: monitor (DDC/CI) e gasto por sistema
+var mon = System.Text.Json.JsonSerializer.Deserialize<MonitorsDto>("""
+{"scanning":false,"supported":true,"backend":"ddcutil","reason":null,"screenOffSupported":true,"invalid":["AOC Q27G2"],
+ "monitors":[{"id":"3f9a1c2e","name":"LG ULTRAGEAR","connector":"DP-1","primary":true,"ok":true,"settling":false,
+ "brightness":{"value":60,"raw":60,"max":100},"contrast":{"value":50,"raw":50,"max":100},"volume":null,
+ "input":{"value":15,"name":"DisplayPort-1","optionsKnown":true,"options":[{"value":15,"name":"DisplayPort-1"},{"value":17,"name":"HDMI-1"}]},
+ "power":{"state":"on","raw":1}}]}
+""", Json.Options)!;
+Check(mon.Supported && mon.ScreenOffSupported && mon.Invalid.Count == 1 && mon.Monitors.Count == 1, "3.30: /api/monitors lê a lista");
+var mm = mon.Monitors[0];
+Check(mm.Brightness!.Value == 60 && mm.Volume == null && mm.Input!.Options.Count == 2 && mm.Input.Options[1].Name == "HDMI-1" && mm.Power!.State == "on", "3.30: brilho, entrada e energia do monitor");
+var en330 = System.Text.Json.JsonSerializer.Deserialize<EnergyDto>("""
+{"systems":[{"os":"Linux","self":true,"monthKwh":1.54,"monthCost":1.82,"todayKwh":0.13,"todayCost":0.15,"last30Kwh":1.54,"last30Cost":1.82,"onHours30":16.2},
+ {"os":"Windows","self":false,"monthKwh":3.24,"monthCost":3.82,"todayKwh":0.12,"todayCost":0.14,"last30Kwh":3.24,"last30Cost":3.82,"onHours30":27,"updated":"2026-12-01T02:53:22"}]}
+""", Json.Options)!;
+Check(en330.Systems.Count == 2 && en330.Systems[1].TodayCost == 0.14f && en330.Systems[0].Last30Cost == 1.82f && en330.Systems[1].Updated != null, "3.30: gasto por sistema traz R$ de hoje e 30 dias");
+
 Console.WriteLine(failures == 0 ? "TUDO OK" : $"{failures} FALHA(S)");
 return failures;

@@ -778,3 +778,60 @@ public class GuestListDto
 {
     public List<GuestDto> Guests { get; set; } = new();
 }
+
+// ---------- Monitor por DDC/CI (PC 3.30) ----------
+public class MonitorValueDto
+{
+    public int Value { get; set; }
+    public int Raw { get; set; }
+    public int Max { get; set; }
+}
+
+public class MonitorOptionDto
+{
+    public int Value { get; set; }
+    public string Name { get; set; } = "";
+}
+
+public class MonitorInputDto
+{
+    public int Value { get; set; }
+    public string Name { get; set; } = "";
+    public bool OptionsKnown { get; set; }
+    public List<MonitorOptionDto> Options { get; set; } = new();
+}
+
+public class MonitorPowerDto
+{
+    public string State { get; set; } = "";
+    public int Raw { get; set; }
+}
+
+public class MonitorDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Manufacturer { get; set; }
+    public string? Model { get; set; }
+    public string? Connector { get; set; }
+    public bool Primary { get; set; }
+    public bool Ok { get; set; } = true;
+    public string? Error { get; set; }
+    public bool Settling { get; set; }
+    public MonitorValueDto? Brightness { get; set; }
+    public MonitorValueDto? Contrast { get; set; }
+    public MonitorValueDto? Volume { get; set; }
+    public MonitorInputDto? Input { get; set; }
+    public MonitorPowerDto? Power { get; set; }
+}
+
+public class MonitorsDto
+{
+    public bool Scanning { get; set; }
+    public bool Supported { get; set; }
+    public string? Backend { get; set; }
+    public string? Reason { get; set; }
+    public bool ScreenOffSupported { get; set; }
+    public List<string> Invalid { get; set; } = new();
+    public List<MonitorDto> Monitors { get; set; } = new();
+}

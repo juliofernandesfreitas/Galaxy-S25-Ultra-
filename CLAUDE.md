@@ -38,6 +38,7 @@ Aparelho do usuário: Galaxy S25 Ultra (One UI, tela de 120 Hz).
   quando o PC volta. Nunca ponha desligar, reiniciar, trocar de sistema ou overclock nela.
 - Visitas (PC 3.27): `Pages/GuestsPage.cs` cria/lista/revoga (`/api/guests`) e mostra o QR (`BarcodeGeneratorView`); a visita entra por
   `QrPairing.TryParseGuest` (`cventoinhas://guest?...`, sem código; `SavedPc.GuestUntil`). O PC é quem barra o resto (403).
+- Monitor (PC 3.30): `Pages/MonitorPage.cs` (`/api/monitors`, rota `monitor`): sliders mandam só ao soltar (`DragCompleted`), trocar entrada e desligar pedem `confirm` (desligar também `SecureConfirm`), nada de polling; 409/400 mostram o texto do PC. Energia: cartão "Gasto por sistema" (`EnergyPage.ShowSystems`).
 - Testes sem aparelho: `android/tests/client` (API contra o mock), `android/tests/fila` (fila, espera do PC, MAC por pcId, QR de visita) e
   `reconexao`/`foradecasa` (precisam do serviço Linux).
 - O relógio usa código do celular: ao mudar `Models`, `ApiClient` ou `Discovery`, confira que o relógio ainda compila.
