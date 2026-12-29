@@ -19,7 +19,7 @@ namespace CentralDoPC.Janela;
 public sealed partial class JanelaPrincipal : Window
 {
     public static JanelaPrincipal? Atual { get; private set; }
-    public static readonly string[] NomesPaginas = { "Ventoinhas", "Gabinete", "Gráficos", "Linha do tempo", "Sensores", "Sessões", "Energia", "Saúde", "RGB", "Configurações", "Versões" };
+    public static readonly string[] NomesPaginas = { "Ventoinhas", "Gabinete", "Gráficos", "Linha do tempo", "Sensores", "Sessões", "Energia", "Saúde", "RGB", "Configurações", "Versões", "Desempenho Plus" };
 
     readonly Dictionary<string, Pagina> _paginas = new();
     public Pagina? Pagina(string nome) => _paginas.GetValueOrDefault(nome);
@@ -58,7 +58,7 @@ public sealed partial class JanelaPrincipal : Window
         Background = Hud.B(Hud.Back);
         try { Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://centraldopc/Imagens/logo.png"))); } catch { }
 
-        foreach (var p in new Pagina[] { new PaginaVentoinhas(), new PaginaGabinete(), new PaginaGraficos(), new PaginaLinhaDoTempo(), new PaginaSensores(), new PaginaSessoes(), new PaginaEnergia(), new PaginaSaude(), new PaginaRgb(), new PaginaConfiguracoes(), new PaginaVersoes() })
+        foreach (var p in new Pagina[] { new PaginaVentoinhas(), new PaginaGabinete(), new PaginaGraficos(), new PaginaLinhaDoTempo(), new PaginaSensores(), new PaginaSessoes(), new PaginaEnergia(), new PaginaSaude(), new PaginaRgb(), new PaginaConfiguracoes(), new PaginaVersoes(), new PaginaDesempenhoPlus() })
         {
             _paginas[p.Nome] = p;
             p.IsVisible = false;
@@ -229,12 +229,13 @@ public sealed partial class JanelaPrincipal : Window
         foreach (var (nome, icone) in new[]
         {
             ("Ventoinhas", Icone.Tipo.Ventoinha), ("Gabinete", Icone.Tipo.Gabinete), ("Gráficos", Icone.Tipo.Grafico), ("Linha do tempo", Icone.Tipo.Relogio), ("Sensores", Icone.Tipo.Termo),
+            ("Desempenho Plus", Icone.Tipo.Faisca),
             ("Sessões", Icone.Tipo.Play), ("Energia", Icone.Tipo.Tomada), ("Saúde", Icone.Tipo.Coracao), ("RGB", Icone.Tipo.Lampada), ("Configurações", Icone.Tipo.Engrenagem), ("Versões", Icone.Tipo.Etiqueta),
         })
         {
             if (nome == "Gabinete" && OperatingSystem.IsWindows()) continue;   // no Windows fica na tela atual por enquanto
             var item = new ItemDock(nome, icone, Tinta(nome));
-            if (nome is "Configurações" or "Linha do tempo") item.MinWidth = 104;
+            if (nome is "Configurações" or "Linha do tempo" or "Desempenho Plus") item.MinWidth = 104;
             item.Clicado += () => Mostrar(nome);
             _dock[nome] = item;
             row.Children.Add(item);
@@ -245,13 +246,13 @@ public sealed partial class JanelaPrincipal : Window
             Background = Hud.B(Hud.Alpha(Hud.Bar, .96)), BorderBrush = Hud.B(Hud.Alpha(Hud.Accent, .32)), BorderThickness = new Thickness(1),
             BoxShadow = new BoxShadows(new BoxShadow { Blur = 24, OffsetY = 4, Color = Color.FromArgb(110, 0, 0, 0) }),
         };
-        return new Border { Child = pill, Padding = new Thickness(0, 6, 0, 10) };
+        return new Border { Child = new Viewbox { Child = pill, StretchDirection = StretchDirection.DownOnly, MaxHeight = 92 }, Padding = new Thickness(8, 6, 8, 10) };
     }
 
     public static Color Tinta(string pagina) => pagina switch
     {
         "Ventoinhas" => Hud.Sky, "Gabinete" => Hud.Red, "Gráficos" => Hud.Blue, "Sensores" => Hud.Orange,
-        "Sessões" => Hud.Lime, "Energia" => Hud.Teal, "RGB" => Hud.Lime, "Linha do tempo" => Hud.Orange, "Saúde" => Hud.Red, "Versões" => Hud.Teal, _ => Hud.Slate,
+        "Sessões" => Hud.Lime, "Energia" => Hud.Teal, "RGB" => Hud.Lime, "Linha do tempo" => Hud.Orange, "Saúde" => Hud.Red, "Versões" => Hud.Teal, "Desempenho Plus" => Hud.Teal, _ => Hud.Slate,
     };
 
     /// <summary>Abre a aba Linha do tempo no evento (clique numa marca do gráfico).</summary>
