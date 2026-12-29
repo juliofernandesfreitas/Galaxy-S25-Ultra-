@@ -1,1 +1,1 @@
-Monitor da placa de vídeo: cartão "Placa de vídeo" na tela Desempenho com VRAM em uso, temperatura, clock da memória e do núcleo (precisa do programa do PC 3.29).
+Desempenho Plus: tela nova no menu Monitorar com tudo o que o PC informa; em Editar você muda a ordem, oculta itens e escolhe cartão ou texto. Monitor: Mais › Monitor controla brilho, contraste, volume, entrada e energia da tela pelo cabo (precisa do programa do PC 3.30). Energia: cartão "Gasto por sistema" separa Windows e Linux em kWh, R$ e %.
