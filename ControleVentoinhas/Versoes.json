@@ -7,6 +7,12 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.30.2", "data": "2026-12-29", "titulo": "Lista de monitores lenta",
+          "corrigido": [
+            "Monitor: se a leitura da lista passar de 5 s, a próxima chamada pega o resultado pronto em vez de recomeçar (antes um monitor lento nunca aparecia)."
+          ]
+        },
+        {
           "v": "3.30.1", "data": "2026-12-29", "titulo": "Ajustes do monitor e da visita",
           "corrigido": [
             "Monitor: pedir a entrada que o PC achava ser a atual não é mais ignorado quando alguém mudou a entrada pelos botões do monitor; a lista de monitores responde em até 5 s (o app do celular desiste em 6) e diz \"procurando\" se demorar.",

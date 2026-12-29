@@ -80,6 +80,29 @@ public static class MonitorHub
         }
     }
 
+    static Task<List<MonitorView>>? _readAll;
+    static MonitorScan? _readAllFor;
+    static long _readAllAt;
+
+    /// <summary>
+    /// Lê todos os monitores da procura. Leitura em andamento (ou terminada há menos de 10 s) é reaproveitada: se a primeira chamada
+    /// estourou o prazo do celular, a próxima pega o resultado em vez de recomeçar. Mudar algo no monitor descarta o resultado.
+    /// </summary>
+    public static Task<List<MonitorView>> ReadAllAsync(MonitorScan scan)
+    {
+        lock (ScanLock)
+        {
+            if (_readAll != null && ReferenceEquals(_readAllFor, scan) && (!_readAll.IsCompleted || Environment.TickCount64 - _readAllAt < 10_000)) return _readAll;
+            _readAllFor = scan;
+            var t = _readAll = Task.Run(() => scan.Monitors.Select(Read).ToList());
+            _ = t.ContinueWith(x => { lock (ScanLock) { if (ReferenceEquals(_readAll, x)) _readAllAt = Environment.TickCount64; } }, TaskScheduler.Default);
+            _readAllAt = long.MaxValue / 2;   // em andamento: só conta o tempo depois de terminar
+            return t;
+        }
+    }
+
+    static void ForgetReadAll() { lock (ScanLock) { _readAll = null; } }
+
     static MonitorScan DoScan()
     {
         lock (Gate)
@@ -155,6 +178,7 @@ public static class MonitorHub
     public static MonitorView Apply(MonitorEntry e, MonitorChange c)
     {
         MonitorView result = null!;
+        ForgetReadAll();
         Lock(() =>
         {
             ReadLocked(e);   // estado de agora (o monitor pode ter mudado pelos botões); se não responder, vale a última leitura
@@ -236,6 +260,7 @@ public static class MonitorHub
             }
             result = v;
         });
+        ForgetReadAll();
         return result;
     }
 }
