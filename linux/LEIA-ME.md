@@ -42,6 +42,12 @@ A aba Configurações › Sobre mostra os drivers que o Linux carregou e o que f
 - `centraldopc-servico --sensores` (em `/opt/centraldopc/servico`) lista tudo o que foi achado, sem mexer em nada.
 - Registro do serviço: `journalctl -u centraldopc`.
 
+## Monitor pelo celular (opcional)
+
+Brilho, contraste, volume, entrada e energia do monitor pelo app usam o DDC/CI. Instale o `ddcutil` (`sudo apt install ddcutil`);
+o serviço carrega o módulo `i2c-dev` sozinho (para valer em todo boot: `echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf`).
+Se o monitor não aparecer, ligue "DDC/CI" no menu dele e use cabo DisplayPort ou HDMI direto, sem adaptador. Na placa NVIDIA, use o driver proprietário.
+
 ## Firewall (opcional)
 
 O pacote traz `centraldopc-firewall` (ufw: libera só o Tailscale, a rede de casa nas portas da Central e o SSH, se ativo).

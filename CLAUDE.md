@@ -98,7 +98,11 @@ Hardware do usuário: ROG STRIX B550-F GAMING WIFI II (Nuvoton NCT6798D), Ryzen 
   `RemoteApiGuests.cs` (visita: `RemoteDevice.Guest` + `ExpiresAt`, token de 1/4/24 h; escopo em `GuestAllowed`, o resto dá 403; `AppConfig.PairedDevices` é a lista sem visitas, use-a em telas de aparelhos);
   `linux/firewall/centraldopc-firewall.sh` (ufw, só entregue, nunca executado pelo pacote; teste `bash linux/teste/firewall-teste.sh`);
   Windows antes do login: `PreLogin.cs` + `PreLoginTask.cs` (tarefa de boot como SYSTEM, `--antes-do-login --config=...`, `Program.BeforeLogin`, `AppConfig.FolderOverride`, passagem de turno por mutex/evento `Global\ControleVentoinhas_*AntesDoLogin`; nunca testado no Windows real).
-  Variáveis só de teste: `CENTRALDOPC_UUID`, `CENTRALDOPC_TAILSCALE` (+ `CENTRALDOPC_TS_STATE`), `CENTRALDOPC_GUEST_SECONDS`.
+  Variáveis só de teste: `CENTRALDOPC_DDCUTIL` (+ `CENTRALDOPC_DDC_STATE`), `CENTRALDOPC_UUID`, `CENTRALDOPC_TAILSCALE` (+ `CENTRALDOPC_TS_STATE`), `CENTRALDOPC_GUEST_SECONDS`.
+- Monitor por DDC/CI (3.30): `MonitorModel.cs` (leitores puros: ddcutil, texto MCCS do Windows, EDID, nomes de entrada, porcentagem), `MonitorHub.cs` (cache da procura, trava única, regras: `confirm` para trocar entrada e desligar, `force` para entrada que o monitor não listou),
+  `MonitorBackend.cs` (Windows, dxva2; também apaga/acende as telas) e `linux/Servico/Plataforma/MonitorBackend.cs` (ddcutil, carrega i2c-dev sozinho), `RemoteApiMonitors.cs` (`/api/monitors`; visita leva 403). Teste do Linux com `linux/teste/ddcutil-falso.sh`
+  (`CENTRALDOPC_DDCUTIL` + `CENTRALDOPC_DDC_STATE`, arquivo `caso`: ok, semi2c, vazio, invalido). O Windows só compila aqui, nunca falou com monitor de verdade.
+  Aba Energia: `SystemsView` (Windows) e `Sistemas(e)` (`linux/Janela/Paginas/Energia.cs`) mostram o gasto de cada sistema (`systems` da API, com `todayCost`/`last30Cost`).
 - Reiniciar no outro sistema (3.26): `BootSwitch.cs` (comum: modelo e leitura do bcdedit/efibootmgr), `BootSwitch.Windows.cs`
   (bcdedit, BitLocker, `Prepare`), `linux/Servico/Plataforma/BootSwitchLinux.cs`, `RemoteApiBoot.cs` (rotas) e
   `PowerControl.RestartInto` (só arma o BootNext no fim do aviso de 30 s). Testes do Linux com `linux/teste/efibootmgr-falso.sh`.

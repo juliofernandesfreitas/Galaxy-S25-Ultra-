@@ -25,6 +25,7 @@ public sealed class PaginaEnergia : Pagina
     readonly UniformGrid _tiles = new() { Columns = 3 };
     readonly TextBlock _mesSub = Hud.T(" ", 10.5, Hud.SubText, font: Hud.Mono);
     readonly StackPanel _mes = new() { Spacing = 3 };
+    readonly UniformGrid _sistemas = new() { Rows = 1 };
     readonly GraficoLinhas _aoVivo = new() { Unit = "W", Height = 210, FixedMin = 0 };
     readonly Barras _dias = new() { Height = 180, Unit = "kWh", Format = "0.00" };
     readonly TextBlock _diasInfo = Hud.Sub("", 11.5);
@@ -74,6 +75,7 @@ public sealed class PaginaEnergia : Pagina
         Grid.SetColumn(resumo, 2);
         top.Children.Add(resumo);
 
+        var sistemas = new Cartao(Hud.Col(10, Hud.CardTitle("Gasto por sistema", "Windows e Linux deste PC, no período da conta · o total soma os dois", Hud.Sky), _sistemas), Hud.Sky);
         var dias = new Cartao(Hud.Col(8, Hud.CardTitle("Últimos 30 dias", "kWh por dia · parte forte: uso pesado (jogos) · parte clara: uso leve ou parado · passe o mouse para ver o dia", Hud.Teal), _dias, _diasInfo), Hud.Teal);
 
         var aoVivo = new Cartao(Hud.Col(8, Hud.CardTitle("Consumo ao vivo (5 min)", "Na tomada, processador e placa de vídeo · passe o mouse para ver os valores", Hud.Yellow), _aoVivo), Hud.Yellow);
@@ -125,7 +127,7 @@ public sealed class PaginaEnergia : Pagina
                            "Placa-mãe, memória, SSD, ventoinhas e as perdas da fonte são uma estimativa que você ajusta acima. O valor real na tomada pode variar uns 10 a 20%. " +
                            "Só conta o tempo em que o serviço da Central do PC está rodando.", 11.5);
         nota.Margin = new Thickness(4, 0, 4, 10);
-        Content = Rolagem(Hud.Col(14, top, dias, vivoJogos, baixo, dicas, nota));
+        Content = Rolagem(Hud.Col(14, top, sistemas, dias, vivoJogos, baixo, dicas, nota));
         _timer = new DispatcherTimer(TimeSpan.FromSeconds(4), DispatcherPriority.Background, (_, _) => _ = Ler());
     }
 
@@ -200,6 +202,44 @@ public sealed class PaginaEnergia : Pagina
         _mes.Children.Add(Hud.T("│ = previsão do fim do mês", 9.5, Hud.SubText, font: Hud.Mono));
     }
 
+    /// <summary>Quanto cada sistema (Windows e Linux em dual boot) gastou no período da conta, e o total.</summary>
+    void Sistemas(EnergyDto e)
+    {
+        _sistemas.Children.Clear();
+        var lista = e.Systems.OrderBy(x => x.Os.Equals("Windows", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(x => x.Os).ToList();
+        bool dois = lista.Count > 1;
+        float total = Math.Max(0.0001f, e.Month.Kwh);
+        Border Coluna(string titulo, float custo, float kwh, float? fatia, float hoje, float trinta, float horas, Color c)
+        {
+            var corpo = Hud.Col(4,
+                Hud.Row(7, new Border { Width = 3, Height = 12, CornerRadius = new CornerRadius(1.5), Background = Hud.B(c), VerticalAlignment = VerticalAlignment.Center },
+                    Hud.T(titulo, 9.5, Hud.SubText, FontWeight.SemiBold, Hud.Mono)),
+                Hud.Num(R(custo), 24, Hud.Text),
+                Hud.Sub($"{kwh.ToString("0.0", Br)} kWh no mês" + (fatia is float f && f < 0.9999f ? $" · {f * 100:0}% do total" : ""), 11.5));
+            var barra = new BarraPct { Color = c, Height = 6 };
+            barra.Set((fatia ?? 1f) * 100);
+            corpo.Children.Add(barra);
+            corpo.Children.Add(Hud.Sub($"hoje {R(hoje)} · 30 dias {R(trinta)}", 11));
+            corpo.Children.Add(Hud.Sub($"ligado {horas.ToString("0.#", Br)} h em 30 dias", 11));
+            return new Border
+            {
+                Child = corpo, Padding = new Thickness(12, 10), Margin = new Thickness(0, 0, 10, 0), CornerRadius = new CornerRadius(9),
+                Background = Hud.B(Hud.Mix(Hud.Surface2, c, .05)), BorderBrush = Hud.B(Hud.Mix(Hud.HudBorder, c, Hud.Dark ? .3 : .25)), BorderThickness = new Thickness(1),
+            };
+        }
+        foreach (var s in lista)
+        {
+            var c = s.Os.Equals("Windows", StringComparison.OrdinalIgnoreCase) ? Hud.Sky : s.Os.Equals("Linux", StringComparison.OrdinalIgnoreCase) ? Hud.Orange : Hud.Lime;
+            string quem = s.Self ? "ESTE SISTEMA" : s.Updated is DateTime u ? $"CÓPIA DE {u:dd/MM HH:mm}" : "CÓPIA";
+            _sistemas.Children.Add(Coluna($"{s.Os.ToUpperInvariant()} · {quem}", s.MonthCost, s.MonthKwh, dois ? s.MonthKwh / total : 1f, s.TodayCost, s.Last30Cost, s.OnHours30, c));
+        }
+        if (dois)
+            _sistemas.Children.Add(Coluna("TOTAL DO PC", e.Month.Cost, e.Month.Kwh, 1f, lista.Sum(x => x.TodayCost), lista.Sum(x => x.Last30Cost), lista.Sum(x => x.OnHours30), Hud.Teal));
+        else
+            _sistemas.Children.Add(Hud.Sub("O outro sistema (Windows ou Linux) aparece aqui quando o app do celular levar a cópia dele: abra o app com o PC ligado no outro sistema e depois neste. Cada sistema só conta o tempo em que está ligado.", 12));
+        _sistemas.Columns = Math.Max(1, _sistemas.Children.Count);
+    }
+
     void Montar()
     {
         var e = _e;
@@ -249,6 +289,7 @@ public sealed class PaginaEnergia : Pagina
         Tile("POR DIA (MÉDIA)", l30.PerDayCost is float pd ? R(pd) : "—", $"{(l30.PerDayKwh ?? 0).ToString("0.00", Br)} kWh · {Hd(l30.OnHoursPerDay)} ligado", Hud.Lime);
         Tile("USO LEVE OU PARADO", l30.LightHoursPerDay is float lh ? $"{lh.ToString("0.#", Br)} h/dia" : "—", l30.LightShare is float lshare ? $"{lshare * 100:0}% da energia" : " ", Hud.Slate);
         Mes(e);
+        Sistemas(e);
 
         _dias.Items.Clear();
         foreach (var d in e.Days)

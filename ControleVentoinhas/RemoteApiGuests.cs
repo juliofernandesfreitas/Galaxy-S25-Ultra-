@@ -155,7 +155,8 @@ public sealed partial class RemoteServer
             try
             {
                 var now = DateTime.Now;
-                var dead = _cfg.RemoteDevices.Where(d => d.Guest && (d.ExpiresAt is not DateTime e || e <= now)).Select(d => d.Id).ToList();
+                // Visita vencida fica 10 min na lista só para o token dela ainda ouvir "o acesso de visita acabou" (e não "celular não pareado")
+                var dead = _cfg.RemoteDevices.Where(d => d.Guest && (d.ExpiresAt is not DateTime e || e <= now.AddMinutes(-10))).Select(d => d.Id).ToList();
                 foreach (var id in dead) ForgetDevice(id);
             }
             catch { }

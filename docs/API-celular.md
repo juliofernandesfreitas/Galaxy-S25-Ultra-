@@ -167,11 +167,11 @@ Tudo é estimativa (só CPU e GPU vêm de sensores).
 No dual boot cada sistema só mede o tempo em que está ligado. O app guarda o `export` de cada sistema e, ao conectar
 num deles (no máximo a cada 5 min), manda as cópias dos outros sistemas do mesmo PC para `import`. O PC substitui a cópia
 anterior daquele sistema (nunca soma em cima; cópia com `updated` mais velho é ignorada) e soma os dias dela em
-`today`, `month`, `last30`, `days` e `games`. `systems` diz quanto foi em cada um:
+`today`, `month`, `last30`, `days` e `games`. `systems` diz quanto foi em cada um (o PC mostra isso no cartão "Gasto por sistema" da aba Energia; `todayCost` e `last30Cost` entram desde o 3.30.0). Sem a cópia do outro sistema a lista só tem o sistema conectado:
 
 ```json
-"systems": [{ "os": "Linux", "self": true, "monthKwh": 1.54, "monthCost": 1.82, "todayKwh": 0.13, "last30Kwh": 1.54, "onHours30": 16.2, "updated": null },
-            { "os": "Windows", "self": false, "monthKwh": 3.24, "monthCost": 3.82, "todayKwh": 0.12, "last30Kwh": 3.24, "onHours30": 27, "updated": "2026-12-01T02:53:22" }]
+"systems": [{ "os": "Linux", "self": true, "monthKwh": 1.54, "monthCost": 1.82, "todayKwh": 0.13, "todayCost": 0.15, "last30Kwh": 1.54, "last30Cost": 1.82, "onHours30": 16.2, "updated": null },
+            { "os": "Windows", "self": false, "monthKwh": 3.24, "monthCost": 3.82, "todayKwh": 0.12, "todayCost": 0.14, "last30Kwh": 3.24, "last30Cost": 3.82, "onHours30": 27, "updated": "2026-12-01T02:53:22" }]
 ```
 
 ### Gráficos (histórico ao vivo)
@@ -750,3 +750,48 @@ Limites: depois de **sair da conta (logoff)** o servidor para até o próximo bo
 
 `linux/firewall/centraldopc-firewall.sh` (no `.deb`: `/usr/bin/centraldopc-firewall`): ufw liberando só `tailscale0`, a rede de casa (`192.168.0.0/24`) em 5577/tcp e 5578/udp e o SSH (se ativo) da rede de casa e do Tailscale.
 Mostra antes (`--mostrar`, padrão), pede `sim`, tem rede de segurança de 60 s e não derruba conexões abertas. Detalhes em `linux/firewall/LEIA-ME.md`.
+
+## Monitor: brilho, contraste, volume, entrada e energia (PC 3.30.0)
+
+Controla o monitor físico por **DDC/CI** (o canal de comandos do cabo de vídeo). Windows: API de monitores do sistema (`dxva2.dll`), sem programa extra.
+Linux: o programa `ddcutil` (pacote `ddcutil`; o serviço carrega o módulo `i2c-dev` sozinho). O PC descobre o que cada monitor aceita: o que ele não tem vem `null`.
+Visita não vê nem muda o monitor (`403`). Os valores de brilho, contraste e volume são **porcentagem 0 a 100** (`raw`/`max` são os do monitor).
+
+### `GET /api/monitors` (`?fresh=1` procura de novo)
+
+```json
+{ "scanning": false, "supported": true, "backend": "ddcutil", "reason": null, "screenOffSupported": false,
+  "invalid": ["AOC Q27G2"],
+  "monitors": [{
+    "id": "3f9a1c2e", "name": "LG ULTRAGEAR", "manufacturer": "GSM", "model": "LG ULTRAGEAR", "connector": "DP-1", "primary": true,
+    "ok": true, "error": null, "settling": false,
+    "brightness": { "value": 60, "raw": 60, "max": 100 }, "contrast": { "value": 50, "raw": 50, "max": 100 }, "volume": null,
+    "input": { "value": 15, "name": "DisplayPort-1", "optionsKnown": true, "options": [{ "value": 15, "name": "DisplayPort-1" }, { "value": 17, "name": "HDMI-1" }] },
+    "power": { "state": "on", "raw": 1 } }],
+  "checkedAt": "2026-12-29T19:40:00" }
+```
+
+- `supported: false` + `reason` (texto em português): sem `ddcutil`, sem o módulo `i2c-dev`, nenhum monitor com DDC/CI, "DDC/CI" desligado no menu do monitor etc. `invalid` lista monitores que o sistema vê mas que não responderam.
+- A primeira chamada procura os monitores (no Linux leva segundos): se passar de 8 s volta `scanning: true` e `monitors: []`; pergunte de novo. Depois a lista fica em cache de 10 min.
+- `id` é estável entre reinícios (vem do fabricante, produto e série), não do cabo. Se `GET` ou `POST` der `404`, peça a lista de novo com `?fresh=1`.
+- `ok: false` num monitor = ele não respondeu agora (desligado, em outra entrada ou DDC/CI desligado); `error` diz por quê. Os outros seguem normais.
+- `input.options` vem do que o monitor informou (`optionsKnown: true`); se não informou, só traz a entrada atual. Nomes: `VGA-1`, `DVI-1`, `DisplayPort-1/2`, `HDMI-1/2`; outros viram `Entrada 0x1B`.
+- Leia ao abrir a tela e depois de mudar; não faça polling (cada leitura conversa com o monitor, 0,3 a 2 s no Linux).
+
+### `GET /api/monitors/{id}` e `POST /api/monitors/{id}`
+
+`POST` aceita qualquer combinação (valida tudo antes de mexer em qualquer coisa) e devolve o monitor como no `GET`:
+
+| Campo | Valor | Regra |
+|---|---|---|
+| `brightness`, `contrast`, `volume` | 0 a 100 | `409` se o monitor não tem o recurso. Mande ao soltar o controle (um por vez; pedido durante outro espera até 8 s e depois dá `409`) |
+| `input` | código (`17`) ou nome (`"HDMI-1"`, `"dp 1"`) | exige `"confirm": true` (a tela pode ficar sem sinal). Só entradas que o monitor listou; outra entrada só com `"force": true`. `409` diz as que ele aceita |
+| `power` | `"on"` ou `"off"` | `"off"` exige `"confirm": true` e vai para a Linha do tempo. Monitor desligado pelo DDC/CI não responde: pode precisar do botão dele (ou de `"on"`, se ele ainda ouvir) |
+
+`settling: true` = o monitor ainda não confirmou (trocar de entrada e ligar/desligar levam segundos); leia de novo depois de 3 s.
+Trocar a entrada e a energia vão para a Linha do tempo (`Audit`). Erros: `400` valor inválido ou falta `confirm`, `404` monitor não está mais na lista, `409` recurso que o monitor não tem, comando recusado ou monitor ocupado.
+
+### `POST /api/monitors/screen` (só Windows)
+
+`{"state":"off"|"on"}`: apaga ou acende as telas pelo Windows (como o tempo de tela do sistema; o computador para de mandar sinal). Volta com qualquer mexida no mouse ou no teclado ou com `"on"`,
+ao contrário de desligar pelo DDC/CI. `screenOffSupported` em `GET /api/monitors` diz se existe; no Linux dá `409`.

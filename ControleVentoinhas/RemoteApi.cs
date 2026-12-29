@@ -33,6 +33,7 @@ public sealed partial class RemoteServer
     {
         try { return await f(); }
         catch (ApiException e) { return Error(e.Code, e.Message); }
+        catch (MonitorException e) { return Error(e.Code, e.Message); }
         catch (Exception e) { return Error(500, "Erro no PC: " + e.Message); }
     }
 
@@ -299,6 +300,7 @@ public sealed partial class RemoteServer
         MapBootApi(app);
         MapTailscaleApi(app);
         MapGuestsApi(app);
+        MapMonitorsApi(app);
     }
 
     // ================= JSON: leitura do corpo =================
@@ -434,7 +436,7 @@ public sealed partial class RemoteServer
             systems = s.Systems.Select(x => new
             {
                 os = x.Os, self = x.Self, monthKwh = K(x.PeriodWh), monthCost = C(x.PeriodWh), todayKwh = K(x.TodayWh),
-                last30Kwh = K(x.Last30Wh), onHours30 = R(x.OnSec30 / 3600, 1), updated = Iso(x.Updated),
+                last30Kwh = K(x.Last30Wh), last30Cost = C(x.Last30Wh), todayCost = C(x.TodayWh), onHours30 = R(x.OnSec30 / 3600, 1), updated = Iso(x.Updated),
             }),
             tips = EnergyAdvisor.LocalTips(s, p, now, t.HasGpu, _hw.GpuTemp?.Hardware.Name),
             aiTips = t.Data.AiTips, aiTipsAt = Iso(t.Data.AiTipsAt), aiBusy = t.AiBusy, aiError = t.AiError,
