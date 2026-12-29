@@ -34,6 +34,7 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("backup", typeof(BackupPage));
         Routing.RegisterRoute("visitas", typeof(GuestsPage));
         Routing.RegisterRoute("monitor", typeof(MonitorPage));
+        Routing.RegisterRoute("desempenhoplus", typeof(DesempenhoPlusPage));
         Routing.RegisterRoute("versoes", typeof(VersionsPage));
     }
 

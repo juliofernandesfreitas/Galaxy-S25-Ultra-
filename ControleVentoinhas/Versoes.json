@@ -339,6 +339,7 @@
       "nome": "Aplicativo",
       "sub": "Central do PC no celular",
       "versoes": [
+        {"v": "2.34.0", "data": "2026-12-29", "titulo": "Desempenho Plus", "novo": ["Tela nova no menu Monitorar com tudo o que o PC informa. Em Editar você muda a ordem, oculta itens e escolhe cartão ou texto, um a um ou todos de uma vez."]},
         {"v": "2.33.0", "data": "2026-12-29", "titulo": "Monitor e gasto por sistema", "novo": ["Mais › Monitor: brilho, contraste, volume, entrada e liga/desliga do monitor pelo cabo (DDC/CI), e apagar as telas no Windows. O valor só vai ao PC quando você solta o controle; trocar a entrada e desligar pedem confirmação (desligar também digital ou PIN). Precisa do programa do PC 3.30.", "Energia: cartão \"Gasto por sistema\" mostra quanto o Windows e o Linux gastaram hoje, no mês e em 30 dias, em kWh, R$ e % do total."]},
         {"v": "2.32.0", "data": "2026-12-27", "titulo": "Monitor da placa de vídeo", "novo": ["Cartão \"Placa de vídeo\" na tela Desempenho: VRAM em uso, temperatura, clock da memória e do núcleo (precisa do programa do PC 3.29)."]},
         {
