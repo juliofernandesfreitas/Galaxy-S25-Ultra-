@@ -100,5 +100,27 @@ Check(!QrPairing.TryParseGuest("cventoinhas://guest?hosts=192.168.0.15&token=x",
 Check(!QrPairing.TryParseGuest("cventoinhas://guest?token=abcDEF123456789", out _), "QR de visita: sem endereço recusado");
 Check(!QrPairing.TryParseGuest("cventoinhas://pair?hosts=192.168.0.15&code=123456", out _) && !QrPairing.TryParse(link, out _), "QR: pareamento e visita não se misturam");
 
+// ---- Desempenho Plus: ordem, ocultar, cartão/texto ----
+{
+    var ids = new[] { "cpu", "gpu", "ram", "temp:virtual:cpu", "chart" };
+    var d = DashLayout.Parse(null);
+    d.Sync(ids);
+    Check(d.Items.Select(i => i.Id).SequenceEqual(ids) && d.Items.Where(i => i.Card).Select(i => i.Id).SequenceEqual(new[] { "cpu", "gpu", "chart" }), "painel: ordem e formatos de fábrica");
+    d.Move("temp:virtual:cpu", -1, new[] { "cpu", "gpu", "temp:virtual:cpu" });
+    Check(d.Items.Select(i => i.Id).SequenceEqual(new[] { "cpu", "temp:virtual:cpu", "gpu", "ram", "chart" }), "painel: subir pula o item que não está na tela");
+    Check(!d.Move("cpu", -1, ids) && !d.Move("chart", 1, ids), "painel: não passa das pontas");
+    d.Find("gpu")!.Hidden = true;
+    d.Find("ram")!.Card = true;
+    var r = DashLayout.Parse(d.Serialize());
+    Check(r.Items.Select(i => (i.Id, i.Hidden, i.Card)).SequenceEqual(d.Items.Select(i => (i.Id, i.Hidden, i.Card))), "painel: salva e lê igual");
+    r.Sync(new[] { "cpu", "fan:1", "gpu", "ram", "temp:virtual:cpu", "chart" });
+    Check(r.Items.Select(i => i.Id).ToList().IndexOf("fan:1") == 1 && !r.Find("fan:1")!.Card, "painel: item novo entra depois do vizinho");
+    r.SetAll(true);
+    r.Sync(new[] { "cpu", "disk:a" });
+    Check(r.Items.All(i => i.Card), "painel: tudo em cartões vale também para item novo");
+    Check(DashLayout.Parse(r.Serialize()).AllCards == true, "painel: a escolha de todos fica salva");
+    Check(DashLayout.Parse("lixo\n\t\n\tx").Items.Count == 0, "painel: texto estragado não derruba");
+}
+
 Console.WriteLine(failures == 0 ? "TUDO OK" : $"{failures} FALHA(S)");
 return failures;
