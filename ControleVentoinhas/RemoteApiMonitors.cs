@@ -27,10 +27,9 @@ public sealed partial class RemoteServer
             var scanTask = MonitorHub.ScanAsync(fresh);
             if (await Task.WhenAny(scanTask, Task.Delay(MonitorScanWaitMs)) != scanTask) return Searching("Procurando os monitores. Pergunte de novo em alguns segundos.");
             var scan = await scanTask;
-            var readTask = Task.Run(() => scan.Monitors.Select(m => MonitorHub.Read(m)).ToList());
+            var readTask = MonitorHub.ReadAllAsync(scan);
             if (await Task.WhenAny(readTask, Task.Delay(Math.Max(500, MonitorListBudgetMs - (int)clock.ElapsedMilliseconds))) != readTask)
             {
-                _ = readTask.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
                 return Searching("Lendo os monitores. Pergunte de novo em alguns segundos.");
             }
             return Ok(MonitorsJson(scan, await readTask));
