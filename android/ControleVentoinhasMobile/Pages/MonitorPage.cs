@@ -44,7 +44,12 @@ public sealed class MonitorPage : LivePage
             MonitorsDto? r = null;
             for (int i = 0; i < 6; i++) // a primeira procura pode demorar: o PC devolve scanning e pede para repetir
             {
-                r = await api.GetAsync<MonitorsDto>("/api/monitors" + (fresh && i == 0 ? "?fresh=1" : ""));
+                try { r = await api.GetAsync<MonitorsDto>("/api/monitors" + (fresh && i == 0 ? "?fresh=1" : "")); }
+                catch (Exception ex) when (i < 5 && (ex is TaskCanceledException || ex is ApiException { Offline: true }))
+                {
+                    // a primeira procura passa do prazo de 6 s da conexão: o PC segue procurando, então só pergunta de novo (sem fresh)
+                    r = new MonitorsDto { Scanning = true };
+                }
                 if (!r.Scanning) break;
                 _hint.TextColor = Ui.SubText;
                 _hint.Text = "Procurando os monitores…";
@@ -76,6 +81,7 @@ public sealed class MonitorPage : LivePage
         if (!r.Supported)
         {
             Warn(string.IsNullOrWhiteSpace(r.Reason) ? "Este PC não consegue controlar o monitor." : r.Reason!);
+            if (r.ScreenOffSupported) _screen.Add(ScreenCard()); // apagar as telas pelo Windows não depende do DDC/CI
             return;
         }
         if (r.Monitors.Count == 0)
