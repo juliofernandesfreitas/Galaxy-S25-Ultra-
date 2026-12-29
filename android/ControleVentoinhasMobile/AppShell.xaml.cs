@@ -33,6 +33,7 @@ public partial class AppShell : Shell
         Routing.RegisterRoute("tela", typeof(ScreenPage));
         Routing.RegisterRoute("backup", typeof(BackupPage));
         Routing.RegisterRoute("visitas", typeof(GuestsPage));
+        Routing.RegisterRoute("monitor", typeof(MonitorPage));
         Routing.RegisterRoute("versoes", typeof(VersionsPage));
     }
 

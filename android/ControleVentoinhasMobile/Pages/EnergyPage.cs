@@ -19,6 +19,8 @@ public sealed class EnergyPage : LivePage
     readonly ChartCard _chart = new("Consumo ao vivo (5 min)", 170);
     readonly VerticalStackLayout _days = new();
     readonly BarChart _bars = new();
+    readonly VerticalStackLayout _sys = new() { Spacing = 4 };
+    readonly View _sysSection, _sysCard;
     readonly VerticalStackLayout _games = new();
     readonly View _gamesSection, _gamesCard;
     readonly VerticalStackLayout _tips = new() { Spacing = 6 };
@@ -46,6 +48,11 @@ public sealed class EnergyPage : LivePage
         Body.Add(Ui.Section("Hoje e últimos 30 dias", Ui.Teal));
         _bars.Margin = new Thickness(0, 10, 0, 0);
         Body.Add(Ui.Card(new VerticalStackLayout { Children = { _days, _bars } }, 14));
+
+        _sysSection = Ui.Section("Gasto por sistema", Ui.Accent);
+        _sysCard = Ui.Card(_sys, 14, Ui.Accent);
+        Body.Add(_sysSection);
+        Body.Add(_sysCard);
 
         _gamesSection = Ui.Section("Gasto por jogo", Ui.Orange);
         _gamesCard = Ui.Card(_games, 14);
@@ -81,6 +88,56 @@ public sealed class EnergyPage : LivePage
         }
         var h = await Call(a => a.GetAsync<HistoryDto>("/api/history?minutes=5&points=150"), quiet: true);
         if (h != null) ShowChart(h);
+    }
+
+    static Color SysColor(string os) => os == "Windows" ? Ui.Accent : Ui.Yellow;
+
+    /// <summary>Dual boot: o total já soma os dois sistemas; aqui cada um aparece com kWh, R$ e % do total (hoje, mês e 30 dias).</summary>
+    void ShowSystems(EnergyDto e)
+    {
+        var list = e.Systems.OrderBy(x => x.Os).ToList();
+        _sysSection.IsVisible = _sysCard.IsVisible = list.Count > 1;
+        if (list.Count < 2) return;
+        var periods = new (string Title, Func<EnergySystemDto, (float Kwh, float Cost)> Get)[]
+        {
+            ("Hoje", x => (x.TodayKwh, x.TodayCost)),
+            ("Neste mês", x => (x.MonthKwh, x.MonthCost)),
+            ("Últimos 30 dias", x => (x.Last30Kwh, x.Last30Cost)),
+        };
+        var rows = new List<(string Title, string Os, string Text, float Pct, bool Total)>();
+        foreach (var (title, get) in periods)
+        {
+            float totKwh = list.Sum(x => get(x).Kwh), totCost = list.Sum(x => get(x).Cost);
+            foreach (var x in list)
+            {
+                var (k, c) = get(x);
+                float pct = totKwh > 0 ? k / totKwh * 100 : 0;
+                rows.Add((title, x.Os, $"{Kwh(k)} · {Money(c)} · {pct:0}%", pct, false));
+            }
+            rows.Add((title, "Total", $"{Kwh(totKwh)} · {Money(totCost)}", 100, true));
+        }
+        string key = string.Join("|", rows.Select(r => r.Title + r.Os + r.Text)) + string.Join("|", list.Select(x => x.Updated));
+        if (!ListChanged(_sys, key)) return;
+        _sys.Clear();
+        string? last = null;
+        foreach (var r in rows)
+        {
+            if (r.Title != last)
+            {
+                _sys.Add(new Label { Text = r.Title.ToUpperInvariant(), FontFamily = Ui.FontHudBold, FontSize = 13, CharacterSpacing = 1.5, TextColor = Ui.SubText, Margin = new Thickness(0, last == null ? 0 : 10, 0, 2) });
+                last = r.Title;
+            }
+            _sys.Add(KeyValue(r.Os, r.Text, r.Total ? Ui.Text : SysColor(r.Os)));
+            if (!r.Total)
+            {
+                var bar = Ui.Meter(SysColor(r.Os));
+                bar.Progress = Math.Clamp(r.Pct / 100, 0, 1);
+                _sys.Add(bar);
+            }
+        }
+        var other = list.FirstOrDefault(x => !x.Self && x.Updated != null);
+        if (other?.Updated is { } up)
+            _sys.Add(Ui.Sub($"O {other.Os} foi lido às {up:dd/MM HH:mm} (cópia do outro sistema). O sistema aberto agora é exato.", 12));
     }
 
     void ShowChart(HistoryDto h)
@@ -141,10 +198,7 @@ public sealed class EnergyPage : LivePage
             days.Add(("Ontem", $"{Kwh(y.Kwh)} · {Money(y.Cost)}", null));
         }
         days.Add(("Últimos 30 dias", $"{Kwh(e.Last30.Kwh)} · {Money(e.Last30.Cost)}", null));
-        // Dual boot: o total já soma os dois sistemas do PC; aqui aparece quanto foi em cada um neste mês
-        if (e.Systems.Count > 1)
-            foreach (var x in e.Systems.OrderBy(x => x.Os))
-                days.Add(($"No {x.Os} (mês)", $"{Kwh(x.MonthKwh)} · {Money(x.MonthCost)}", x.Os == "Windows" ? Ui.Accent : Ui.Yellow));
+        ShowSystems(e);
         if (e.Month.ForecastCost is { } fc)
             days.Add(("Previsão do mês", $"{Kwh(e.Month.ForecastKwh ?? 0)} · {Money(fc)}", Ui.Teal));
         if (e.Today.OnHours is { } on)
