@@ -772,7 +772,7 @@ Visita não vê nem muda o monitor (`403`). Os valores de brilho, contraste e vo
 ```
 
 - `supported: false` + `reason` (texto em português): sem `ddcutil`, sem o módulo `i2c-dev`, nenhum monitor com DDC/CI, "DDC/CI" desligado no menu do monitor etc. `invalid` lista monitores que o sistema vê mas que não responderam.
-- A primeira chamada procura os monitores (no Linux leva segundos): se passar de 8 s volta `scanning: true` e `monitors: []`; pergunte de novo. Depois a lista fica em cache de 10 min.
+- A primeira chamada procura os monitores (no Linux leva segundos): se a procura e a leitura passarem de 5 s (o app desiste em 6) volta `scanning: true` e `monitors: []`; pergunte de novo em 2 a 3 s. Depois a lista fica em cache de 10 min.
 - `id` é estável entre reinícios (vem do fabricante, produto e série), não do cabo. Se `GET` ou `POST` der `404`, peça a lista de novo com `?fresh=1`.
 - `ok: false` num monitor = ele não respondeu agora (desligado, em outra entrada ou DDC/CI desligado); `error` diz por quê. Os outros seguem normais.
 - `input.options` vem do que o monitor informou (`optionsKnown: true`); se não informou, só traz a entrada atual. Nomes: `VGA-1`, `DVI-1`, `DisplayPort-1/2`, `HDMI-1/2`; outros viram `Entrada 0x1B`.

@@ -157,7 +157,7 @@ public static class MonitorHub
         MonitorView result = null!;
         Lock(() =>
         {
-            if (!e.Probed) ReadLocked(e);
+            ReadLocked(e);   // estado de agora (o monitor pode ter mudado pelos botões); se não responder, vale a última leitura
             var last = e.Last;
             if (last.Count == 0) throw new MonitorException(409, "O monitor não respondeu ao DDC/CI. Ligue \"DDC/CI\" no menu do monitor.");
 
