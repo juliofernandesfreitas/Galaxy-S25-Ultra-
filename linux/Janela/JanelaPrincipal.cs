@@ -16,7 +16,7 @@ namespace CentralDoPC.Janela;
 /// Janela principal: barra de cima (marca, situação, perfil ativo, pausar, assistente), abas embaixo
 /// (como no Windows) e os avisos. Tudo vem do serviço pela mesma API do celular.
 /// </summary>
-public sealed class JanelaPrincipal : Window
+public sealed partial class JanelaPrincipal : Window
 {
     public static JanelaPrincipal? Atual { get; private set; }
     public static readonly string[] NomesPaginas = { "Ventoinhas", "Gabinete", "Gráficos", "Linha do tempo", "Sensores", "Sessões", "Energia", "Saúde", "RGB", "Configurações", "Versões" };
