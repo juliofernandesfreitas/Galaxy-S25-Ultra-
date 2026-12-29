@@ -6,6 +6,17 @@
       "nome": "Programa do PC",
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
+        {
+          "v": "3.30.0", "data": "2026-12-29", "titulo": "Controle do monitor e gasto por sistema",
+          "novo": [
+            "Controle do monitor pelo app (DDC/CI): brilho, contraste, volume, entrada de vídeo e energia do monitor. No Windows usa o próprio sistema; no Linux usa o ddcutil (o pacote .deb já recomenda). O PC descobre o que cada monitor aceita e só oferece isso.",
+            "Apagar e acender as telas pelo Windows (volta com qualquer mexida no mouse), sem depender do DDC/CI do monitor.",
+            "Aba Energia: cartão \"Gasto por sistema\" mostra quanto o Windows e quanto o Linux gastaram no mês (R$ e kWh, hoje, 30 dias e horas ligado), com o total do PC. O outro sistema entra quando o app do celular leva a cópia dele."
+          ],
+          "mudou": [
+            "A visita vencida passa a ouvir \"o acesso de visita acabou\" por 10 minutos, em vez de \"celular não pareado\"."
+          ]
+        },
         {"v": "3.29.1", "data": "2026-12-27", "titulo": "Atualização no Windows", "corrigido": ["A atualização baixava, o programa reiniciava e continuava na versão antiga. Quem está na 3.28.1 precisa instalar esta versão uma vez pelo .zip do site."]},
         {"v": "3.29.0", "data": "2026-12-27", "titulo": "Memória da placa de vídeo no celular", "novo": ["O PC agora envia ao celular a VRAM em uso e total e o clock da memória da placa de vídeo."]},
         {

@@ -14,7 +14,8 @@ public class EnergyPage : Panel
     readonly EnergyTracker _tracker;
     readonly Action _save;
 
-    readonly Card _nowCard, _monthCard, _todayCard, _daysCard, _chartCard, _gamesCard, _setCard, _tipsCard;
+    readonly Card _nowCard, _monthCard, _todayCard, _systemsCard, _daysCard, _chartCard, _gamesCard, _setCard, _tipsCard;
+    readonly SystemsView _systems = new() { Dock = DockStyle.Fill };
     readonly HudTitle _nowTitle = new("Consumo agora", " ") { Dock = DockStyle.Top, Dot = Theme.Yellow, Badge = "ESTIMATIVA", BadgeColor = Theme.Warn };
     readonly HudTitle _monthTitle = new("Conta do mês", " ") { Dock = DockStyle.Top, Dot = Theme.Teal, Badge = "ESTIMATIVA", BadgeColor = Theme.Warn };
     readonly PowerNowView _now = new() { Dock = DockStyle.Fill };
@@ -42,6 +43,7 @@ public class EnergyPage : Panel
         _nowCard = Wrap(_now, _nowTitle);
         _monthCard = Wrap(_month, _monthTitle);
         _todayCard = Wrap(_tiles, new HudTitle("Hoje e últimos 30 dias", "Tempo com o PC ligado e a Central do PC aberta") { Dock = DockStyle.Top, Dot = Theme.Sky });
+        _systemsCard = Wrap(_systems, new HudTitle("Gasto por sistema", "Windows e Linux deste PC, no período da conta · o total soma os dois") { Dock = DockStyle.Top, Dot = Theme.Sky });
         _daysCard = Wrap(_days, new HudTitle("Últimos 30 dias", "kWh por dia · parte forte: uso pesado (jogos) · parte clara: uso leve ou parado · passe o mouse para ver o dia") { Dock = DockStyle.Top, Dot = Theme.Teal });
         _chartCard = new Card { Padding = new Padding(12) };
         _chartCard.Controls.Add(_chart);
@@ -75,7 +77,7 @@ public class EnergyPage : Panel
                      "Placa-mãe, memória, SSD, ventoinhas e as perdas da fonte são uma estimativa que você ajusta acima. O valor real na tomada pode variar uns 10 a 20%. " +
                      "Só conta enquanto a Central do PC está aberta (ela inicia com o Windows). Os dados ficam só neste PC.";
 
-        Controls.AddRange(new Control[] { _nowCard, _monthCard, _todayCard, _daysCard, _chartCard, _gamesCard, _setCard, _tipsCard, _note });
+        Controls.AddRange(new Control[] { _nowCard, _monthCard, _todayCard, _systemsCard, _daysCard, _chartCard, _gamesCard, _setCard, _tipsCard, _note });
         Resize += (_, _) => LayoutPage();
         VisibleChanged += (_, _) => { if (Visible) { RefreshSummary(); RefreshLive(); } };
     }
@@ -338,6 +340,7 @@ public class EnergyPage : Panel
             new("USO LEVE OU PARADO", $"{EnergyMath.Num(s.Last30LightSec / 3600 / d30)} h/dia", s.Last30Wh > 0 ? $"{s.Last30LightWh / s.Last30Wh * 100:0}% da energia" : " ", Theme.Slate),
         });
 
+        _systems.Set(s, t);
         _days.Set(_tracker.LastDays(30), t);
         _games.Set(_tracker.GamesSince(30), t);
 
@@ -401,6 +404,10 @@ public class EnergyPage : Panel
             _monthCard.Bounds = new Rectangle(x0 + w1 + gap, y, w2, h1);
             _todayCard.Bounds = new Rectangle(x0 + w1 + w2 + gap * 2, y, w3, h1);
             y += h1 + gap;
+
+            const int hSys = 188;
+            _systemsCard.Bounds = new Rectangle(x0, y, w, hSys);
+            y += hSys + gap;
 
             _daysCard.Bounds = new Rectangle(x0, y, w, 210);
             y += 210 + gap;
@@ -808,6 +815,79 @@ public class GameList : Control
             using (var fb = new SolidBrush(c)) g.FillRectangle(fb, bar.X, bar.Y, Math.Max(3, bar.Width * (float)(wh / max)), bar.Height);
             y += rowH;
         }
+    }
+}
+
+/// <summary>
+/// Quanto cada sistema do PC gastou no período da conta (Windows e Linux em dual boot) e o total. Cada sistema só mede o tempo em que
+/// está ligado; a cópia do outro chega pelo app do celular (/api/energy/import). Sem ela, mostra só este sistema e explica.
+/// </summary>
+public class SystemsView : Control
+{
+    EnergySummary? _s;
+    float _tariff;
+
+    public SystemsView()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+
+    public void Set(EnergySummary s, float tariff) { _s = s; _tariff = tariff; Invalidate(); }
+
+    /// <summary>Cor de cada sistema (nunca rosa nem roxo).</summary>
+    public static Color OsColor(string os) => os.Equals("Windows", StringComparison.OrdinalIgnoreCase) ? Theme.Sky : os.Equals("Linux", StringComparison.OrdinalIgnoreCase) ? Theme.Orange : Theme.Lime;
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        Ui.ClearBg(g, this, Theme.Surface);
+        Ui.Smooth(g);
+        if (_s is not { } s || Width < 100 || Height < 40) return;
+        var list = s.Systems.OrderBy(x => x.Os.Equals("Windows", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(x => x.Os).ToList();
+        bool both = list.Count > 1;
+        int cols = list.Count + (both ? 1 : 0);   // + o total
+        int gap = 18;
+        int colW = Math.Max(120, (Width - gap * (cols - 1)) / Math.Max(1, cols));
+        if (!both) colW = Math.Min(colW, 300);
+        double total = Math.Max(1e-9, s.PeriodWh);
+        int x = 0;
+        using var cap = Ui.Mono(7.5f, false);
+        using var sub = Ui.Mono(8f, false);
+        foreach (var sys in list)
+        {
+            var c = OsColor(sys.Os);
+            string who = sys.Self ? "ESTE SISTEMA" : sys.Updated is DateTime u ? $"CÓPIA DE {u:dd/MM HH:mm}" : "CÓPIA";
+            DrawColumn(g, x, colW, sys.Os.ToUpperInvariant() + " · " + who, sys.PeriodWh, sys.TodayWh, sys.Last30Wh, sys.OnSec30, both ? sys.PeriodWh / total : 1, c, cap, sub);
+            x += colW + gap;
+        }
+        if (both)
+        {
+            double on30 = list.Sum(l => l.OnSec30);
+            DrawColumn(g, x, colW, "TOTAL DO PC", s.PeriodWh, list.Sum(l => l.TodayWh), list.Sum(l => l.Last30Wh), on30, 1, Theme.Teal, cap, sub);
+        }
+        else
+        {
+            var r = new Rectangle(x, 6, Math.Max(10, Width - x), Height - 6);
+            TextRenderer.DrawText(g, "O outro sistema (Windows ou Linux) aparece aqui quando o app do celular levar a cópia dele: abra o app com o PC ligado no outro sistema e depois neste. Cada sistema só conta o tempo em que está ligado.",
+                Font, r, Theme.SubText, TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+        }
+    }
+
+    void DrawColumn(Graphics g, int x, int w, string title, double periodWh, double todayWh, double last30Wh, double onSec30, double share, Color c, Font cap, Font sub)
+    {
+        TextRenderer.DrawText(g, title, cap, new Rectangle(x, 0, w, 14), Theme.SubText, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        using (var big = Ui.Hud(20))
+            TextRenderer.DrawText(g, EnergyMath.Money(periodWh / 1000 * _tariff), big, new Point(x - 1, 16), Theme.Text, TextFormatFlags.NoPadding);
+        TextRenderer.DrawText(g, $"{EnergyMath.Kwh(periodWh)} no mês" + (share < 0.9999 ? $" · {share * 100:0}% do total" : ""), sub, new Rectangle(x, 50, w, 14), Theme.SubText,
+            TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        var bar = new RectangleF(x, 70, w - 1, 6);
+        using (var bp = Ui.Round(bar, 3)) using (var bb = new SolidBrush(Theme.Grid)) g.FillPath(bb, bp);
+        if (share > 0.001)
+            using (var fp = Ui.Round(new RectangleF(bar.X, bar.Y, Math.Max(6, bar.Width * (float)Math.Min(1, share)), bar.Height), 3))
+            using (var fb = new SolidBrush(c)) g.FillPath(fb, fp);
+        TextRenderer.DrawText(g, $"hoje {EnergyMath.Money(todayWh / 1000 * _tariff)} · 30 dias {EnergyMath.Money(last30Wh / 1000 * _tariff)}", sub, new Rectangle(x, 84, w, 14), Theme.SubText,
+            TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(g, $"ligado {EnergyMath.Hours(onSec30)} em 30 dias", sub, new Rectangle(x, 100, w, 14), Theme.SubText, TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
     }
 }
 

@@ -90,6 +90,9 @@
     <Compile Include="../../ControleVentoinhas/TailscaleDiag.cs" Link="Comum/TailscaleDiag.cs" />
     <Compile Include="../../ControleVentoinhas/RemoteApiTailscale.cs" Link="Comum/RemoteApiTailscale.cs" />
     <Compile Include="../../ControleVentoinhas/RemoteApiGuests.cs" Link="Comum/RemoteApiGuests.cs" />
+    <Compile Include="../../ControleVentoinhas/MonitorModel.cs" Link="Comum/MonitorModel.cs" />
+    <Compile Include="../../ControleVentoinhas/MonitorHub.cs" Link="Comum/MonitorHub.cs" />
+    <Compile Include="../../ControleVentoinhas/RemoteApiMonitors.cs" Link="Comum/RemoteApiMonitors.cs" />
     <Compile Include="../../ControleVentoinhas/PcNotices.cs" Link="Comum/PcNotices.cs" />
   </ItemGroup>
 

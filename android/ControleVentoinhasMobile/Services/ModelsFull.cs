@@ -269,7 +269,9 @@ public class EnergySystemDto
     public float MonthKwh { get; set; }
     public float MonthCost { get; set; }
     public float TodayKwh { get; set; }
+    public float TodayCost { get; set; }
     public float Last30Kwh { get; set; }
+    public float Last30Cost { get; set; }
     public float OnHours30 { get; set; }
     /// <summary>Quando chegou a última cópia do outro sistema (null para o sistema conectado).</summary>
     public DateTime? Updated { get; set; }

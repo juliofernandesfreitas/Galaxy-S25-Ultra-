@@ -325,6 +325,133 @@ if (efi != null)
     }
 }
 
+// ---------- Monitor por DDC/CI (3.30) ----------
+{
+    var MM = typeof(ControleVentoinhas.MonitorModel);
+    // Leitores de texto (funções puras), com saídas de exemplo do ddcutil, do Windows e da EDID
+    string detect = "Display 1\n   I2C bus:  /dev/i2c-5\n   DRM connector:  card1-DP-1\n   EDID synopsis:\n      Mfg id:  GSM - Goldstar Company Ltd\n      Model:  LG ULTRAGEAR\n      Product code:  23456  (0x5ba0)\n      Serial number:  ABC123\n   VCP version:  2.1\n\n"
+        + "Invalid display\n   I2C bus:  /dev/i2c-7\n   EDID synopsis:\n      Mfg id:  AOC - Philips\n      Model:  Q27G2\n   DDC communication failed\n\nPhantom display\n   Fantasma\n";
+    var (dGood, dBad) = ControleVentoinhas.MonitorModel.ParseDdcutilDetect(detect);
+    Check(dGood.Count == 1 && dGood[0] is { Key: "5", Mfg: "GSM", Model: "LG ULTRAGEAR", ProductCode: 23456, Serial: "ABC123", Connector: "DP-1", Primary: true } && dBad.SequenceEqual(new[] { "AOC Q27G2" }),
+          "monitor: ddcutil detect separa os monitores que respondem dos que não");
+    Check(ControleVentoinhas.MonitorModel.ParseDdcutilDetect("No displays found.\n") is ({ Count: 0 }, { Count: 0 }), "monitor: detect sem monitores");
+    var g1 = ControleVentoinhas.MonitorModel.ParseDdcutilGetvcp("VCP code 0x10 (Brightness                    ): current value =    50, max value =   100\nVCP code 0x12 (Contrast ): Unsupported feature code\nVCP code 0x60 (Input Source                  ): HDMI-1 (sl=0x11)\nVCP code 0xd6 (Power mode                    ): DPM: On,  DPMS: Off (sl=0x01)\n");
+    Check(g1.Count == 3 && g1[0x10] == new ControleVentoinhas.VcpReading(50, 100) && g1[0x60].Current == 0x11 && g1[0xD6].Current == 1 && !g1.ContainsKey(0x12), "monitor: getvcp normal (recurso sem suporte não aparece)");
+    var g2 = ControleVentoinhas.MonitorModel.ParseDdcutilGetvcp("VCP 10 C 70 100\nVCP 60 SNC x0f\nVCP 12 ERR\n");
+    Check(g2.Count == 2 && g2[0x10] == new ControleVentoinhas.VcpReading(70, 100) && g2[0x60].Current == 0x0F, "monitor: getvcp curto (-t)");
+    var cp = ControleVentoinhas.MonitorModel.ParseDdcutilCapabilities("Model: X\nVCP Features:\n   Feature: 10 (Brightness)\n   Feature: 60 (Input Source)\n      Values:\n         0f: DisplayPort-1\n         11: HDMI-1\n   Feature: D6 (Power mode)\n      Values:\n         01: DPM: On,  DPMS: Off\n");
+    Check(cp[0x10].Count == 0 && cp[0x60].SequenceEqual(new[] { 0x0F, 0x11 }) && cp[0xD6].SequenceEqual(new[] { 1 }), "monitor: capabilities do ddcutil (entradas aceitas)");
+    var mc = ControleVentoinhas.MonitorModel.ParseMccsCapabilities("(prot(monitor)type(LCD)model(X)cmds(01 02 03 07 0C F3)vcp(02 04 10 12 14(01 05 08 0B) 60(01 03 11 0F) 62 D6(01 04) E0(01(00 01) 02) DF)mccs_ver(2.2)asset_eep(40))");
+    Check(mc[0x10].Count == 0 && mc[0x14].SequenceEqual(new[] { 1, 5, 8, 0x0B }) && mc[0x60].SequenceEqual(new[] { 1, 3, 0x11, 0x0F }) && mc[0xD6].SequenceEqual(new[] { 1, 4 }) && mc[0xE0].SequenceEqual(new[] { 1, 2 }) && mc.ContainsKey(0xDF) && !mc.ContainsKey(0x0C),
+          "monitor: texto de capacidades do Windows (MCCS), com grupos dentro de grupos");
+    Check(ControleVentoinhas.MonitorModel.ParseMccsCapabilities(null).Count == 0 && ControleVentoinhas.MonitorModel.ParseMccsCapabilities("lixo ((( vcp(10 60(01").Count >= 0, "monitor: texto estragado não lança");
+    var edid = new byte[128];
+    new byte[] { 0, 255, 255, 255, 255, 255, 255, 0, 0x1E, 0x6D, 0xA0, 0x5B }.CopyTo(edid, 0);
+    void Desc(int off, byte tag, string text) { edid[off + 3] = tag; var t = System.Text.Encoding.ASCII.GetBytes(text + "\n"); t.CopyTo(edid, off + 5); for (int i = off + 5 + t.Length; i < off + 18; i++) edid[i] = 0x20; }
+    Desc(54, 0xFC, "LG ULTRAGEAR"); Desc(72, 0xFF, "ABC123");
+    Check(ControleVentoinhas.MonitorModel.ParseEdid(edid) is { Mfg: "GSM", ProductCode: 0x5BA0, Name: "LG ULTRAGEAR", Serial: "ABC123" } && ControleVentoinhas.MonitorModel.ParseEdid(new byte[128]) == null && ControleVentoinhas.MonitorModel.ParseEdid(null) == null, "monitor: EDID (fabricante, modelo, série)");
+    Check(ControleVentoinhas.MonitorModel.ToPercent(60, 100) == 60 && ControleVentoinhas.MonitorModel.ToPercent(1, 3) == 33 && ControleVentoinhas.MonitorModel.ToPercent(5, 0) == 0
+          && ControleVentoinhas.MonitorModel.FromPercent(50, 255) == 128 && ControleVentoinhas.MonitorModel.FromPercent(100, 40) == 40 && ControleVentoinhas.MonitorModel.FromPercent(0, 40) == 0, "monitor: porcentagem de e para o valor do monitor");
+    Check(ControleVentoinhas.MonitorModel.InputFromName("HDMI-1") == 0x11 && ControleVentoinhas.MonitorModel.InputFromName("dp 1") == 0x0F && ControleVentoinhas.MonitorModel.InputFromName("DisplayPort-2") == 0x10 && ControleVentoinhas.MonitorModel.InputFromName("0x1b") == 0x1B
+          && ControleVentoinhas.MonitorModel.InputFromName("nada") == null && ControleVentoinhas.MonitorModel.InputName(0x1B) == "Entrada 0x1B" && ControleVentoinhas.MonitorModel.PowerName(4) == "off", "monitor: nomes das entradas");
+    var used = new HashSet<string>();
+    var rm = new ControleVentoinhas.RawMonitor("5", "GSM", "LG", 1, null, null, true);
+    string id1 = ControleVentoinhas.MonitorModel.MakeId(rm, used), id2 = ControleVentoinhas.MonitorModel.MakeId(rm, used);
+    Check(id1.Length == 8 && id2 == id1 + "-2" && ControleVentoinhas.MonitorModel.MakeId(rm with { Key = "9" }, new HashSet<string>()) == id1, "monitor: id estável (não depende do barramento) e dois iguais ganham -2");
+
+    string ddc = Environment.GetEnvironmentVariable("CENTRALDOPC_DDC_STATE") ?? "";
+    if (ddc.Length > 0)
+    {
+        Directory.CreateDirectory(ddc);
+        File.Delete(Path.Combine(ddc, "caso"));
+        File.Delete(Path.Combine(ddc, "chamadas"));
+        foreach (var f in Directory.GetFiles(ddc, "b*")) File.Delete(f);
+        async Task<int> Cod(Func<Task> f) { try { await f(); return 200; } catch (ApiException e) { return (int)e.Status; } }
+        async Task<string> Msg(Func<Task> f) { try { await f(); return ""; } catch (ApiException e) { return e.Message; } }
+        var mons = await phone.GetAsync<JsonElement>("/api/monitors?fresh=1");
+        var lm = mons.GetProperty("monitors");
+        string lgId = lm[0].GetProperty("id").GetString()!, dellId = lm[1].GetProperty("id").GetString()!;
+        var lg = lm[0]; var dell = lm[1];
+        Check(mons.GetProperty("supported").GetBoolean() && mons.GetProperty("backend").GetString() == "ddcutil" && lm.GetArrayLength() == 2 && !mons.GetProperty("screenOffSupported").GetBoolean(), "monitor: GET /api/monitors acha os dois monitores");
+        Check(lg.GetProperty("name").GetString() == "LG ULTRAGEAR" && lg.GetProperty("primary").GetBoolean() && lg.GetProperty("ok").GetBoolean() && lg.GetProperty("connector").GetString() == "DP-1"
+              && lg.GetProperty("brightness").GetProperty("value").GetInt32() == 60 && lg.GetProperty("contrast").GetProperty("value").GetInt32() == 50 && lg.GetProperty("volume").GetProperty("value").GetInt32() == 30
+              && lg.GetProperty("power").GetProperty("state").GetString() == "on", "monitor: o LG traz brilho, contraste, volume e energia");
+        var lgIn = lg.GetProperty("input");
+        Check(lgIn.GetProperty("value").GetInt32() == 15 && lgIn.GetProperty("name").GetString() == "DisplayPort-1" && lgIn.GetProperty("optionsKnown").GetBoolean()
+              && lgIn.GetProperty("options").EnumerateArray().Select(o => o.GetProperty("name").GetString()).SequenceEqual(new[] { "DisplayPort-1", "HDMI-1" }), "monitor: entrada atual e as entradas que o monitor aceita");
+        Check(dell.GetProperty("brightness").GetProperty("value").GetInt32() == 40 && dell.GetProperty("contrast").ValueKind == JsonValueKind.Null && dell.GetProperty("input").ValueKind == JsonValueKind.Null && !dell.GetProperty("primary").GetBoolean(), "monitor: o Dell só tem brilho (o resto vem null)");
+
+        var b1 = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { brightness = 80, contrast = 35 });
+        Check(b1.GetProperty("brightness").GetProperty("value").GetInt32() == 80 && b1.GetProperty("contrast").GetProperty("value").GetInt32() == 35 && File.ReadAllText(Path.Combine(ddc, "chamadas")).Contains("--bus 5 setvcp 10 80 --noverify"), "monitor: POST muda brilho e contraste");
+        Check(await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { brightness = 101 })) == 400 && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { brightness = -1 })) == 400
+              && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { })) == 400 && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { power = "dormir" })) == 400, "monitor: valor fora da faixa, pedido vazio e energia inválida -> 400");
+        Check(await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + dellId, new { contrast = 30 })) == 409 && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/nao-existe", new { brightness = 10 })) == 404, "monitor: recurso que o monitor não tem -> 409; monitor que não existe -> 404");
+        // Nada muda se um dos pedidos falha (valida tudo antes)
+        string antes = File.ReadAllText(Path.Combine(ddc, "chamadas"));
+        await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + dellId, new { brightness = 20, contrast = 30 }));
+        Check(File.ReadAllText(Path.Combine(ddc, "chamadas")) == antes, "monitor: um pedido inválido no meio não muda nada");
+        var d1 = await phone.PostAsync<JsonElement>("/api/monitors/" + dellId, new { brightness = 55 });
+        Check(d1.GetProperty("brightness").GetProperty("value").GetInt32() == 55, "monitor: POST no segundo monitor");
+
+        // Entrada: pede confirmação, só aceita o que o monitor listou (ou force)
+        Check(await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = "HDMI-1" })) == 400, "monitor: trocar a entrada sem confirm -> 400");
+        string msgIn = await Msg(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = "HDMI-2", confirm = true }));
+        Check(msgIn.Contains("HDMI-1") && msgIn.Contains("DisplayPort-1"), "monitor: entrada que o monitor não listou -> 409 dizendo as que aceita");
+        var i1 = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = "HDMI-1", confirm = true });
+        Check(i1.GetProperty("input").GetProperty("value").GetInt32() == 0x11 && i1.GetProperty("input").GetProperty("name").GetString() == "HDMI-1" && !i1.GetProperty("settling").GetBoolean(), "monitor: trocou para HDMI-1 e o monitor confirmou");
+        var i2 = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = 15, confirm = true });
+        Check(i2.GetProperty("input").GetProperty("value").GetInt32() == 15, "monitor: volta para a DisplayPort pelo código");
+        var i3 = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = "HDMI-2", confirm = true, force = true });
+        Check(i3.GetProperty("input").GetProperty("value").GetInt32() == 0x12, "monitor: force manda uma entrada que o monitor não listou");
+        await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = 15, confirm = true });
+
+        // Energia do monitor: desligar pede confirmação; monitor desligado não responde, mas "on" liga de novo
+        Check(await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { power = "off" })) == 400, "monitor: desligar sem confirm -> 400");
+        var po = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { power = "off", confirm = true });
+        Check(po.GetProperty("settling").GetBoolean() && po.GetProperty("power").GetProperty("state").GetString() == "off", "monitor: desligar devolve 'off' e settling (o monitor para de responder)");
+        var offList = await phone.GetAsync<JsonElement>("/api/monitors");
+        Check(!offList.GetProperty("monitors")[0].GetProperty("ok").GetBoolean() && offList.GetProperty("monitors")[0].GetProperty("error").GetString()!.Length > 0 && offList.GetProperty("monitors")[1].GetProperty("ok").GetBoolean(), "monitor: monitor desligado vira ok=false com o motivo, o outro segue");
+        var pon = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { power = "on" });
+        Check(pon.GetProperty("ok").GetBoolean() && pon.GetProperty("power").GetProperty("state").GetString() == "on", "monitor: power on volta (sem confirm)");
+        var tl2 = await phone.GetAsync<JsonElement>("/api/timeline?days=1");
+        Check(tl2.GetRawText().Contains("entrada trocada para HDMI-1") && tl2.GetRawText().Contains("tela desligada pelo DDC/CI"), "monitor: trocar a entrada e desligar a tela vão para a Linha do tempo");
+
+        Check(await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/screen", new { state = "off" })) == 409 && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/screen", new { state = "talvez" })) == 400, "monitor: apagar só a tela no Linux -> 409 (só no Windows); estado inválido -> 400");
+
+        // Erros de cada ambiente: nunca exceção, sempre um texto
+        async Task<JsonElement> Caso(string caso) { File.WriteAllText(Path.Combine(ddc, "caso"), caso); return await phone.GetAsync<JsonElement>("/api/monitors?fresh=1"); }
+        var e1 = await Caso("semi2c");
+        Check(!e1.GetProperty("supported").GetBoolean() && e1.GetProperty("reason").GetString()!.Contains("i2c-dev") && e1.GetProperty("monitors").GetArrayLength() == 0, "monitor: sem o módulo i2c-dev explica como carregar");
+        var e2 = await Caso("vazio");
+        Check(!e2.GetProperty("supported").GetBoolean() && e2.GetProperty("reason").GetString()!.Contains("Nenhum monitor"), "monitor: nenhum monitor com DDC/CI");
+        var e3 = await Caso("invalido");
+        Check(e3.GetProperty("supported").GetBoolean() && e3.GetProperty("monitors").GetArrayLength() == 2 && e3.GetProperty("invalid")[0].GetString() == "AOC Q27G2", "monitor: monitor que não responde ao DDC/CI aparece em 'invalid'");
+        Check(await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { brightness = 10 })) == 200, "monitor: o mesmo id continua valendo depois de procurar de novo");
+        var e4 = await Caso("ok");
+        Check(e4.GetProperty("monitors").GetArrayLength() == 2, "monitor: voltou ao normal");
+    }
+}
+
+// ---------- Gasto por sistema (3.30): Windows e Linux separados na estimativa ----------
+{
+    var e0 = await phone.GetAsync<JsonElement>("/api/energy");
+    var s0 = e0.GetProperty("systems");
+    Check(s0.GetArrayLength() == 1 && s0[0].GetProperty("self").GetBoolean() && s0[0].GetProperty("os").GetString() == "Linux" && s0[0].TryGetProperty("todayCost", out _) && s0[0].TryGetProperty("last30Cost", out _) && s0[0].TryGetProperty("monthCost", out _),
+          "energia: sem cópia do outro sistema, systems traz só este (com custo de hoje, do mês e dos 30 dias)");
+    string hoje = DateTime.Today.ToString("yyyy-MM-dd");
+    var imp = await phone.PostAsync<JsonElement>("/api/energy/import", new
+    {
+        id = "abcdef0123456789", os = "Windows", updated = DateTime.Now,
+        days = new[] { new { date = hoje, wh = 500.0, onSec = 7200.0 } },
+    });
+    var s1 = imp.GetProperty("systems");
+    var win = s1.EnumerateArray().FirstOrDefault(x => x.GetProperty("os").GetString() == "Windows");
+    Check(s1.GetArrayLength() == 2 && win.ValueKind == JsonValueKind.Object && !win.GetProperty("self").GetBoolean() && Math.Abs(win.GetProperty("todayKwh").GetDouble() - 0.5) < 0.01
+          && win.GetProperty("todayCost").GetDouble() > 0 && win.GetProperty("last30Cost").GetDouble() > 0 && win.GetProperty("updated").ValueKind == JsonValueKind.String,
+          "energia: depois da cópia do Windows, systems separa o que cada sistema gastou (kWh e R$)");
+    Check(Math.Abs(imp.GetProperty("today").GetProperty("kwh").GetDouble() - s1.EnumerateArray().Sum(x => x.GetProperty("todayKwh").GetDouble())) < 0.02, "energia: o total de hoje é a soma dos dois sistemas");
+}
+
 // ---------- Acesso de visita (3.27) ----------
 {
     // O serviço de teste roda com CENTRALDOPC_GUEST_SECONDS=6: toda visita dura 6 s
@@ -376,6 +503,9 @@ if (efi != null)
         ("GET /api/backup", () => g.GetAsync<JsonElement>("/api/backup")),
         ("GET /api/remote", () => g.GetAsync<JsonElement>("/api/remote")),
         ("GET /api/tailscale", () => g.GetAsync<JsonElement>("/api/tailscale")),
+        ("GET /api/monitors", () => g.GetAsync<JsonElement>("/api/monitors")),
+        ("POST /api/monitors/x", () => g.PostAsync<JsonElement>("/api/monitors/x", new { brightness = 10 })),
+        ("POST /api/monitors/screen", () => g.PostAsync<JsonElement>("/api/monitors/screen", new { state = "off" })),
         ("GET /api/screen", () => g.GetAsync<JsonElement>("/api/screen/info")),
     };
     var notDenied = new List<string>();
