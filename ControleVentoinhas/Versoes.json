@@ -7,6 +7,13 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.30.1", "data": "2026-12-29", "titulo": "Ajustes do monitor e da visita",
+          "corrigido": [
+            "Monitor: pedir a entrada que o PC achava ser a atual não é mais ignorado quando alguém mudou a entrada pelos botões do monitor; a lista de monitores responde em até 5 s (o app do celular desiste em 6) e diz \"procurando\" se demorar.",
+            "Visita vencida com a conexão aberta: a conexão cai na hora (em até 30 s), mesmo com o aviso de \"acesso de visita acabou\" guardado por 10 minutos."
+          ]
+        },
+        {
           "v": "3.30.0", "data": "2026-12-29", "titulo": "Controle do monitor e gasto por sistema",
           "novo": [
             "Controle do monitor pelo app (DDC/CI): brilho, contraste, volume, entrada de vídeo e energia do monitor. No Windows usa o próprio sistema; no Linux usa o ddcutil (o pacote .deb já recomenda). O PC descobre o que cada monitor aceita e só oferece isso.",

@@ -387,9 +387,10 @@ if (efi != null)
               && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { })) == 400 && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { power = "dormir" })) == 400, "monitor: valor fora da faixa, pedido vazio e energia inválida -> 400");
         Check(await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + dellId, new { contrast = 30 })) == 409 && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/nao-existe", new { brightness = 10 })) == 404, "monitor: recurso que o monitor não tem -> 409; monitor que não existe -> 404");
         // Nada muda se um dos pedidos falha (valida tudo antes)
-        string antes = File.ReadAllText(Path.Combine(ddc, "chamadas"));
+        int Escritas() => File.ReadAllLines(Path.Combine(ddc, "chamadas")).Count(l => l.Contains("setvcp"));
+        int antes = Escritas();
         await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + dellId, new { brightness = 20, contrast = 30 }));
-        Check(File.ReadAllText(Path.Combine(ddc, "chamadas")) == antes, "monitor: um pedido inválido no meio não muda nada");
+        Check(Escritas() == antes, "monitor: um pedido inválido no meio não muda nada");
         var d1 = await phone.PostAsync<JsonElement>("/api/monitors/" + dellId, new { brightness = 55 });
         Check(d1.GetProperty("brightness").GetProperty("value").GetInt32() == 55, "monitor: POST no segundo monitor");
 
@@ -401,6 +402,10 @@ if (efi != null)
         Check(i1.GetProperty("input").GetProperty("value").GetInt32() == 0x11 && i1.GetProperty("input").GetProperty("name").GetString() == "HDMI-1" && !i1.GetProperty("settling").GetBoolean(), "monitor: trocou para HDMI-1 e o monitor confirmou");
         var i2 = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = 15, confirm = true });
         Check(i2.GetProperty("input").GetProperty("value").GetInt32() == 15, "monitor: volta para a DisplayPort pelo código");
+        // Alguém mudou a entrada pelos botões do monitor: pedir a que o PC achava que era a atual ainda manda o comando
+        File.WriteAllText(Path.Combine(ddc, "b5.60"), "17");
+        var iStale = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = 15, confirm = true });
+        Check(iStale.GetProperty("input").GetProperty("value").GetInt32() == 15, "monitor: entrada mudada pelos botões do monitor não faz o pedido virar 'nada a fazer'");
         var i3 = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = "HDMI-2", confirm = true, force = true });
         Check(i3.GetProperty("input").GetProperty("value").GetInt32() == 0x12, "monitor: force manda uma entrada que o monitor não listou");
         await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = 15, confirm = true });

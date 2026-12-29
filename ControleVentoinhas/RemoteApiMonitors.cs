@@ -11,20 +11,29 @@ namespace ControleVentoinhas;
 
 public sealed partial class RemoteServer
 {
-    /// <summary>Quanto a rota espera a procura de monitores (no Linux o ddcutil leva segundos) antes de responder "procurando".</summary>
-    const int MonitorScanWaitMs = 8000;
+    /// <summary>
+    /// Quanto a rota espera a procura de monitores (no Linux o ddcutil leva segundos) antes de responder "procurando".
+    /// O app do celular desiste de uma resposta em 6 s: a lista toda (procura + leituras) precisa sair antes disso.
+    /// </summary>
+    const int MonitorScanWaitMs = 3000, MonitorListBudgetMs = 5000;
 
     void MapMonitorsApi(WebApplication app)
     {
         app.MapGet("/api/monitors", (HttpRequest req) => Api(async () =>
         {
             bool fresh = req.Query["fresh"].FirstOrDefault() is "1" or "true";
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            IResult Searching(string why) => Ok(new { scanning = true, supported = false, backend = MonitorBackend.Name, reason = why, screenOffSupported = MonitorBackend.ScreenPowerSupported, monitors = Array.Empty<object>() });
             var scanTask = MonitorHub.ScanAsync(fresh);
-            if (await Task.WhenAny(scanTask, Task.Delay(MonitorScanWaitMs)) != scanTask)
-                return Ok(new { scanning = true, supported = false, backend = MonitorBackend.Name, reason = "Procurando os monitores. Pergunte de novo em alguns segundos.", screenOffSupported = MonitorBackend.ScreenPowerSupported, monitors = Array.Empty<object>() });
+            if (await Task.WhenAny(scanTask, Task.Delay(MonitorScanWaitMs)) != scanTask) return Searching("Procurando os monitores. Pergunte de novo em alguns segundos.");
             var scan = await scanTask;
-            var views = await Task.Run(() => scan.Monitors.Select(m => MonitorHub.Read(m)).ToList());
-            return Ok(MonitorsJson(scan, views));
+            var readTask = Task.Run(() => scan.Monitors.Select(m => MonitorHub.Read(m)).ToList());
+            if (await Task.WhenAny(readTask, Task.Delay(Math.Max(500, MonitorListBudgetMs - (int)clock.ElapsedMilliseconds))) != readTask)
+            {
+                _ = readTask.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+                return Searching("Lendo os monitores. Pergunte de novo em alguns segundos.");
+            }
+            return Ok(MonitorsJson(scan, await readTask));
         }));
 
         app.MapGet("/api/monitors/{id}", (string id) => Api(async () =>
