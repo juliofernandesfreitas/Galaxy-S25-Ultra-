@@ -57,11 +57,18 @@ public sealed partial class MainForm
 
     async void OpenNewWindow()
     {
-        string exe = Path.Combine(AppContext.BaseDirectory, "janela", "centraldopc.exe");
-        // Em arquivo único, BaseDirectory é a pasta do .exe
-        if (!File.Exists(exe)) { WarnNewWindow("Falta a pasta \"janela\" ao lado do programa."); return; }
+        if (_newWindowBusy) return;
+        _newWindowBusy = true;
+        string exe;
         try
         {
+            // Ao lado do programa (zip de teste) ou o pacote da mesma versão, baixado do Release
+            exe = await NewWindowPack.EnsureAsync(t => { if (_updState != null && !_updState.IsDisposed) _updState.Text = t; });
+        }
+        catch (Exception ex) { _newWindowBusy = false; WarnNewWindow("A janela nova não abriu: " + ex.Message); return; }
+        try
+        {
+            if (NewWindowOpen()) { _newWindowBusy = false; return; }
             string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             RemoteServer.LocalTokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
             // Celular desligado: o servidor só atende o próprio PC
@@ -74,9 +81,10 @@ public sealed partial class MainForm
             _newWindow = Process.Start(start);
         }
         catch (Exception ex) { WarnNewWindow("A janela nova não abriu: " + ex.Message); }
+        finally { _newWindowBusy = false; }
     }
 
-    static string NewWindowExe => Path.Combine(AppContext.BaseDirectory, "janela", "centraldopc.exe");
+    bool _newWindowBusy;
 
     /// <summary>Processos da janela nova: acha pelo caminho, porque "Reabrir agora" (troca de tema) troca o processo por outro.</summary>
     static List<Process> NewWindowProcesses()
@@ -84,7 +92,7 @@ public sealed partial class MainForm
         var list = new List<Process>();
         foreach (var p in Process.GetProcessesByName("centraldopc"))
         {
-            try { if (string.Equals(p.MainModule?.FileName, NewWindowExe, StringComparison.OrdinalIgnoreCase)) { list.Add(p); continue; } } catch { }
+            try { if (NewWindowPack.Paths().Any(x => string.Equals(p.MainModule?.FileName, x, StringComparison.OrdinalIgnoreCase))) { list.Add(p); continue; } } catch { }
             p.Dispose();
         }
         return list;

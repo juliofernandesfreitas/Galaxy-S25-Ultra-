@@ -66,6 +66,8 @@ jobs:
           Copy-Item pub/CentralDoPC.exe teste-janela/
           Set-Content "teste-janela/Abrir janela nova.cmd" '@start "" "%~dp0CentralDoPC.exe" --janela-nova' -Encoding ascii
           Compress-Archive -Path teste-janela/* -DestinationPath "CentralDoPC-janela-nova-v$v.zip"
+          # O programa baixa este pacote sozinho (Configurações › Instalação › Janela nova) e confere por este hash
+          (Get-FileHash "CentralDoPC-janela-nova-v$v.zip" -Algorithm SHA256).Hash.ToLower() | Set-Content -NoNewline "CentralDoPC-janela-nova-v$v.zip.sha256"
 
       - name: Publicar
         if: steps.versao.outputs.existe == 'false'
@@ -74,5 +76,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ steps.versao.outputs.versao }}"
-          gh release create "v$v" "CentralDoPC-v$v.zip" "CentralDoPC-v$v.zip.sha256" "CentralDoPC-janela-nova-v$v.zip" --target "${{ github.sha }}" --title "Central do PC $v" `
+          gh release create "v$v" "CentralDoPC-v$v.zip" "CentralDoPC-v$v.zip.sha256" "CentralDoPC-janela-nova-v$v.zip" "CentralDoPC-janela-nova-v$v.zip.sha256" --target "${{ github.sha }}" --title "Central do PC $v" `
             --latest --notes "Quem já instalou recebe sozinho. Para instalar: baixe o .zip, extraia e abra o CentralDoPC.exe (ele oferece instalar no PC)."
