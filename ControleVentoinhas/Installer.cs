@@ -136,6 +136,54 @@ public static partial class Installer
     }
 
     /// <summary>
+    /// 3.31.3: a troca não pode ser feita pelo exe que está sendo trocado. Depois de renomeado, ele não consegue mais
+    /// carregar nenhum pedaço de si mesmo que ainda não usou (os logs do Júlio: FileNotFoundException em Register,
+    /// Process.Start e Recovery.RestartSafe), então a troca e a reversão falhavam e voltava a versão antiga.
+    /// Aqui o exe baixado (que roda de "atualizacao\arquivos") faz a troca por cima do instalado, que já saiu.
+    /// false = não deu para delegar (o caminho antigo, dentro do próprio exe, continua valendo).
+    /// </summary>
+    public static bool TryDelegateUpdate(IEnumerable<string> args)
+    {
+        if (!IsInstalled || Pending() == null) return false;
+        try
+        {
+            var list = args.Where(a => a != "--reiniciar" && a != "--aplicar-atualizacao").Prepend("--aplicar-atualizacao").Prepend("--reiniciar")
+                .Select(a => a.Contains(' ') ? $"\"{a}\"" : a);
+            Process.Start(new ProcessStartInfo(Path.Combine(StageFiles, ExeName), string.Join(' ', list)) { UseShellExecute = false, WorkingDirectory = StageFiles });
+            return true;
+        }
+        catch (Exception ex) { StartupLog.Error("atualizacao.delegar", ex); return false; }
+    }
+
+    /// <summary>Roda no exe baixado (3.31.3+): põe a si mesmo e os arquivos da pasta no lugar do instalado e abre o instalado.</summary>
+    public static bool ApplyFromStage(IEnumerable<string> args)
+    {
+        string source = Path.GetDirectoryName(CurrentExe)!;
+        try
+        {
+            Deploy(source, InstallDir, Current);
+            try { if (File.Exists(StageReady)) File.Delete(StageReady); } catch { }
+            try { Register(Current.ToString()); } catch { }
+        }
+        catch (Exception ex)
+        {
+            StartupLog.Error("atualizacao.aplicar", ex);
+            try { Directory.Delete(StageDir, true); } catch { }
+            // Não trocou: abre a versão que já estava instalada para o PC não ficar sem a Central.
+            TryStartUpdated(args.Where(a => a != "--aplicar-atualizacao"));
+            return false;
+        }
+        TryStartUpdated(args.Where(a => a != "--aplicar-atualizacao").Append("--atualizado"));
+        return true;
+    }
+
+    /// <summary>Apaga a pasta "atualizacao" que sobrou (o exe baixado não consegue apagar a própria pasta enquanto roda).</summary>
+    public static void CleanStaleStage()
+    {
+        try { if (IsInstalled && Pending() == null && Directory.Exists(StageDir)) Directory.Delete(StageDir, true); } catch { }
+    }
+
+    /// <summary>
     /// Abre a versão recém-instalada. Tenta o caminho normal e depois o shell; cada erro entra no log com a mensagem.
     /// Só desfaz a troca (Rollback) se o exe novo não existe mais. true = abriu.
     /// </summary>
