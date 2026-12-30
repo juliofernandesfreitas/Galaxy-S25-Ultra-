@@ -12,7 +12,14 @@ public sealed partial class RemoteServer
     partial void MapPlatformLocal(RouteGroupBuilder g)
     {
         g.MapGet("/info", () => Api(async () => Ok(await LocalInfo())));
-        g.MapGet("/update", () => Ok(new { current = Version }));
+        g.MapGet("/update", () => Api(async () => Ok(await OnUi(UpdateJson))));
+        g.MapPost("/update/auto", (HttpRequest req) => Api(async () =>
+        {
+            var b = await Body(req);
+            if (Bool(b, "auto") is not bool auto) throw Bad("Diga auto: true ou false.");
+            if (!Installer.IsInstalled) return Error(409, "Para atualizar sozinha, a Central precisa estar instalada. Instale pela tela atual, em Configurações › Instalação.");
+            return Ok(await OnUi(() => { _cfg.Update.Auto = auto; _save(); return UpdateJson(); }));
+        }));
         foreach (var path in new[] { "/update/check", "/update/install" })
             g.MapPost(path, () => Error(409, "Atualize pela tela atual."));
         g.MapPost("/remote", () => Error(409, "Ligue ou desligue o celular pela tela atual."));
@@ -48,6 +55,11 @@ public sealed partial class RemoteServer
             return Ok(await OnUi(() => { _host.SetCase(setup, layers, view, style, names, speeds); return CaseJson(); }));
         }));
     }
+
+    object UpdateJson() => new
+    {
+        current = Version, installed = Installer.IsInstalled, auto = Installer.IsInstalled && _cfg.Update.Auto,
+    };
 
     object CaseJson() => new
     {

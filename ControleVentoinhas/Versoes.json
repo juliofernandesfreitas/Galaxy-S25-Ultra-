@@ -7,6 +7,14 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.35.2", "data": "2026-12-30", "titulo": "Atualizar sozinho sempre à vista",
+          "corrigido": [
+            "A caixa \"Atualizar sozinho\" sumia quando a Central rodava sem instalar (do zip ou de uma pasta). Agora ela aparece sempre e, marcada, oferece instalar.",
+            "A janela nova do Windows não tinha a opção; agora tem.",
+            "Abrir uma cópia solta, ou o Windows iniciar uma, com a Central já instalada passa a abrir a instalada."
+          ]
+        },
+        {
           "v": "3.35.1", "data": "2026-12-30", "titulo": "Testador: correções",
           "corrigido": [
             "O teste de temperaturas e ventoinhas falhava sempre.",
