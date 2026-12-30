@@ -227,7 +227,7 @@ public static partial class Installer
         bool reboot = false;
         if (Directory.Exists(dir))
         {
-            foreach (string sub in new[] { StageDir, PreviousDir })
+            foreach (string sub in new[] { StageDir, PreviousDir, Path.Combine(InstallDir, "janela-nova"), Path.Combine(InstallDir, "janela-nova-baixando"), Path.Combine(InstallDir, "janela-nova-velho") })
                 if (Directory.Exists(sub)) Directory.Delete(sub, true);
             foreach (string name in Managed)
             {
