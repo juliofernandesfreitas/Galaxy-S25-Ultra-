@@ -19,6 +19,10 @@ public static class Vcp
     public const int Input = 0x60;
     public const int Volume = 0x62;
     public const int Power = 0xD6;
+    /// <summary>Modo de imagem (Cinema, Foto, Jogos…): "Display Mode" do MCCS. Os valores além dos do padrão são do fabricante.</summary>
+    public const int DisplayMode = 0xDC;
+    /// <summary>Recursos do fabricante (Tempo de Resposta, Adaptive-Sync, Estabilizador de preto…) ficam de 0xE0 a 0xFF.</summary>
+    public const int VendorFirst = 0xE0, VendorLast = 0xFF;
     public static readonly int[] All = [Brightness, Contrast, Volume, Input, Power];
 }
 
@@ -56,6 +60,33 @@ public static class MonitorModel
         if (n.StartsWith("dp") && n.Length > 2 && n[2..].All(char.IsDigit)) return InputFromName("displayport" + n[2..]);
         if (n.StartsWith("0x") && int.TryParse(n[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int h)) return h;
         return null;
+    }
+
+    /// <summary>Nome do modo de imagem pelo MCCS (0xDC). Os valores do fabricante não têm nome no padrão: viram "Modo 0x05" até a pessoa nomear.</summary>
+    public static string ModeName(int v) => v switch
+    {
+        0x00 => "Padrão", 0x01 => "Produtividade", 0x02 => "Misto", 0x03 => "Filme", 0x04 => "Personalizado",
+        0x05 => "Jogos", 0x06 => "Esportes", 0x07 => "Profissional", 0x08 => "Padrão (saturação média)",
+        0x09 => "Padrão (saturação baixa)", 0x0A => "Padrão (saturação alta)",
+        _ => "Modo 0x" + v.ToString("X2", CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>Recursos do fabricante e o modo de imagem que o monitor disse ter (ou o 0xDC, que sempre se tenta).</summary>
+    public static int[] ExtraCodes(Dictionary<int, List<int>>? caps)
+    {
+        var list = new SortedSet<int> { Vcp.DisplayMode };
+        if (caps != null) foreach (int c in caps.Keys) if (c is >= Vcp.VendorFirst and <= Vcp.VendorLast) list.Add(c);
+        return list.ToArray();
+    }
+
+    /// <summary>"E2", "0xe2" ou 226 → 226. null se não for um código de 0 a 255.</summary>
+    public static int? ParseCode(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return null;
+        s = s.Trim();
+        if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) s = s[2..];
+        else if (s.Length <= 3 && s.All(char.IsDigit) && int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out int dec) && s.Length == 3 && dec <= 255) return dec;
+        return int.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int h) && h is >= 0 and <= 255 ? h : null;
     }
 
     /// <summary>Estado de energia (VCP D6): on, standby, suspend, off.</summary>

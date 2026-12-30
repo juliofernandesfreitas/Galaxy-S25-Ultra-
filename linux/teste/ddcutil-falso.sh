@@ -14,7 +14,7 @@ val() { # barramento código padrão
 }
 default() { # barramento código
   case "$1.$2" in
-    5.10) echo 60;; 5.12) echo 50;; 5.62) echo 30;; 5.60) echo 15;; 5.d6) echo 1;;
+    5.10) echo 60;; 5.12) echo 50;; 5.62) echo 30;; 5.60) echo 15;; 5.d6) echo 1;; 5.dc) echo 5;; 5.e2) echo 1;;
     6.10) echo 40;; *) echo "";;
   esac
 }
@@ -71,6 +71,8 @@ getvcp)
       12) printf 'VCP code 0x12 (Contrast                      ): current value = %5d, max value = %5d\n' "$cur" 100;;
       62) printf 'VCP code 0x62 (Audio speaker volume          ): current value = %5d, max value = %5d\n' "$cur" 100;;
       60) printf 'VCP code 0x60 (Input Source                  ): Input (sl=0x%02x)\n' "$cur";;
+      dc) printf 'VCP code 0xdc (Display Application           ): Games (sl=0x%02x)\n' "$cur";;
+      e2) printf 'VCP code 0xe2 (Manufacturer Specific         ): current value = %5d, max value = %5d\n' "$cur" 3;;
       d6) printf 'VCP code 0xd6 (Power mode                    ): DPM: On,  DPMS: Off (sl=0x%02x)\n' "$cur";;
     esac
   done
@@ -94,6 +96,12 @@ VCP Features:
       Values:
          0f: DisplayPort-1
          11: HDMI-1
+   Feature: DC (Display Application)
+      Values:
+         00: Standard
+         03: Movie
+         05: Games
+   Feature: E2 (Manufacturer Specific)
    Feature: D6 (Power mode)
       Values:
          01: DPM: On,  DPMS: Off

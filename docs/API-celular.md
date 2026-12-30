@@ -793,6 +793,11 @@ Visita não vê nem muda o monitor (`403`). Os valores de brilho, contraste e vo
 | `brightness`, `contrast`, `volume` | 0 a 100 | `409` se o monitor não tem o recurso. Mande ao soltar o controle (um por vez; pedido durante outro espera até 8 s e depois dá `409`) |
 | `input` | código (`17`) ou nome (`"HDMI-1"`, `"dp 1"`) | exige `"confirm": true` (a tela pode ficar sem sinal). Só entradas que o monitor listou; outra entrada só com `"force": true`. `409` diz as que ele aceita |
 | `power` | `"on"` ou `"off"` | `"off"` exige `"confirm": true` e vai para a Linha do tempo. Monitor desligado pelo DDC/CI não responde: pode precisar do botão dele (ou de `"on"`, se ele ainda ouvir) |
+| `mode` | número do modo de imagem (VCP 0xDC) | só valores de `mode.options` (o que o monitor listou); outro valor dá `409`. Sem `confirm` |
+| `extras` | `{"E2": 2}` (código do fabricante E0 a FF → valor) | exige `"confirm": true`; valor de 0 a `max`; só os que `extras[]` listou. Valor fora do que o monitor listou: `409`, ou `"force": true` |
+| `labels` | `{"E2": "Tempo de resposta", "DC:03": "Cinema"}` | nome que a pessoa dá a um ajuste (`E2`) ou a um valor do modo (`DC:03`); texto vazio apaga; vale no PC e no app (`MonitorLabels` no `config.json`) |
+
+**Modo de imagem e ajustes do fabricante (PC 3.32).** Cada monitor da lista traz `mode` (`value`, `name`, `optionsKnown`, `options[]`; `null` se o monitor não responde ao 0xDC) e `extras[]` (`code` em hex, `label`, `value`, `max`, `options[]`) com os códigos E0 a FF que ele respondeu (Tempo de Resposta, Adaptive-Sync, Estabilizador de preto… no LG). O padrão MCCS só dá nome a alguns valores do 0xDC (Padrão, Filme, Jogos…); o resto aparece como `Modo 0x05` até a pessoa nomear (`labels`). **A Central não sabe o que cada código do fabricante faz**: o app deve mostrar o `label` ou o código e deixar a pessoa testar e nomear. Mudar `mode` e `extras` vai para a Linha do tempo.
 
 `settling: true` = o monitor ainda não confirmou (trocar de entrada e ligar/desligar levam segundos); leia de novo depois de 3 s.
 Trocar a entrada e a energia vão para a Linha do tempo (`Audit`). Erros: `400` valor inválido ou falta `confirm`, `404` monitor não está mais na lista, `409` recurso que o monitor não tem, comando recusado ou monitor ocupado.

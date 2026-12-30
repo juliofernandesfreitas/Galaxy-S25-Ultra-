@@ -417,6 +417,31 @@ if (efi != null)
         var d1 = await phone.PostAsync<JsonElement>("/api/monitors/" + dellId, new { brightness = 55 });
         Check(d1.GetProperty("brightness").GetProperty("value").GetInt32() == 55, "monitor: POST no segundo monitor");
 
+        // Modo de imagem (0xDC) e ajustes do fabricante (0xE0..0xFF)
+        var lgMode = lg.GetProperty("mode");
+        Check(lgMode.GetProperty("value").GetInt32() == 5 && lgMode.GetProperty("name").GetString() == "Jogos" && lgMode.GetProperty("optionsKnown").GetBoolean()
+              && lgMode.GetProperty("options").EnumerateArray().Select(o => o.GetProperty("value").GetInt32()).SequenceEqual(new[] { 0, 3, 5 })
+              && lg.GetProperty("extras").GetArrayLength() == 1 && lg.GetProperty("extras")[0].GetProperty("code").GetString() == "E2" && lg.GetProperty("extras")[0].GetProperty("max").GetInt32() == 3
+              && dell.GetProperty("mode").ValueKind == JsonValueKind.Null && dell.GetProperty("extras").GetArrayLength() == 0, "monitor: modo de imagem e ajustes do fabricante na lista");
+        var m1 = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { mode = 3 });
+        Check(m1.GetProperty("mode").GetProperty("value").GetInt32() == 3 && m1.GetProperty("mode").GetProperty("name").GetString() == "Filme" && File.ReadAllText(Path.Combine(ddc, "chamadas")).Contains("setvcp dc 3"), "monitor: troca o modo de imagem");
+        Check(await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { mode = 4 })) == 409
+              && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { mode = "cinema" })) == 400
+              && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + dellId, new { mode = 3 })) == 409, "monitor: modo que o monitor não listou, modo inválido e monitor sem modo");
+        Check(await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { extras = new { E2 = 2 } })) == 400
+              && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { extras = new { E2 = 9 }, confirm = true })) == 400
+              && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { extras = new { E3 = 1 }, confirm = true })) == 409
+              && await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { extras = new { C0 = 1 }, confirm = true })) == 400, "monitor: ajuste do fabricante pede confirm e valida o valor");
+        var x1 = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { extras = new { E2 = 2 }, confirm = true });
+        Check(x1.GetProperty("extras")[0].GetProperty("value").GetInt32() == 2, "monitor: muda um ajuste do fabricante");
+        var l1 = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { labels = new Dictionary<string, string> { ["E2"] = "Tempo de resposta", ["DC:03"] = "Cinema" } });
+        Check(l1.GetProperty("extras")[0].GetProperty("label").GetString() == "Tempo de resposta" && l1.GetProperty("mode").GetProperty("name").GetString() == "Cinema"
+              && l1.GetProperty("mode").GetProperty("options").EnumerateArray().Select(o => o.GetProperty("name").GetString()).SequenceEqual(new[] { "Padrão", "Cinema", "Jogos" }), "monitor: nomes dados pela pessoa aos modos e ajustes");
+        Check(await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { labels = new Dictionary<string, string> { ["10"] = "x" } })) == 400, "monitor: nome só para código do fabricante");
+        var l2 = await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { labels = new Dictionary<string, string> { ["E2"] = "", ["DC:03"] = "" } });
+        Check(l2.GetProperty("extras")[0].GetProperty("label").ValueKind == JsonValueKind.Null && l2.GetProperty("mode").GetProperty("name").GetString() == "Filme", "monitor: texto vazio apaga o nome");
+        await phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { mode = 5 });
+
         // Entrada: pede confirmação, só aceita o que o monitor listou (ou force)
         Check(await Cod(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = "HDMI-1" })) == 400, "monitor: trocar a entrada sem confirm -> 400");
         string msgIn = await Msg(() => phone.PostAsync<JsonElement>("/api/monitors/" + lgId, new { input = "HDMI-2", confirm = true }));
