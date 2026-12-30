@@ -68,7 +68,7 @@ sealed class TelemetryPage(Context ctx, HudState st) : RoundPage(ctx, st)
         float baseline = c + (clean ? w * 0.105f : w * 0.07f);
         float maxNum = clean ? w * 0.40f : w * 0.31f;
         string a = on && s.Cpu is float cv ? $"{cv:0}°" : "--", b = on && s.Gpu is float gv ? $"{gv:0}°" : "--";
-        var cpuCol = s.Alert ? Pal.Bad : Pal.Heat(Pal.Primary, s.Cpu);
+        var cpuCol = s.Alert ? Pal.Bad : Pal.Heat(Pal.Primary, s.CpuRaw);
         var gpuCol = s.Alert ? Pal.Bad : Pal.Heat(Pal.Secondary, s.Gpu);
         Hud.Line(canvas, a, c - dx, baseline, size, on ? Pal.Text : Pal.Sub, Pal.Num, maxNum);
         Hud.Line(canvas, b, c + dx, baseline, size, on ? Pal.Text : Pal.Sub, Pal.Num, maxNum);

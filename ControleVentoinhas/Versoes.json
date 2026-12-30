@@ -609,6 +609,14 @@
       "sub": "Central do PC no Galaxy Watch",
       "versoes": [
         {
+          "v": "1.14.1",
+          "data": "2026-12-30",
+          "titulo": "CPU igual à tela do PC",
+          "corrigido": [
+            "A temperatura da CPU no relógio (tela 1, Bloco, complicações e aviso) agora é a mesma que a tela do PC mostra, com a escolha do sensor e o ajuste em °C do PC 3.31. Com o PC antigo continua o Tctl. A cor vermelha de 85 °C e o alerta do PC seguem o Tctl puro."
+          ]
+        },
+        {
           "v": "1.14.0",
           "data": "2026-12-02",
           "titulo": "Relatórios de erro para o celular",

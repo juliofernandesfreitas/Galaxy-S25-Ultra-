@@ -169,7 +169,7 @@ public class MonitorService : Service
         {
             string what = s.SafetyActive ? "Temperatura no limite: ventoinhas no máximo."
                 : "Ventoinha parada: " + string.Join(", ", s.Fans.Where(f => f.Alert).Select(f => f.Name));
-            float? cpu = s.Temp("virtual:cpu")?.Value, gpu = s.Temp("virtual:gpu")?.Value;
+            float? cpu = s.CpuDisplay, gpu = s.Temp("virtual:gpu")?.Value;
             if (cpu != null || gpu != null) what += $" CPU {cpu:0}° · GPU {gpu:0}°";
             nm.Notify(IdAlert, Note(ChAlert, "⚠ Alerta no PC", what).Build());
             Vibrate(this, new long[] { 0, 400, 150, 400, 150, 400 });

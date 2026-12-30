@@ -165,7 +165,7 @@ public class PcTileService : TileService
 
         int mode = !paired ? 0 : have ? 2 : 1;
         string cpu = s.Cpu is float c ? $"{c:0}°" : "--", gpu = s.Gpu is float g ? $"{g:0}°" : "--";
-        int cpuC = !have ? sub : s.Cpu >= 85 ? bad : Argb(Pal.Primary), gpuC = !have ? sub : s.Gpu >= 85 ? bad : Argb(Pal.Secondary);
+        int cpuC = !have ? sub : s.CpuRaw >= 85 ? bad : Argb(Pal.Primary), gpuC = !have ? sub : s.Gpu >= 85 ? bad : Argb(Pal.Secondary);
         string status; int statusC;
         if (!have) { status = s.At > 0 ? "PC fora da rede" : "Buscando o PC…"; statusC = s.At > 0 ? bad : sub; }
         else if (s.Alert) { status = "⚠ Alerta no PC"; statusC = bad; }
