@@ -91,6 +91,20 @@ static class Program
             Recovery.OfferInstall()) return 0;
 
         StartupLog.Begin();
+        if (!BeforeLogin && args.Contains("--aplicar-atualizacao"))
+        {
+            bool applied = StartupLog.Run("atualizacao.aplicar", () => Installer.ApplyFromStage(args));
+            if (!applied && !BeforeLogin)
+                MessageBox.Show("Não consegui instalar a versão nova. Abri a que já estava instalada.\n\nO motivo ficou em %LocalAppData%\\CentralDoPC\\Diagnostico.", Title);
+            StartupLog.Complete();
+            return 0;
+        }
+        Installer.CleanStaleStage();
+        if (!BeforeLogin && !args.Contains("--atualizado") && Installer.TryDelegateUpdate(args.Where(a => a != "--atualizado")))
+        {
+            StartupLog.Complete();
+            return 0;
+        }
         if (StartupLog.Run("atualizacao.pendente", Installer.ApplyPending))
         {
             // 3.31.2: a versão nova já está no lugar. Se abrir falhar, o motivo vai para o log, tenta pelo shell e só
