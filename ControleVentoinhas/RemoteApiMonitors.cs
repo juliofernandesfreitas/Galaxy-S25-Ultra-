@@ -168,7 +168,7 @@ public sealed partial class RemoteServer
                 : null,
             // Modo de imagem (0xDC) e ajustes do fabricante (0xE0..0xFF): a Central não sabe o que os códigos do fabricante fazem.
             // "label" é o nome que a pessoa deu (POST labels); sem ele o app mostra o código.
-            mode = v.Extras.FirstOrDefault(x => x.Code == Vcp.DisplayMode) is { Reading: var mr, Options: var mo } && mr != default
+            mode = v.Extras.Any(x => x.Code == Vcp.DisplayMode) && v.Extras.First(x => x.Code == Vcp.DisplayMode) is { Reading: var mr, Options: var mo }
                 ? new
                 {
                     value = mr.Current,
