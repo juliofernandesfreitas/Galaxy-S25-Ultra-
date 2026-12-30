@@ -11,7 +11,9 @@ namespace ControleVentoinhas;
 /// </summary>
 static class NewWindowPack
 {
-    static string Dir => Path.Combine(AppConfig.Folder, "janela-nova");
+    // Pasta só de administrador (Programa Files, como o instalador): a janela roda com os privilégios da Central,
+    // então nunca vem de uma pasta que um programa comum do usuário consiga trocar (como o AppData).
+    static string Dir => Path.Combine(Installer.InstallDir, "janela-nova");
     static string VersionFile => Path.Combine(Dir, "versao.txt");
     public static string ExePath => Path.Combine(Dir, "janela", "centraldopc.exe");
 
@@ -28,6 +30,7 @@ static class NewWindowPack
     {
         string beside = Path.Combine(AppContext.BaseDirectory, "janela", "centraldopc.exe");
         if (File.Exists(beside)) return beside;
+        if (!Installer.IsInstalled) return null;
         try { if (File.Exists(ExePath) && File.ReadAllText(VersionFile).Trim() == AppInfo.Version) return ExePath; } catch { }
         return null;
     }
@@ -39,6 +42,15 @@ static class NewWindowPack
     public static async Task<string> EnsureAsync(Action<string> status, CancellationToken ct = default)
     {
         if (Existing() is { } ok) return ok;
+        if (!Installer.IsInstalled) throw new InvalidOperationException("instale a Central no PC primeiro (Configurações › Instalação); a janela nova fica na pasta protegida da instalação.");
+        // Prazo para tudo (um download parado não pode travar o botão para sempre)
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(12));
+        return await Task.Run(() => DownloadAsync(status, deadline.Token), deadline.Token);
+    }
+
+    static async Task<string> DownloadAsync(Action<string> status, CancellationToken ct)
+    {
         string tag = "v" + AppInfo.Version;
         string url = $"https://github.com/{Installer.Repo}/releases/download/{tag}/CentralDoPC-janela-nova-{tag}.zip";
         status("Procurando a janela nova desta versão…");
@@ -48,7 +60,7 @@ static class NewWindowPack
         string sha = (await shaResp.Content.ReadAsStringAsync(ct)).Trim().Split(' ', '\t', '\n', '\r')[0].ToLowerInvariant();
         if (sha.Length != 64 || !sha.All(Uri.IsHexDigit)) throw new InvalidOperationException("o arquivo de conferência da janela nova veio estranho.");
 
-        string tmp = Path.Combine(AppConfig.Folder, "janela-nova-baixando");
+        string tmp = Path.Combine(Installer.InstallDir, "janela-nova-baixando");
         if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
         Directory.CreateDirectory(tmp);
         try
