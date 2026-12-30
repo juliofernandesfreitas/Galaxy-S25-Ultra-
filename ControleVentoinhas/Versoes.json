@@ -393,6 +393,7 @@
       "nome": "Aplicativo",
       "sub": "Central do PC no celular",
       "versoes": [
+        {"v": "2.36.0", "data": "2026-12-30", "titulo": "Modo de imagem e ajustes do monitor", "novo": ["Mais › Monitor: Modo de imagem (Cinema, Foto, Jogos FPS 1…) e os ajustes do fabricante (Tempo de Resposta, Adaptive-Sync, Estabilizador de preto no LG). O PC não sabe o que cada código faz: mostra o código, você testa e dá um nome (vale no PC e no app). Cada mudança de ajuste pede confirmação. Precisa do programa do PC 3.32."]},
         {"v": "2.35.1", "data": "2026-12-30", "titulo": "CPU igual à tela do PC", "novo": ["Os medidores do app (painel, gabinete, modo jogo, Desempenho Plus, widget, aviso fixo, voz) mostram a mesma temperatura da CPU que a tela do PC, com a escolha e o ajuste em °C. Alertas e limites seguem no Tctl puro. Precisa do programa do PC 3.31."]},
         {"v": "2.35.0", "data": "2026-12-30", "titulo": "Temperatura da CPU na tela", "novo": ["Configurações › PC: escolha qual temperatura da CPU aparece (Tctl, CCD1 ou Soquete, com a leitura de agora de cada uma) e some ou subtraia graus para bater com o Armoury Crate. Só muda o que é mostrado; a proteção e as curvas seguem no Tctl. Precisa do programa do PC 3.31."]},
         {"v": "2.34.0", "data": "2026-12-29", "titulo": "Desempenho Plus", "novo": ["Tela nova no menu Monitorar com tudo o que o PC informa. Em Editar você muda a ordem, oculta itens e escolhe cartão ou texto, um a um ou todos de uma vez."]},

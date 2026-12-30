@@ -284,5 +284,15 @@ var st331b = System.Text.Json.JsonSerializer.Deserialize<StatusDto>("""
 var st331c = System.Text.Json.JsonSerializer.Deserialize<StatusDto>("""{"temps":[{"id":"virtual:cpu","label":"CPU","value":67.0}]}""", Json.Options)!;
 Check(st331b.CpuDisplay == 56f && st331b.Temp("virtual:cpu")!.Value == 67f && st331c.CpuDisplay == 67f, "3.31: CPU mostrada vem de cpuShown; sem ele (PC antigo) cai no Tctl e o virtual:cpu segue puro");
 
+// Pacote 3.32: modo de imagem e ajustes do fabricante
+var mon332 = System.Text.Json.JsonSerializer.Deserialize<MonitorsDto>("""
+{"supported":true,"monitors":[{"id":"a1","name":"LG ULTRAWIDE","ok":true,
+ "mode":{"value":8,"name":"Leitura","optionsKnown":true,"options":[{"value":0,"name":"Personalizado"},{"value":3,"name":"Cinema"},{"value":8,"name":"Leitura"}]},
+ "extras":[{"code":"E2","label":"Tempo de resposta","value":2,"max":3,"options":[1,2,3]},{"code":"E5","label":null,"value":50,"max":100,"options":[]}]}]}
+""", Json.Options)!;
+var m332 = mon332.Monitors[0];
+Check(m332.Mode!.Value == 8 && m332.Mode.OptionsKnown && m332.Mode.Options.Count == 3 && m332.Mode.Options[1].Name == "Cinema", "3.32: modo de imagem traz as opções com nome");
+Check(m332.Extras!.Count == 2 && m332.Extras[0].Code == "E2" && m332.Extras[0].Label == "Tempo de resposta" && m332.Extras[0].Options.Count == 3 && m332.Extras[1].Label == null && m332.Extras[1].Max == 100, "3.32: ajustes do fabricante (código, nome, valor, máximo)");
+
 Console.WriteLine(failures == 0 ? "TUDO OK" : $"{failures} FALHA(S)");
 return failures;
