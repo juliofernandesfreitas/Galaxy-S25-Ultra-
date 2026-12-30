@@ -226,11 +226,12 @@ public sealed class MonitorPage : LivePage
             {
                 Command = new Command(async () =>
                 {
-                    string Nm(MonitorOptionDto o) => string.IsNullOrWhiteSpace(o.Name) ? "Modo 0x" + o.Value.ToString("X2") : o.Name;
+                    // o código no fim mantém as linhas únicas, mesmo que dois modos tenham o mesmo nome
+                    string Nm(MonitorOptionDto o) => (string.IsNullOrWhiteSpace(o.Name) ? "Modo" : o.Name) + " (0x" + o.Value.ToString("X2") + ")";
                     var names = md.Options.Select(Nm).ToArray();
                     var pick = await DisplayActionSheetAsync("Qual modo você quer nomear?", "Cancelar", null, names);
                     int i = Array.IndexOf(names, pick);
-                    if (i >= 0) await RenameAsync(id, "DC:" + md.Options[i].Value.ToString("X2"), names[i], $"o modo 0x{md.Options[i].Value:X2}");
+                    if (i >= 0) await RenameAsync(id, "DC:" + md.Options[i].Value.ToString("X2"), md.Options[i].Name, $"o modo 0x{md.Options[i].Value:X2}");
                 })
             });
             col.Add(ren);
@@ -274,9 +275,21 @@ public sealed class MonitorPage : LivePage
                 }
                 item.Add(flex);
             }
+            else if (x.Max <= 0)
+            {
+                // o monitor não informou o máximo (leitura não contínua): o PC aceita 0 a 65535, então pede o número em vez de um slider limitado
+                var set = Ui.Outline($"Valor agora: {x.Value} · mudar");
+                set.Clicked += async (_, _) =>
+                {
+                    var txt = await DisplayPromptAsync(title, "Novo valor (inteiro de 0 a 65535). O monitor não informou o máximo.", "Continuar", "Cancelar", initialValue: x.Value.ToString(), keyboard: Keyboard.Numeric);
+                    if (txt == null || !int.TryParse(txt.Trim(), out var nv) || nv < 0 || nv > 65535) { if (txt != null) await Ui.Toast("Número de 0 a 65535."); return; }
+                    if (nv != x.Value) await ChangeExtraAsync(id, code, title, nv);
+                };
+                item.Add(set);
+            }
             else
             {
-                int max = Math.Max(1, x.Max);
+                int max = x.Max;
                 var val = new Label { Text = x.Value.ToString(), FontFamily = Ui.FontMonoBold, FontSize = 16, TextColor = Ui.Teal, WidthRequest = 52, HorizontalTextAlignment = TextAlignment.End, VerticalOptions = LayoutOptions.Center };
                 var s = new Slider { Minimum = 0, Maximum = max, Value = Math.Clamp(x.Value, 0, max), MinimumTrackColor = Ui.Teal, ThumbColor = Ui.Teal, VerticalOptions = LayoutOptions.Center };
                 s.ValueChanged += (_, e) => val.Text = ((int)Math.Round(e.NewValue)).ToString();
