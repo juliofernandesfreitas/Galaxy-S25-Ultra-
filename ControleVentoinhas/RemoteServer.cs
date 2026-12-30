@@ -130,6 +130,8 @@ public interface IRemoteHost
     void SetDatalog(bool? autoRecord, bool? detect, List<string>? apps, int? keep);
     /// <summary>A aba Sensores da janela está aberta: lê todos os sensores por 30 s.</summary>
     void WatchSensors();
+    /// <summary>Gabinete 3D: grava o desenho do gabinete e as opções da tela (null = não muda).</summary>
+    void SetCase(CaseSetup? setup, int? layers, int? view, int? airStyle = null, bool? showNames = null, bool? showFanSpeeds = null);
 }
 
 /// <summary>Configurações gerais pedidas pelo celular; null = não muda.</summary>

@@ -7,6 +7,13 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.34.0", "data": "2026-12-30", "titulo": "Gabinete 3D na janela nova",
+          "novo": [
+            "A aba Gabinete (3D, ar, camadas, estilos) agora existe na janela nova do Windows, desenhada pela placa de vídeo. A Central de sempre continua com a dela.",
+            "O cálculo do ar ainda é feito pelo processador; a placa de vídeo desenha."
+          ]
+        },
+        {
           "v": "3.33.4", "data": "2026-12-30", "titulo": "Desinstalar também remove a janela nova",
           "corrigido": [
             "Desinstalar a Central apaga a janela nova baixada (pasta janela-nova), sem deixar a pasta da instalação para trás."
