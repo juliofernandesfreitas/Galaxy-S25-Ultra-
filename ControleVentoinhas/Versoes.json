@@ -7,6 +7,13 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.31.1", "data": "2026-12-30", "titulo": "CPU na tela sem mexer nos alertas",
+          "corrigido": [
+            "O ajuste da CPU na tela não muda mais o `virtual:cpu` do /api/status (os alertas do celular comparam com o Tctl puro): o valor da tela vem em `cpuShown`. A janela do Linux já usa esse campo.",
+            "cpuOptions mostra só os sensores que a placa tem (sem o Tctl no lugar do CCD1/Soquete que não existe)."
+          ]
+        },
+        {
           "v": "3.31.0", "data": "2026-12-30", "titulo": "Temperatura da CPU na tela",
           "novo": [
             "Configurações › Temperatura da CPU na tela: escolha Tctl (padrão), CCD1 (chip dos núcleos) ou o sensor do soquete da placa, e um ajuste em °C para igualar outro programa (ex.: o \"CPU\" do Armoury Crate). Vale para o medidor, a bandeja, o gabinete e o celular; no Linux também. O ajuste aparece ao lado do nome (\"Tctl −11\")."

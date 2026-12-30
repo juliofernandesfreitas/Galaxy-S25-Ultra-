@@ -114,6 +114,8 @@ public class StatusDto
     public ShutdownDto? Shutdown { get; set; }
     /// <summary>Avisos do PC dos últimos 30 min: download, render, jogo atualizado (servidor 3.21+).</summary>
     public List<NoticeDto>? Notices { get; set; }
+    /// <summary>CPU como aparece na tela do PC, com a escolha e o ajuste (servidor 3.31+). `virtual:cpu` é sempre o Tctl puro (alertas).</summary>
+    public TempDto? CpuShown { get; set; }
 
     public TempDto? Temp(string id) => Temps.FirstOrDefault(t => t.Id == id);
 }

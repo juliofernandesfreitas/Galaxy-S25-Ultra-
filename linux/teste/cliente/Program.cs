@@ -120,11 +120,17 @@ var cpuRaw = await phone.GetAsync<JsonElement>("/api/settings");
 var cpuOpts = cpuRaw.GetProperty("cpuOptions").EnumerateArray().ToDictionary(o => o.GetProperty("id").GetString()!, o => o.GetProperty("value"));
 Check(cpuOpts.ContainsKey("tctl") && cpuOpts["tctl"].ValueKind == JsonValueKind.Number, "cpu na tela: leitura de cada opção");
 var cpuBase = (await phone.GetAsync<StatusDto>("/api/status")).Temps.First(t => t.Id == "virtual:cpu").Value ?? 0;
+var cpuSt0 = await phone.GetAsync<StatusDto>("/api/status");
+Check(cpuSt0.CpuShown != null && cpuSt0.CpuShown.Value != null, "cpu na tela: status traz cpuShown");
 var cpuOff = await phone.PostAsync<JsonElement>("/api/settings", new { cpuOffset = -11 });
 Check(cpuOff.GetProperty("cpuOffset").GetDouble() == -11, "cpu na tela: ajuste gravado");
 await Task.Delay(2500);
-var cpuNew = (await phone.GetAsync<StatusDto>("/api/status")).Temps.First(t => t.Id == "virtual:cpu");
-Check(cpuNew.Value is float cv && Math.Abs(cv - (cpuBase - 11)) < 12 && cv < cpuBase - 5 && cpuNew.Label.Contains("−11"), $"cpu na tela: o ajuste vale na tela ({cpuBase:0} → {cpuNew.Value:0})");
+var cpuStN = await phone.GetAsync<StatusDto>("/api/status");
+var cpuNew = cpuStN.CpuShown!;
+var cpuRawN = cpuStN.Temps.First(t => t.Id == "virtual:cpu");
+Check(cpuNew.Value is float cv && cv < cpuBase - 5 && cpuNew.Label.Contains("−11"), $"cpu na tela: o ajuste vale na tela ({cpuBase:0} → {cpuNew.Value:0})");
+Check(cpuRawN.Value is float rv && Math.Abs(rv - cpuBase) < 12 && !cpuRawN.Label.Contains("−"), "cpu na tela: virtual:cpu segue o Tctl puro (alertas do celular)");
+Check(cpuRaw.GetProperty("cpuOptions").EnumerateArray().Count() == 3, "cpu na tela: cpuOptions com as 3 opções");
 try { await phone.PostAsync<JsonElement>("/api/settings", new { cpuShown = "auto" }); Check(false, "cpu na tela: opção inválida deveria dar 400"); }
 catch (Exception e) { Check(e.Message.Contains("cpuShown"), "cpu na tela: opção inválida dá 400"); }
 await phone.PostAsync<JsonElement>("/api/settings", new { cpuOffset = 0, cpuShown = "socket" });

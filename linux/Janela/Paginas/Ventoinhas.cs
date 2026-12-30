@@ -291,7 +291,7 @@ public sealed class PaginaVentoinhas : Pagina
 
     public override void Leitura(StatusDto s)
     {
-        var cpu = s.Temp("virtual:cpu");
+        var cpu = s.CpuShown ?? s.Temp("virtual:cpu");
         var gpu = s.Temp("virtual:gpu");
         var board = Placa(s);
         _cpu.Set(cpu?.Value); _cpu.Detail = Detalhe(cpu?.Label, "CPU");
