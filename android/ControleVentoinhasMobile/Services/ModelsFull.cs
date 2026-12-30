@@ -407,6 +407,9 @@ public class PcSettingsDto
     public string? AiName { get; set; }
     public bool? AiConfigured { get; set; }
     public bool? RestartNeeded { get; set; }
+    /// <summary>Temperatura da CPU na tela: tctl, ccd ou socket (PC 3.31).</summary>
+    public string? CpuShown { get; set; }
+    public float? CpuOffset { get; set; }
 }
 
 // ---------- Assistente de IA ----------

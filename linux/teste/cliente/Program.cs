@@ -114,6 +114,23 @@ var oc = await phone.GetAsync<GpuOcDto>("/api/gpuoc");
 Check(!oc.Available && oc.Why != null, "celular: overclock indisponível no Linux (com o motivo)");
 var set = await phone.GetAsync<PcSettingsDto>("/api/settings");
 Check(set.IntervalMs > 0 && set.AiProvider != null, "celular: configurações");
+// Temperatura da CPU na tela (3.31): Tctl por padrão, soquete/CCD1 e ajuste só na tela; a segurança segue no Tctl.
+Check(set.CpuShown == "tctl" && (set.CpuOffset ?? 0) == 0, "cpu na tela: padrão é o Tctl, sem ajuste");
+var cpuRaw = await phone.GetAsync<JsonElement>("/api/settings");
+var cpuOpts = cpuRaw.GetProperty("cpuOptions").EnumerateArray().ToDictionary(o => o.GetProperty("id").GetString()!, o => o.GetProperty("value"));
+Check(cpuOpts.ContainsKey("tctl") && cpuOpts["tctl"].ValueKind == JsonValueKind.Number, "cpu na tela: leitura de cada opção");
+var cpuBase = (await phone.GetAsync<StatusDto>("/api/status")).Temps.First(t => t.Id == "virtual:cpu").Value ?? 0;
+var cpuOff = await phone.PostAsync<JsonElement>("/api/settings", new { cpuOffset = -11 });
+Check(cpuOff.GetProperty("cpuOffset").GetDouble() == -11, "cpu na tela: ajuste gravado");
+await Task.Delay(2500);
+var cpuNew = (await phone.GetAsync<StatusDto>("/api/status")).Temps.First(t => t.Id == "virtual:cpu");
+Check(cpuNew.Value is float cv && Math.Abs(cv - (cpuBase - 11)) < 12 && cv < cpuBase - 5 && cpuNew.Label.Contains("−11"), $"cpu na tela: o ajuste vale na tela ({cpuBase:0} → {cpuNew.Value:0})");
+try { await phone.PostAsync<JsonElement>("/api/settings", new { cpuShown = "auto" }); Check(false, "cpu na tela: opção inválida deveria dar 400"); }
+catch (Exception e) { Check(e.Message.Contains("cpuShown"), "cpu na tela: opção inválida dá 400"); }
+await phone.PostAsync<JsonElement>("/api/settings", new { cpuOffset = 0, cpuShown = "socket" });
+var cpuSock = await phone.GetAsync<JsonElement>("/api/settings");
+Check(cpuSock.GetProperty("cpuShown").GetString() == "socket" && cpuSock.GetProperty("cpuOffset").GetDouble() == 0, "cpu na tela: soquete escolhido");
+await phone.PostAsync<JsonElement>("/api/settings", new { cpuShown = "tctl" });
 var ai = await phone.GetAsync<AiStateDto>("/api/ai");
 Check(ai.Configured == false && ai.Missing != null, "celular: assistente (sem chave)");
 var ses = await phone.GetAsync<SessionsDto>("/api/sessions");

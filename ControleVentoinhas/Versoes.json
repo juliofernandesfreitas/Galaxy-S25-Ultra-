@@ -7,6 +7,15 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.31.0", "data": "2026-12-30", "titulo": "Temperatura da CPU na tela",
+          "novo": [
+            "Configurações › Temperatura da CPU na tela: escolha Tctl (padrão), CCD1 (chip dos núcleos) ou o sensor do soquete da placa, e um ajuste em °C para igualar outro programa (ex.: o \"CPU\" do Armoury Crate). Vale para o medidor, a bandeja, o gabinete e o celular; no Linux também. O ajuste aparece ao lado do nome (\"Tctl −11\")."
+          ],
+          "mudou": [
+            "A segurança de 85 °C, as curvas e a Saúde continuam usando sempre o Tctl, sem ajuste. O celular recebe a escolha e a leitura de cada opção em /api/settings (cpuOptions)."
+          ]
+        },
+        {
           "v": "3.30.2", "data": "2026-12-29", "titulo": "Lista de monitores lenta",
           "corrigido": [
             "Monitor: se a leitura da lista passar de 5 s, a próxima chamada pega o resultado pronto em vez de recomeçar (antes um monitor lento nunca aparecia)."
