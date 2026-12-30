@@ -86,7 +86,7 @@ internal static class Recovery
         if (!Probes.ContainsKey(id) && !Testes.Extra.Any(t => t.Id == id)) return 2;
         bool ok;
         try { ok = StartupLog.Run("teste." + id, () => Probes.ContainsKey(id) ? Probe(id) : Testes.Run(id)); }
-        catch (Exception ex) { Testes.Detail.AppendLine($"erro: {ex.GetType().Name}: {ex.Message}"); throw; }
+        catch (Exception ex) { Testes.Detail.AppendLine($"erro: {ex.GetType().Name}: {ex.Message.Replace(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "%USERPROFILE%")}"); throw; }
         finally { if (detailFile != null) try { File.WriteAllText(detailFile, Testes.Detail.ToString()); } catch { } }
         StartupLog.Write(ok ? "TESTE APROVADO" : "TESTE INDISPONIVEL");
         return ok ? 0 : 3;
