@@ -126,6 +126,9 @@ internal static class StartupLog
             for (Exception? ex = error; ex != null && sb.Length < 16000; ex = ex.InnerException)
             {
                 sb.Append($" {ex.GetType().FullName} 0x{ex.HResult:X8}");
+                // A mensagem (caminhos, nomes) só entra nas etapas da atualização, sem a pasta do usuário.
+                if (stage.StartsWith("atualizacao.", StringComparison.Ordinal))
+                    sb.Append(": ").Append(ex.Message.ReplaceLineEndings(" ").Replace(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "%USERPROFILE%"));
                 foreach (var frame in new StackTrace(ex, true).GetFrames().Take(32))
                 {
                     var method = frame.GetMethod();

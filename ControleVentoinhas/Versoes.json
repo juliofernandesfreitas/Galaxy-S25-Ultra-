@@ -7,6 +7,12 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.31.2", "data": "2026-12-30", "titulo": "Atualização que baixava, reiniciava e não instalava",
+          "corrigido": [
+            "Atualização automática: se abrir a versão nova falhar depois da troca, a Central não desfaz mais tudo (era isso que fazia baixar de novo em loop). Ela tenta abrir de outro jeito, avisa e grava o motivo exato no diagnóstico."
+          ]
+        },
+        {
           "v": "3.31.1", "data": "2026-12-30", "titulo": "CPU na tela sem mexer nos alertas",
           "corrigido": [
             "O ajuste da CPU na tela não muda mais o `virtual:cpu` do /api/status (os alertas do celular comparam com o Tctl puro): o valor da tela vem em `cpuShown`. A janela do Linux já usa esse campo.",

@@ -93,8 +93,12 @@ static class Program
         StartupLog.Begin();
         if (StartupLog.Run("atualizacao.pendente", Installer.ApplyPending))
         {
-            try { Installer.StartInstalled(args.Where(a => a != "--atualizado").Append("--atualizado")); }
-            catch { Installer.Rollback(); throw; }
+            // 3.31.2: a versão nova já está no lugar. Se abrir falhar, o motivo vai para o log, tenta pelo shell e só
+            // desfaz a troca se o exe novo sumiu (antes qualquer falha aqui desfazia tudo e a atualização voltava a baixar em loop).
+            if (!Installer.TryStartUpdated(args.Where(a => a != "--atualizado").Append("--atualizado")))
+            {
+                MessageBox.Show("A Central do PC foi atualizada, mas não consegui abri-la sozinha. Abra pelo atalho do Menu Iniciar.\n\nO motivo ficou em %LocalAppData%\\CentralDoPC\\Diagnostico.", Title);
+            }
             StartupLog.Complete();
             return 0;
         }
