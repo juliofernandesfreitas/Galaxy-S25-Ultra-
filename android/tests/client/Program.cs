@@ -271,5 +271,12 @@ var en330 = System.Text.Json.JsonSerializer.Deserialize<EnergyDto>("""
 """, Json.Options)!;
 Check(en330.Systems.Count == 2 && en330.Systems[1].TodayCost == 0.14f && en330.Systems[0].Last30Cost == 1.82f && en330.Systems[1].Updated != null, "3.30: gasto por sistema traz R$ de hoje e 30 dias");
 
+// Pacote 3.31: temperatura da CPU na tela
+var st331 = System.Text.Json.JsonSerializer.Deserialize<PcSettingsDto>("""
+{"cpuShown":"ccd","cpuOffset":-11,"cpuShownNames":["Tctl (ponto mais quente)","CCD1 (chip dos núcleos)","Soquete (sensor da placa)"],
+ "cpuOptions":[{"id":"tctl","name":"Tctl","value":67.0},{"id":"ccd","name":"CCD1","value":61.5},{"id":"socket","name":"Soquete","value":null}]}
+""", Json.Options)!;
+Check(st331.CpuShown == "ccd" && st331.CpuOffset == -11 && st331.CpuOptions!.Count == 3 && st331.CpuOptions[2].Value == null && st331.CpuShownNames!.Count == 3, "3.31: /api/settings traz cpuShown, cpuOffset e cpuOptions");
+
 Console.WriteLine(failures == 0 ? "TUDO OK" : $"{failures} FALHA(S)");
 return failures;
