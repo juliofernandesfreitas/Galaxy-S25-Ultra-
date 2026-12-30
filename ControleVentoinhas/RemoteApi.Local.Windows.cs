@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using System.Text.Json;
 using Microsoft.AspNetCore.Routing;
 
 namespace ControleVentoinhas;
@@ -21,9 +22,38 @@ public sealed partial class RemoteServer
             await OnUi(() => { _host.WatchSensors(); return 0; });
             return Ok(new { ok = true });
         }));
-        g.MapGet("/case", () => Error(409, "Gabinete: use a tela atual."));
-        g.MapPost("/case", () => Error(409, "Gabinete: use a tela atual."));
+        // Gabinete 3D: as mesmas regras do serviço do Linux
+        g.MapGet("/case", () => Api(async () => Ok(await OnUi(CaseJson))));
+        g.MapPost("/case", (HttpRequest req) => Api(async () =>
+        {
+            var b = await Body(req);
+            CaseSetup? setup = null;
+            if (Has(b, "case", out var cv) && cv.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                try { setup = cv.Deserialize<CaseSetup>(Json); }
+                catch (System.Text.Json.JsonException) { throw Bad("Gabinete inválido."); }
+                if (setup == null || setup.Fans.Count > 16) throw Bad("O gabinete pode ter no máximo 16 ventoinhas.");
+                foreach (var f in setup.Fans)
+                {
+                    f.Name = (f.Name ?? "").Trim();
+                    if (f.Name.Length is 0 or > 40) throw Bad("Cada ventoinha do gabinete precisa de um nome (até 40 letras).");
+                    if (!float.IsFinite(f.Cfm) || f.Cfm is < 0 or > 400 || !float.IsFinite(f.Pos)) throw Bad("Valores inválidos na ventoinha " + f.Name + ".");
+                    f.Pos = Math.Clamp(f.Pos, 0, 1);
+                }
+            }
+            int? layers = Num(b, "layers", 0, 15) is float l ? (int)l : null;
+            int? view = Num(b, "view", 0, 3) is float v ? (int)v : null;
+            int? style = Num(b, "airStyle", 0, 3) is float st ? (int)st : null;
+            bool? names = Bool(b, "showNames"), speeds = Bool(b, "showFanSpeeds");
+            return Ok(await OnUi(() => { _host.SetCase(setup, layers, view, style, names, speeds); return CaseJson(); }));
+        }));
     }
+
+    object CaseJson() => new
+    {
+        @case = _cfg.Case ?? DefaultCase, custom = _cfg.Case != null, layers = _cfg.CaseLayers, view = _cfg.ChassisView,
+        airStyle = _cfg.CaseAirStyle, showNames = _cfg.CaseShowNames, showFanSpeeds = _cfg.CaseShowFanSpeeds,
+    };
 
     Task<object> LocalInfo() => OnUi(() => (object)new
     {
