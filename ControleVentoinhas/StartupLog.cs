@@ -125,7 +125,7 @@ internal static class StartupLog
             var sb = new StringBuilder($"ERRO {stage}");
             for (Exception? ex = error; ex != null && sb.Length < 16000; ex = ex.InnerException)
             {
-                sb.Append($" {ex.GetType().FullName} 0x{ex.HResult:X8}");
+                sb.Append($" {ex.GetType().FullName} 0x{ex.HResult:X8}: {ex.Message.ReplaceLineEndings(" ")}");
                 foreach (var frame in new StackTrace(ex, true).GetFrames().Take(32))
                 {
                     var method = frame.GetMethod();

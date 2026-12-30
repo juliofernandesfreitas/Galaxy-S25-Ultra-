@@ -135,6 +135,31 @@ public static partial class Installer
         Process.Start(new ProcessStartInfo(InstalledExe, string.Join(' ', list)) { UseShellExecute = false, WorkingDirectory = InstallDir });
     }
 
+    /// <summary>
+    /// Abre a versão recém-instalada. Tenta o caminho normal e depois o shell; cada erro entra no log com a mensagem.
+    /// Só desfaz a troca (Rollback) se o exe novo não existe mais. true = abriu.
+    /// </summary>
+    public static bool TryStartUpdated(IEnumerable<string> args)
+    {
+        try { StartInstalled(args); return true; }
+        catch (Exception ex) { StartupLog.Error("atualizacao.abrir", ex); }
+        try
+        {
+            var list = args.Where(a => a != "--reiniciar").Prepend("--reiniciar").Select(a => a.Contains(' ') ? $"\"{a}\"" : a);
+            Process.Start(new ProcessStartInfo(InstalledExe, string.Join(' ', list)) { UseShellExecute = true, WorkingDirectory = InstallDir });
+            return true;
+        }
+        catch (Exception ex) { StartupLog.Error("atualizacao.abrir.shell", ex); }
+        bool intact = false;
+        try { intact = File.Exists(InstalledExe) && new FileInfo(InstalledExe).Length > 0; } catch { }
+        if (!intact)
+        {
+            try { Rollback(); StartInstalled(args); return true; }
+            catch (Exception ex) { StartupLog.Error("atualizacao.reverter", ex); }
+        }
+        return false;
+    }
+
     /// <summary>"Aplicativos instalados → Desinstalar": tira os atalhos, a inicialização com o Windows, o firewall e a pasta.</summary>
     public static void Uninstall()
     {
