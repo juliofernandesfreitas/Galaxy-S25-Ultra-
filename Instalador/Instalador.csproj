@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Instalador de arquivo único: leva dentro o .zip da versão (passe -p:PacoteZip=caminho), abre o programa extraído
+       e ele mesmo oferece instalar no PC. Não mexe em nada do instalador/atualizador do programa. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Instalar-CentralDoPC</AssemblyName>
+    <RootNamespace>InstaladorCentral</RootNamespace>
+    <Version>0.0.0</Version>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PacoteZip)' != '' And Exists('$(PacoteZip)')">
+    <EmbeddedResource Include="$(PacoteZip)" LogicalName="pacote.zip" />
+  </ItemGroup>
+</Project>
