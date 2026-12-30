@@ -70,7 +70,7 @@ public class ProfileTileService : TileService
     static string Temps(StatusDto? s, bool live)
     {
         if (s == null || !live) return "Central do PC";
-        var cpu = s.Temp("virtual:cpu")?.Value;
+        var cpu = s.CpuDisplay;
         var gpu = s.Temp("virtual:gpu")?.Value;
         if (cpu == null && gpu == null) return "Central do PC";
         return string.Join(" · ", new[] { cpu is { } c ? $"CPU {c:0}°" : null, gpu is { } g ? $"GPU {g:0}°" : null }.Where(x => x != null));

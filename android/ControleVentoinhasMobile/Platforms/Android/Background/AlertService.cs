@@ -71,7 +71,7 @@ public class AlertService : Service
             ? (live.State == LinkState.Connecting ? "Conectando…" : "Sem conexão com o PC. Tentando de novo…")
             : string.Join(" · ", new[]
             {
-                s.Temp("virtual:cpu")?.Value is { } c ? $"CPU {c:0}°" : null,
+                s.CpuDisplay is { } c ? $"CPU {c:0}°" : null,
                 s.Temp("virtual:gpu")?.Value is { } g ? $"GPU {g:0}°" : null,
                 s.Perf?.PcPowerW is { } w ? $"{w:0} W" : null,
                 s.Recording != null ? "● gravando" : null,

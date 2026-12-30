@@ -66,7 +66,7 @@ public sealed class ChassisView : GraphicsView, IDrawable, IHudDrawable
         var hw = s.Hardware;
         d.CpuName = Shorten(hw?.Cpu) ?? "Processador";
         d.GpuName = Shorten(hw?.Gpu) ?? "Placa de vídeo";
-        d.CpuT = s.Temp("virtual:cpu")?.Value;
+        d.CpuT = s.CpuDisplay;
         d.GpuT = s.Temp("virtual:gpu")?.Value;
         d.CpuW = s.Perf?.CpuPowerW;
         d.GpuW = s.Perf?.GpuPowerW;

@@ -278,5 +278,11 @@ var st331 = System.Text.Json.JsonSerializer.Deserialize<PcSettingsDto>("""
 """, Json.Options)!;
 Check(st331.CpuShown == "ccd" && st331.CpuOffset == -11 && st331.CpuOptions!.Count == 3 && st331.CpuOptions[2].Value == null && st331.CpuShownNames!.Count == 3, "3.31: /api/settings traz cpuShown, cpuOffset e cpuOptions");
 
+var st331b = System.Text.Json.JsonSerializer.Deserialize<StatusDto>("""
+{"temps":[{"id":"virtual:cpu","label":"CPU","value":67.0}],"cpuShown":{"id":"cpu:shown","label":"CCD1","value":56.0}}
+""", Json.Options)!;
+var st331c = System.Text.Json.JsonSerializer.Deserialize<StatusDto>("""{"temps":[{"id":"virtual:cpu","label":"CPU","value":67.0}]}""", Json.Options)!;
+Check(st331b.CpuDisplay == 56f && st331b.Temp("virtual:cpu")!.Value == 67f && st331c.CpuDisplay == 67f, "3.31: CPU mostrada vem de cpuShown; sem ele (PC antigo) cai no Tctl e o virtual:cpu segue puro");
+
 Console.WriteLine(failures == 0 ? "TUDO OK" : $"{failures} FALHA(S)");
 return failures;

@@ -118,6 +118,12 @@ public class StatusDto
     public TempDto? CpuShown { get; set; }
 
     public TempDto? Temp(string id) => Temps.FirstOrDefault(t => t.Id == id);
+
+    /// <summary>
+    /// Temperatura da CPU para MOSTRAR: a mesma da tela do PC (escolha + ajuste, servidor 3.31+); PC antigo cai no Tctl.
+    /// Alertas e comparações com limite continuam em `Temp("virtual:cpu")`, que é sempre o Tctl puro.
+    /// </summary>
+    public float? CpuDisplay => CpuShown?.Value ?? Temp("virtual:cpu")?.Value;
 }
 
 /// <summary>Próximo desligamento. Kind: pending (aviso de 30 s), timer, schedule (todo dia) ou download (sem hora certa).</summary>

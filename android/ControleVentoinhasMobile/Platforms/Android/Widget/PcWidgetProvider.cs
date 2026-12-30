@@ -135,7 +135,7 @@ public class PcWidgetProvider : AppWidgetProvider
             s.SafetyActive || s.Fans.Any(f => f.Alert) ? "#F85A64" : offline ? "#94A3B8" : s.Paused ? "#F59E0B" : "#10B981"));
         v.SetTextViewText(Resource.Id.w_time, offline ? $"offline · {when:HH:mm}" : when.ToString("HH:mm"));
 
-        float? cpu = s.Temp("virtual:cpu")?.Value, gpu = s.Temp("virtual:gpu")?.Value;
+        float? cpu = s.CpuDisplay, gpu = s.Temp("virtual:gpu")?.Value;
         v.SetTextViewText(Resource.Id.w_cpu_temp, cpu is { } c ? $"{c:0}°" : "--°");
         v.SetTextColor(Resource.Id.w_cpu_temp, HeatColor(cpu));
         v.SetTextViewText(Resource.Id.w_gpu_temp, gpu is { } g ? $"{g:0}°" : "--°");

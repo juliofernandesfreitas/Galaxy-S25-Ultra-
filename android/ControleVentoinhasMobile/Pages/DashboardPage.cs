@@ -114,7 +114,7 @@ public sealed class DashboardPage : LivePage
         _ssd.Text = disk == null ? "" : disk.Name.ToUpperInvariant() + (disk.LifePercent is { } life ? $" · vida {life:0}%" : "");
         _ssd.IsVisible = disk != null;
 
-        var cpu = s.Temp("virtual:cpu")?.Value;
+        var cpu = s.CpuDisplay;
         var gpu = s.Temp("virtual:gpu")?.Value;
         var p = s.Perf;
         _cpu.Set(Ui.Temp(cpu), "°C", Ui.Heat(cpu) == Ui.Good ? Ui.Good : Ui.Heat(cpu), p?.CpuLoad, p?.CpuLoad is { } cl ? $"uso {cl:0}%" : "uso --");
