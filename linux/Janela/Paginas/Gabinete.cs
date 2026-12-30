@@ -460,7 +460,7 @@ public sealed class PaginaGabinete : Pagina
             value.Text = $"{ff.RpmUsed:0} RPM · {ff.Cfm:0} CFM";
         }
         _sync = false;
-        _tiles.Set(_simAir, _liveAir, d, s.Temp("virtual:cpu")?.Value, s.Temp("virtual:gpu")?.Value);
+        _tiles.Set(_simAir, _liveAir, d, (s.CpuShown ?? s.Temp("virtual:cpu"))?.Value, s.Temp("virtual:gpu")?.Value);
         if (_sel != null) Dispatcher.UIThread.Post(Info);
     }
 
