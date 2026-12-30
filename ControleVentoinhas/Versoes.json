@@ -7,6 +7,13 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.32.1", "data": "2026-12-30", "titulo": "Monitor: modo e desligar no mesmo pedido",
+          "corrigido": [
+            "Modo de imagem e ajustes do fabricante agora são enviados antes de desligar o monitor no mesmo pedido.",
+            "O modo de imagem de valor 0 (Padrão) não some mais da resposta."
+          ]
+        },
+        {
           "v": "3.32.0", "data": "2026-12-30", "titulo": "Monitor: modo de imagem e ajustes do fabricante",
           "novo": [
             "Monitor pelo celular: a lista traz o modo de imagem (Cinema, Foto, Jogos…) e os ajustes do fabricante (Tempo de Resposta, Adaptive-Sync, Estabilizador de preto…) que o monitor responder.",
