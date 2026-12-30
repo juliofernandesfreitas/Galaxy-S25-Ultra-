@@ -38,7 +38,7 @@ internal sealed class TestadorForm : Form
     readonly Button _run = new() { Text = "Rodar todos os testes", AutoSize = true };
     readonly Button _save = new() { Text = "Salvar relatório", AutoSize = true };
     readonly Button _open = new() { Text = "Abrir pasta", AutoSize = true };
-    readonly Dictionary<string, (string Result, string Detail)> _results = new();
+    readonly Dictionary<string, (string Result, string Detail, string Log)> _results = new();
     readonly (string Id, string Label)[] _tests;
     bool _running;
 
@@ -102,8 +102,8 @@ internal sealed class TestadorForm : Form
                 row.SubItems[1].Text = "rodando…";
                 row.EnsureVisible();
                 _status.Text = $"Teste {i + 1} de {_tests.Length}: {label}";
-                var (result, detail) = await RunOne(id);
-                _results[id] = (result, detail);
+                var (result, detail, log) = await RunOne(id);
+                _results[id] = (result, detail, log);
                 row.SubItems[1].Text = result;
                 row.ForeColor = result.StartsWith("OK") ? Color.DarkGreen : result.StartsWith("Indisponível") ? Color.DarkGoldenrod : Color.Firebrick;
             }
@@ -116,27 +116,44 @@ internal sealed class TestadorForm : Form
         }
     }
 
-    static async Task<(string, string)> RunOne(string id)
+    static async Task<(string, string, string)> RunOne(string id)
     {
+        string logs = Path.Combine(Path.GetTempPath(), "CentralDoPC-registros-" + Guid.NewGuid().ToString("N"));
         string file = Path.Combine(Path.GetTempPath(), "CentralDoPC-detalhe-" + Guid.NewGuid().ToString("N") + ".txt");
         try
         {
             var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
             start.ArgumentList.Add("--teste=" + id);
             start.ArgumentList.Add("--detalhe=" + file);
+            start.ArgumentList.Add("--registros=" + logs);
             using var child = Process.Start(start)!;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             try { await child.WaitForExitAsync(timeout.Token); }
             catch (OperationCanceledException)
             {
-                try { child.Kill(true); } catch { }
-                return ("Falhou: passou de 90 segundos", ReadDetail(file));
+                try { child.Kill(true); child.WaitForExit(3000); } catch { }
+                return ("Falhou: passou de 90 segundos", ReadDetail(file), ReadLogs(logs));
             }
             string result = child.ExitCode switch { 0 => "OK", 3 => "Indisponível ou sem leitura válida", _ => $"Falhou (0x{child.ExitCode:X8})" };
-            return (result, ReadDetail(file));
+            return (result, ReadDetail(file), ReadLogs(logs));
         }
-        catch (Exception ex) { return ("Falhou: " + ex.GetType().Name, ""); }
-        finally { try { File.Delete(file); } catch { } }
+        catch (Exception ex) { return ("Falhou: " + ex.GetType().Name, "", ReadLogs(logs)); }
+        finally
+        {
+            try { File.Delete(file); } catch { }
+            try { Directory.Delete(logs, true); } catch { }
+        }
+    }
+
+    static string ReadLogs(string folder)
+    {
+        try
+        {
+            return Directory.Exists(folder)
+                ? string.Concat(Directory.GetFiles(folder, "inicio-*.log").Order().Select(File.ReadAllText))
+                : "";
+        }
+        catch { return ""; }
     }
 
     static string ReadDetail(string file)
@@ -153,7 +170,7 @@ internal sealed class TestadorForm : Form
         sb.AppendLine().AppendLine("== Testes automáticos ==");
         foreach (var (id, label) in _tests)
         {
-            var r = _results.TryGetValue(id, out var x) ? x : ("não rodado", "");
+            var r = _results.TryGetValue(id, out var x) ? x : ("não rodado", "", "");
             sb.AppendLine($"{label}: {r.Item1}");
             foreach (var line in r.Item2.Split('\n', StringSplitOptions.RemoveEmptyEntries)) sb.AppendLine("    " + line.TrimEnd());
         }
@@ -177,8 +194,14 @@ internal sealed class TestadorForm : Form
             if (StartupLog.Available) StartupLog.Export(zip);
             using (var z = ZipFile.Open(zip, File.Exists(zip) ? ZipArchiveMode.Update : ZipArchiveMode.Create))
             {
-                using var w = new StreamWriter(z.CreateEntry("relatorio.txt").Open(), new UTF8Encoding(true));
-                w.Write(Report());
+                using (var w = new StreamWriter(z.CreateEntry("relatorio.txt").Open(), new UTF8Encoding(true)))
+                    w.Write(Report());
+                foreach (var (id, r) in _results)
+                {
+                    if (r.Log.Length == 0) continue;
+                    using var log = new StreamWriter(z.CreateEntry($"testes/{id}.log").Open());
+                    log.Write(r.Log);
+                }
             }
             _status.Text = "Relatório salvo em " + zip;
             if (announce) MessageBox.Show(this, "Relatório salvo:\n" + zip + "\n\nMande este arquivo para quem cuida do programa.", Text);

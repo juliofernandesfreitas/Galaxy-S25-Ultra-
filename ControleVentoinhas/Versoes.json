@@ -7,6 +7,15 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.35.1", "data": "2026-12-30", "titulo": "Testador: correções",
+          "corrigido": [
+            "O teste de temperaturas e ventoinhas falhava sempre.",
+            "O teste do monitor dava OK mesmo quando o monitor não respondia.",
+            "Os testes não apagam mais os registros técnicos antigos (de quedas); o registro de cada teste vai no relatório.",
+            "O relatório não leva mais o endereço nem o nome do PC no Tailscale."
+          ]
+        },
+        {
           "v": "3.35.0", "data": "2026-12-30", "titulo": "Testador: testa tudo e salva um relatório",
           "novo": [
             "Botão \"Testar tudo\" (Configurações › Instalação e ícone da bandeja), arquivo \"Testar a Central.cmd\" no zip e botão no Modo seguro: roda todas as verificações automáticas (sensores, monitor, placa de vídeo, servidor, Tailscale, instalação, janela nova e outras) e pergunta o que só você consegue ver.",

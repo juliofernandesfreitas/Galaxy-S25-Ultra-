@@ -34,9 +34,9 @@ static class Testes
             case "servidor": return Server().GetAwaiter().GetResult();
             case "tailscale":
                 var t = TailscaleDiag.Check(true);
+                // Só os campos de estado: o resumo e os avisos do Tailscale trazem o endereço 100.x e o nome do PC.
                 Line($"instalado={t.Installed} serviço={t.DaemonRunning} conectado={t.Authenticated} estado={t.State} versão={t.Version}");
-                Line(t.Summary);
-                foreach (var h in t.Health) Line("aviso: " + h);
+                Line($"avisos do Tailscale: {t.Health.Count} (o texto aparece no próprio Tailscale)");
                 return t.Ok;
             case "inicio":
                 Line("Iniciar com o Windows: " + (Autostart.IsEnabled() ? "ligado" : "desligado"));
@@ -62,6 +62,20 @@ static class Testes
     {
         var cfg = new AppConfig();
         cfg.EnsureDefaults();
+        // A leitura sem controle exige uma pasta de configuração separada (como no teste "integrado").
+        string isolated = Directory.CreateTempSubdirectory("CentralPC-teste-").FullName;
+        string? previous = AppConfig.FolderOverride;
+        AppConfig.FolderOverride = isolated;
+        try { return ReadSensors(cfg); }
+        finally
+        {
+            try { Directory.Delete(isolated, true); } catch { }
+            AppConfig.FolderOverride = previous;
+        }
+    }
+
+    static bool ReadSensors(AppConfig cfg)
+    {
         using var hw = HardwareService.ReadOnlyPreview(cfg);
         var s = hw.Latest;
         Line($"placa-mãe: {hw.BoardName}");
@@ -78,16 +92,19 @@ static class Testes
         var scan = MonitorHub.ScanAsync(true).GetAwaiter().GetResult();
         if (!scan.Supported) Line("sem suporte: " + scan.Reason);
         foreach (var name in scan.Invalid) Line("não respondeu ao DDC/CI: " + name);
+        bool answered = false;
         foreach (var e in scan.Monitors)
         {
             var v = MonitorHub.Read(e);
+            answered |= v.Ok;
             Line($"monitor: {e.Name}  ok={v.Ok} {v.Error}");
             foreach (var (code, r) in v.Values.OrderBy(x => x.Key)) Line($"  código 0x{code:X2}: valor {r.Current} (máx {r.Max})");
             if (e.Caps != null)
                 foreach (var (code, list) in e.Caps.OrderBy(x => x.Key))
                     Line($"  o monitor diz aceitar 0x{code:X2}: {(list.Count == 0 ? "qualquer valor" : string.Join(", ", list))}");
         }
-        return scan.Monitors.Count > 0;
+        // No Windows o monitor entra na lista mesmo com o DDC/CI desligado: só vale se alguma leitura voltou.
+        return answered;
     }
 
     static async Task<bool> Internet()

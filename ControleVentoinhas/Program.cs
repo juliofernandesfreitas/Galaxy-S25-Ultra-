@@ -10,7 +10,9 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        StartupLog.Open();
+        bool probe = args.Any(a => a.StartsWith("--teste=", StringComparison.Ordinal));
+        // O testador dá a cada teste uma pasta de registros própria: senão os processos dos testes apagariam os antigos.
+        StartupLog.Open(probe ? args.FirstOrDefault(a => a.StartsWith("--registros=", StringComparison.Ordinal))?[12..] : null);
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             if (e.ExceptionObject is Exception ex) StartupLog.Error("processo", ex);
@@ -19,7 +21,6 @@ static class Program
         AppDomain.CurrentDomain.ProcessExit += (_, _) => StopHardware();
         TaskScheduler.UnobservedTaskException += (_, e) => StartupLog.Error("tarefa", e.Exception);
         BeforeLogin = args.Contains(PreLoginTask.ModeArg);
-        bool probe = args.Any(a => a.StartsWith("--teste=", StringComparison.Ordinal));
         try
         {
             // Evita a caixa Continuar do WinForms com o controle de ventoinhas ainda rodando.
