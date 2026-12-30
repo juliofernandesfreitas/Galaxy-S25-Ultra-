@@ -277,12 +277,7 @@ public sealed class SettingsPage : LivePage
         _sync = false;
     }
 
-    static string CpuName(PcSettingsDto s, string id)
-    {
-        var o = s.CpuOptions?.FirstOrDefault(x => x.Id == id);
-        if (o != null && !string.IsNullOrWhiteSpace(o.Name)) return o.Name;
-        return id switch { "ccd" => "CCD1", "socket" => "Soquete", _ => "Tctl" };
-    }
+    static string CpuName(PcSettingsDto? s, string id) => id switch { "ccd" => "CCD1", "socket" => "Soquete", _ => "Tctl" };
 
     static string CpuShownText(PcSettingsDto s)
     {
@@ -298,9 +293,12 @@ public sealed class SettingsPage : LivePage
         {
             new() { Id = "tctl", Name = "Tctl" }, new() { Id = "ccd", Name = "CCD1" }, new() { Id = "socket", Name = "Soquete" },
         };
-        string Label(CpuOptionDto o) => o.Name + (o.Value is { } v ? $" · {v:0.#} °C agora" : " · sem sensor");
-        var pick = await DisplayActionSheetAsync("Temperatura da CPU na tela", "Cancelar", null, opts.Select(Label).ToArray());
-        var chosen = opts.FirstOrDefault(o => Label(o) == pick);
+        // O PC pode devolver o mesmo sensor (Tctl) nas três opções quando falta CCD1 ou soquete: o nome fixo do id mantém os rótulos únicos
+        string Label(CpuOptionDto o) => CpuName(null, o.Id) + (o.Value is { } v ? $" · {v:0.#} °C agora" : " · sem sensor");
+        var labels = opts.Select(Label).ToArray();
+        var pick = await DisplayActionSheetAsync("Temperatura da CPU na tela", "Cancelar", null, labels);
+        int idx = Array.IndexOf(labels, pick);
+        var chosen = idx >= 0 ? opts[idx] : null;
         if (chosen == null || chosen.Id == s.CpuShown) return;
         if (chosen.Value == null && !await DisplayAlertAsync("Sem sensor", $"O PC não leu o sensor {chosen.Name} agora. Mostrar mesmo assim?", "Mostrar", "Cancelar")) return;
         await SaveAsync(new { cpuShown = chosen.Id });
