@@ -97,7 +97,7 @@ static class Program
             // desfaz a troca se o exe novo sumiu (antes qualquer falha aqui desfazia tudo e a atualização voltava a baixar em loop).
             if (!Installer.TryStartUpdated(args.Where(a => a != "--atualizado").Append("--atualizado")))
             {
-                MessageBox.Show("A Central do PC foi atualizada, mas não consegui abri-la sozinha. Abra pelo atalho do Menu Iniciar.\n\nO motivo ficou em %LocalAppData%\\CentralDoPC\\Diagnostico.", Title);
+                if (!BeforeLogin) MessageBox.Show("A Central do PC foi atualizada, mas não consegui abri-la sozinha. Abra pelo atalho do Menu Iniciar.\n\nO motivo ficou em %LocalAppData%\\CentralDoPC\\Diagnostico.", Title);
             }
             StartupLog.Complete();
             return 0;

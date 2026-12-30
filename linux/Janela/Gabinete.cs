@@ -269,7 +269,7 @@ static class CenaPaleta
         var hw = s.Hardware;
         d.CpuName = Shorten(hw?.Cpu) ?? "Processador";
         d.GpuName = Shorten(hw?.Gpu) ?? "Placa de vídeo";
-        d.CpuT = s.Temp("virtual:cpu")?.Value;
+        d.CpuT = (s.CpuShown ?? s.Temp("virtual:cpu"))?.Value;
         d.GpuT = s.Temp("virtual:gpu")?.Value;
         d.CpuW = s.Perf?.CpuPowerW;
         d.GpuW = s.Perf?.GpuPowerW;
