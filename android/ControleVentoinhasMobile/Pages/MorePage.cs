@@ -30,6 +30,7 @@ public sealed class MorePage : LivePage
             ("💡", "Luzes RGB", "Placa-mãe e ventoinhas, pelo OpenRGB", Ui.Good, "rgb"),
             ("✦", "Assistente de IA", "Monta perfis e analisa sessões", Ui.Teal, "ia"),
             ("⚙", "Desempenho", "Uso de CPU, GPU, RAM e FPS", Ui.Accent, "desempenho"),
+            ("⚙", "Desempenho Plus", "Tudo, na ordem que você quiser", Ui.Teal, "desempenhoplus"),
             ("💾", "Discos", "Saúde e vida útil dos SSDs", Ui.Blue, "discos"),
             ("▤", "Processos", "O que pesa no PC, fechar programas", Ui.Orange, "processos"),
             ("🎤", "Comandos de voz", "Bixby, Gemini e “Central, modo jogo”", Ui.Accent, "voz"),

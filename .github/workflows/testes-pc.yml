@@ -3,7 +3,7 @@ name: Testes do PC
 
 on:
   pull_request:
-    paths: ['ControleVentoinhas/**', 'TestesPC/**', '.github/workflows/testes-pc.yml']
+    paths: ['ControleVentoinhas/**', 'TestesPC/**', 'linux/Janela/**', '.github/workflows/testes-pc.yml']
   workflow_dispatch:
 
 permissions:
@@ -27,3 +27,33 @@ jobs:
           Copy-Item $files pacote
           Get-ChildItem pacote | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name } | Set-Content pacote/integridade.sha256 -Encoding ascii
           dotnet run --project TestesPC -c Release -- pacote
+      - name: Janela nova (teste)
+        run: |
+          dotnet publish linux/Janela -c Release -r win-x64 --self-contained -o pacote/janela
+          Set-Content "pacote/Abrir janela nova.cmd" '@start "" "%~dp0CentralDoPC.exe" --janela-nova' -Encoding ascii
+      - name: Abrir a janela nova sozinha e medir
+        timeout-minutes: 6
+        run: |
+          dotnet publish TestesPC -c Release -r win-x64 --self-contained -o medidor
+          ./medidor/TestesPC.exe --janela pacote/janela/centraldopc.exe medidas
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Medidas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: medidas
+          path: medidas
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Medidor para rodar no PC
+        uses: actions/upload-artifact@v4
+        with:
+          name: medidor
+          path: medidor
+          retention-days: 7
+      - name: Pacote para experimentar no PC
+        uses: actions/upload-artifact@v4
+        with:
+          name: CentralDoPC-teste
+          path: pacote
+          retention-days: 7

@@ -63,6 +63,9 @@ public sealed class Conexao
     static (int Port, string Token, string? Error)? ReadKey(out bool denied)
     {
         denied = false;
+        // Windows: a Central que abriu a janela entrega "porta:chave" (nada fica em disco)
+        if (Environment.GetEnvironmentVariable("CENTRALDOPC_JANELA")?.Split(':') is [var p, var t] && int.TryParse(p, out var n))
+            return (n, t, null);
         string path = Path.Combine(RunDir, "janela.json");
         try
         {
@@ -213,6 +216,7 @@ public sealed class Conexao
 
     static async Task<string?> ServiceProblemAsync()
     {
+        if (OperatingSystem.IsWindows()) return "A Central do PC fechou. Feche esta janela e abra de novo.";
         var (code, output) = await RunAsync("systemctl", "is-active centraldopc.service");
         if (output.Trim() is "active" or "activating") return null;
         var (c2, o2) = await RunAsync("systemctl", "list-unit-files centraldopc.service --no-legend");

@@ -7,6 +7,16 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.33.0", "data": "2026-12-30", "titulo": "Janela nova pela placa de vídeo (para experimentar) e troca de aba sem tremer",
+          "novo": [
+            "Janela nova, desenhada pela placa de vídeo (a mesma do Linux), para experimentar no Windows: baixe CentralDoPC-janela-nova no Release, extraia e abra \"Abrir janela nova.cmd\". A Central de sempre continua como está e cuida das ventoinhas; se a janela nova falhar, é só fechá-la.",
+            "Rotas locais (/api/local) no programa do Windows para a janela nova, só para este PC."
+          ],
+          "mudou": [
+            "Trocar de aba desenha tudo de uma vez, sem mostrar a aba nova pela metade."
+          ]
+        },
+        {
           "v": "3.32.1", "data": "2026-12-30", "titulo": "Monitor: modo e desligar no mesmo pedido",
           "corrigido": [
             "Modo de imagem e ajustes do fabricante agora são enviados antes de desligar o monitor no mesmo pedido.",

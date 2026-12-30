@@ -87,7 +87,7 @@ static class Program
                 Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
             return Recovery.Maintenance(["--safe-mode"]);
 
-        if (!BeforeLogin && !args.Contains("--minimizado") && !args.Contains("--reiniciar") && !Installer.IsInstalled &&
+        if (!BeforeLogin && !args.Contains("--minimizado") && !args.Contains("--reiniciar") && !args.Contains("--janela-nova") && !Installer.IsInstalled &&
             Recovery.OfferInstall()) return 0;
 
         StartupLog.Begin();

@@ -1,0 +1,74 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace ControleVentoinhas;
+
+// Janela nova (Avalonia, desenhada pela placa de vídeo), em teste: abre com --janela-nova.
+// Este programa continua cuidando de tudo; a janela é um processo filho que fala com ele pela API local.
+public sealed partial class MainForm
+{
+    Process? _newWindow;
+    DateTime _watchUntil;
+    bool Watching => DateTime.UtcNow < _watchUntil;
+
+    public bool Identify(string fanId)
+    {
+        var fan = _hw.Fans.FirstOrDefault(f => f.Id == fanId);
+        if (fan == null) return false;
+        _hw.Identify(fan);
+        return true;
+    }
+
+    public string? Calibrate(string fanId, bool cancel)
+    {
+        var fan = _hw.Fans.FirstOrDefault(f => f.Id == fanId);
+        if (fan == null) return "Ventoinha não encontrada.";
+        if (cancel) { _hw.CancelCalibration(fan); return null; }
+        return _hw.StartCalibration(fan) ? null : "Esta ventoinha não informa a rotação (RPM), então não dá para calibrar.";
+    }
+
+    public void SetDatalog(bool? autoRecord, bool? detect, List<string>? apps, int? keep)
+    {
+        var d = _cfg.Datalog;
+        if (autoRecord is bool a) d.AutoRecord = a;
+        if (detect is bool de) d.DetectGames = de;
+        if (apps != null) d.Apps = apps;
+        if (keep is int k) d.Keep = Math.Clamp(k, 5, 500);
+        _sessions.PrefsChanged();
+        _saver.Request();
+    }
+
+    public void WatchSensors()
+    {
+        _watchUntil = DateTime.UtcNow.AddSeconds(30);
+        _hw.ReadAllSensors = true;
+    }
+
+    async void OpenNewWindow()
+    {
+        string exe = Path.Combine(AppContext.BaseDirectory, "janela", "centraldopc.exe");
+        // Em arquivo único, BaseDirectory é a pasta do .exe
+        if (!File.Exists(exe)) { WarnNewWindow("Falta a pasta \"janela\" ao lado do programa."); return; }
+        try
+        {
+            string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            RemoteServer.LocalTokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+            // Celular desligado: o servidor só atende o próprio PC
+            _remote.LoopbackOnly = !_cfg.RemoteEnabled;
+            await _remote.StartAsync();
+            if (!_remote.IsRunning) { WarnNewWindow("A janela nova não abriu: " + _remote.LastError); return; }
+            var start = new ProcessStartInfo(exe) { UseShellExecute = false };
+            start.Environment["CENTRALDOPC_JANELA"] = $"{_remote.Port}:{token}";
+            _newWindow = Process.Start(start);
+        }
+        catch (Exception ex) { WarnNewWindow("A janela nova não abriu: " + ex.Message); }
+    }
+
+    void CloseNewWindow()
+    {
+        try { if (_newWindow is { HasExited: false }) _newWindow.Kill(); } catch { }
+    }
+
+    void WarnNewWindow(string text) => MessageBox.Show(this, text, "Central do PC", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+}
