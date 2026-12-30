@@ -7,6 +7,12 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.31.6", "data": "2026-12-30", "titulo": "Atualização: falha tratada sem travar a próxima abertura",
+          "corrigido": [
+            "Se a atualização falhar, a Central fecha o registro de partida e solta o mutex antes de avisar, para o atalho abrir na hora e a queda não ser contada como erro."
+          ]
+        },
+        {
           "v": "3.31.5", "data": "2026-12-30", "titulo": "Aviso quando a atualização não abre",
           "corrigido": [
             "Atualização: se a versão nova foi instalada mas não abriu, a Central avisa para abrir pelo atalho; e o aviso de falha não segura mais a vez da instância que reabre a versão antiga."
