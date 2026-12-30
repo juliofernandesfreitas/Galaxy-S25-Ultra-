@@ -98,11 +98,16 @@ static class Program
             {
                 // Solta a vez antes de abrir a versão que já estava instalada e de mostrar o aviso (o aviso pode ficar aberto
                 // por minutos e a instância nova só espera 60 s por este mutex).
+                // Fecha antes o registro de partida desta instância (senão a seguinte conta a falha tratada como queda) e
+                // fecha o handle do mutex (um atalho comum só consegue abrir se ele deixar de existir).
+                StartupLog.Complete();
                 try { mutex.ReleaseMutex(); } catch { }
+                try { mutex.Dispose(); } catch { }
                 if (applied == 1) Installer.TryStartUpdated(args.Where(a => a != "--aplicar-atualizacao"));
                 MessageBox.Show(applied == 1
                     ? "Não consegui instalar a versão nova. Abri a que já estava instalada.\n\nO motivo ficou em %LocalAppData%\\CentralDoPC\\Diagnostico."
                     : "A Central do PC foi atualizada, mas não consegui abri-la sozinha. Abra pelo atalho do Menu Iniciar.\n\nO motivo ficou em %LocalAppData%\\CentralDoPC\\Diagnostico.", Title);
+                return 0;
             }
             StartupLog.Complete();
             return 0;
