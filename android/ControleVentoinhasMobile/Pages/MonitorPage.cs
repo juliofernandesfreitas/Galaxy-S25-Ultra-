@@ -134,7 +134,9 @@ public sealed class MonitorPage : LivePage
         if (m.Brightness is { } b) box.Add(SliderRow("Brilho", b, Ui.Yellow, m, "brightness"));
         if (m.Contrast is { } c) box.Add(SliderRow("Contraste", c, Ui.Teal, m, "contrast"));
         if (m.Volume is { } v) box.Add(SliderRow("Volume", v, Ui.Blue, m, "volume"));
+        if (m.Mode is { } md) box.Add(ModeRow(m, md));
         if (m.Input is { } i) box.Add(InputRow(m, i));
+        if (m.Extras is { Count: > 0 } ex) box.Add(ExtrasBox(m, ex));
         if (m.Power != null) box.Add(PowerRow(m));
         return Ui.Card(box, 14, Ui.Accent);
     }
@@ -188,6 +190,128 @@ public sealed class MonitorPage : LivePage
             col.Add(Ui.Sub("O monitor não informou as outras entradas; só a atual aparece.", 12));
         return col;
     }
+
+    /// <summary>Modo de imagem (LG: Cinema, Foto, Jogos FPS 1…). Tocar troca; segurar dá um nome ao modo (os códigos do fabricante não são confirmados).</summary>
+    View ModeRow(MonitorDto m, MonitorModeDto md)
+    {
+        var col = new VerticalStackLayout { Spacing = 6 };
+        col.Add(Ui.Caption("Modo de imagem · agora " + (string.IsNullOrWhiteSpace(md.Name) ? "0x" + md.Value.ToString("X2") : md.Name), Ui.Good));
+        var flex = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap, Direction = Microsoft.Maui.Layouts.FlexDirection.Row };
+        string id = m.Id;
+        foreach (var o in md.Options)
+        {
+            bool cur = o.Value == md.Value;
+            int value = o.Value;
+            string name = string.IsNullOrWhiteSpace(o.Name) ? "Modo 0x" + value.ToString("X2") : o.Name;
+            var b = Chip(name, cur, Ui.Good);
+            b.Clicked += async (_, _) =>
+            {
+                if (cur) return;
+                await SendAsync(id, new Dictionary<string, object> { ["mode"] = value }, reload: true);
+            };
+            flex.Add(b);
+        }
+        col.Add(flex);
+        if (md.Options.Count == 0)
+        {
+            var rename = Ui.Outline("Dar nome ao modo atual");
+            rename.Clicked += async (_, _) => await RenameAsync(id, "DC:" + md.Value.ToString("X2"), md.Name, $"o modo 0x{md.Value:X2}");
+            col.Add(rename);
+            col.Add(Ui.Sub("O monitor não listou os outros modos, então só dá para ver o atual.", 12));
+        }
+        else
+        {
+            var ren = new Label { Text = "✎ dar nome a um modo", FontFamily = Ui.FontBody, FontSize = 13, TextColor = Ui.Teal };
+            ren.GestureRecognizers.Add(new TapGestureRecognizer
+            {
+                Command = new Command(async () =>
+                {
+                    string Nm(MonitorOptionDto o) => string.IsNullOrWhiteSpace(o.Name) ? "Modo 0x" + o.Value.ToString("X2") : o.Name;
+                    var names = md.Options.Select(Nm).ToArray();
+                    var pick = await DisplayActionSheetAsync("Qual modo você quer nomear?", "Cancelar", null, names);
+                    int i = Array.IndexOf(names, pick);
+                    if (i >= 0) await RenameAsync(id, "DC:" + md.Options[i].Value.ToString("X2"), names[i], $"o modo 0x{md.Options[i].Value:X2}");
+                })
+            });
+            col.Add(ren);
+            col.Add(Ui.Sub("Troque para um modo, veja como a imagem fica e dê um nome (ex.: Cinema). O código de cada modo vem do fabricante e não é garantido.", 12));
+        }
+        return col;
+    }
+
+    /// <summary>Ajustes do fabricante (E0 a FF): mostra o nome que o Júlio deu ou o código, para testar e nomear.</summary>
+    View ExtrasBox(MonitorDto m, List<MonitorExtraDto> extras)
+    {
+        var col = new VerticalStackLayout { Spacing = 10 };
+        col.Add(Ui.Caption("Ajustes do fabricante (modo jogo e outros)", Ui.Teal));
+        col.Add(Ui.Sub("O PC não sabe o que cada código faz: mude, veja o que acontece na tela e dê um nome. Cada mudança pede confirmação.", 12));
+        string id = m.Id;
+        foreach (var x in extras.OrderBy(x => x.Code, StringComparer.OrdinalIgnoreCase))
+        {
+            string title = string.IsNullOrWhiteSpace(x.Label) ? "Ajuste 0x" + x.Code : x.Label!;
+            string code = x.Code.ToUpperInvariant();
+            var head = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 8 };
+            head.Add(new Label { Text = title, FontFamily = Ui.FontHudBold, FontSize = 15, TextColor = Ui.Text, VerticalOptions = LayoutOptions.Center }, 0, 0);
+            var ren = new Label { Text = "✎ nomear", FontFamily = Ui.FontBody, FontSize = 13, TextColor = Ui.Teal, VerticalOptions = LayoutOptions.Center };
+            ren.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(async () => await RenameAsync(id, code, x.Label ?? "", $"o ajuste 0x{code}")) });
+            head.Add(ren, 1, 0);
+            var item = new VerticalStackLayout { Spacing = 4 };
+            item.Add(head);
+            if (x.Options.Count > 0)
+            {
+                var flex = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap, Direction = Microsoft.Maui.Layouts.FlexDirection.Row };
+                foreach (int v in x.Options)
+                {
+                    bool cur = v == x.Value;
+                    int value = v;
+                    var b = Chip(v.ToString(), cur, Ui.Teal);
+                    b.Clicked += async (_, _) =>
+                    {
+                        if (cur) return;
+                        await ChangeExtraAsync(id, code, title, value);
+                    };
+                    flex.Add(b);
+                }
+                item.Add(flex);
+            }
+            else
+            {
+                int max = Math.Max(1, x.Max);
+                var val = new Label { Text = x.Value.ToString(), FontFamily = Ui.FontMonoBold, FontSize = 16, TextColor = Ui.Teal, WidthRequest = 52, HorizontalTextAlignment = TextAlignment.End, VerticalOptions = LayoutOptions.Center };
+                var s = new Slider { Minimum = 0, Maximum = max, Value = Math.Clamp(x.Value, 0, max), MinimumTrackColor = Ui.Teal, ThumbColor = Ui.Teal, VerticalOptions = LayoutOptions.Center };
+                s.ValueChanged += (_, e) => val.Text = ((int)Math.Round(e.NewValue)).ToString();
+                s.DragCompleted += async (_, _) => await ChangeExtraAsync(id, code, title, (int)Math.Round(s.Value));
+                var g = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 8 };
+                g.Add(s, 0, 0);
+                g.Add(val, 1, 0);
+                item.Add(g);
+                item.Add(Ui.Sub($"valor 0 a {max}", 12));
+            }
+            col.Add(item);
+        }
+        return col;
+    }
+
+    async Task ChangeExtraAsync(string monitorId, string code, string title, int value)
+    {
+        if (!await DisplayAlertAsync("Mudar ajuste do monitor?", $"“{title}” (0x{code}) vai para {value}. O PC não sabe o que esse código faz no seu monitor; se a imagem estranhar, volte ao valor anterior.", "Mudar", "Cancelar"))
+        { await LoadAsync(fresh: false); return; } // devolve o controle ao valor que vale
+        await SendAsync(monitorId, new Dictionary<string, object> { ["extras"] = new Dictionary<string, int> { [code] = value }, ["confirm"] = true }, reload: true);
+    }
+
+    async Task RenameAsync(string monitorId, string key, string current, string what)
+    {
+        var txt = await DisplayPromptAsync("Dar nome", $"Nome para {what} (vale no PC e no app; vazio apaga).", "Salvar", "Cancelar", "Ex.: Cinema", 40, Keyboard.Text, current ?? "");
+        if (txt == null) return;
+        await SendAsync(monitorId, new Dictionary<string, object> { ["labels"] = new Dictionary<string, string> { [key] = txt.Trim() } }, reload: true);
+    }
+
+    static Button Chip(string text, bool current, Color color) => new()
+    {
+        Text = text, FontFamily = Ui.FontHudBold, FontSize = 13, CornerRadius = 4, HeightRequest = 40, Padding = new Thickness(12, 0),
+        Margin = new Thickness(0, 0, 8, 6),
+        BackgroundColor = current ? color : Ui.Surface2, TextColor = current ? Ui.OnAccent : color, BorderColor = color, BorderWidth = 1,
+    };
 
     View PowerRow(MonitorDto m)
     {

@@ -837,6 +837,29 @@ public class MonitorDto
     public MonitorValueDto? Volume { get; set; }
     public MonitorInputDto? Input { get; set; }
     public MonitorPowerDto? Power { get; set; }
+    /// <summary>Modo de imagem (VCP 0xDC, PC 3.32+). null = o monitor não responde a esse recurso.</summary>
+    public MonitorModeDto? Mode { get; set; }
+    /// <summary>Ajustes do fabricante (códigos E0 a FF, PC 3.32+): a Central não sabe o que cada código faz.</summary>
+    public List<MonitorExtraDto>? Extras { get; set; }
+}
+
+public class MonitorModeDto
+{
+    public int Value { get; set; }
+    public string Name { get; set; } = "";
+    public bool OptionsKnown { get; set; }
+    public List<MonitorOptionDto> Options { get; set; } = new();
+}
+
+public class MonitorExtraDto
+{
+    /// <summary>Código em hex, ex.: "E2".</summary>
+    public string Code { get; set; } = "";
+    /// <summary>Nome que a pessoa deu (null = mostra o código).</summary>
+    public string? Label { get; set; }
+    public int Value { get; set; }
+    public int Max { get; set; }
+    public List<int> Options { get; set; } = new();
 }
 
 public class MonitorsDto
