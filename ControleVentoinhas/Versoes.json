@@ -7,6 +7,12 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.33.4", "data": "2026-12-30", "titulo": "Desinstalar também remove a janela nova",
+          "corrigido": [
+            "Desinstalar a Central apaga a janela nova baixada (pasta janela-nova), sem deixar a pasta da instalação para trás."
+          ]
+        },
+        {
           "v": "3.33.3", "data": "2026-12-30", "titulo": "Janela nova: pasta protegida e download com prazo",
           "corrigido": [
             "A janela nova baixada fica na pasta protegida da instalação (Arquivos de Programas), não mais no AppData, porque ela abre com os privilégios da Central.",
