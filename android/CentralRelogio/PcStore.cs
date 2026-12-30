@@ -43,7 +43,8 @@ static class PcStore
     public sealed class Snapshot
     {
         public bool Online;
-        public float? Cpu, Gpu;
+        /// <summary>CPU como na tela do PC (escolha e ajuste do PC 3.31+; sem eles, o Tctl). <see cref="CpuRaw"/> é o Tctl puro, para limites e cores de alerta.</summary>
+        public float? Cpu, CpuRaw, Gpu;
         public string Profile = "", Name = "PC";
         /// <summary>Sistema do PC em execução: "windows" ou "linux" ("" = servidor antigo ou nunca lido).</summary>
         public string Os = "";
@@ -178,6 +179,7 @@ static class PcStore
         {
             Online = p.GetBoolean("s_on", false),
             Cpu = p.Contains("s_cpu") ? p.GetFloat("s_cpu", 0) : null,
+            CpuRaw = p.Contains("s_cpu_raw") ? p.GetFloat("s_cpu_raw", 0) : p.Contains("s_cpu") ? p.GetFloat("s_cpu", 0) : null,
             Gpu = p.Contains("s_gpu") ? p.GetFloat("s_gpu", 0) : null,
             Profile = p.GetString("s_prof", "") ?? "",
             Name = p.GetString("name", "PC") ?? "PC",
@@ -205,7 +207,8 @@ static class PcStore
         e.PutBoolean("s_on", s != null);
         if (s != null)
         {
-            Put(e, "s_cpu", s.Temp("virtual:cpu")?.Value);
+            Put(e, "s_cpu", s.CpuDisplay);                      // o que a tela do PC mostra (cpuShown com o ajuste)
+            Put(e, "s_cpu_raw", s.Temp("virtual:cpu")?.Value);  // Tctl puro: limites de 85 °C
             Put(e, "s_gpu", s.Temp("virtual:gpu")?.Value);
             e.PutString("s_prof", s.ActiveProfile);
             if (!string.IsNullOrEmpty(s.Os)) e.PutString("s_os", s.Os);
