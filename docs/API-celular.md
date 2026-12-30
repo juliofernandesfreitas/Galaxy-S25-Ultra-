@@ -301,7 +301,7 @@ Começar um teste novo e aceitar os riscos continua só no PC (alguém precisa e
 ```
 
 `cpuShown` (PC 3.31): `tctl` (padrão), `ccd` ou `socket`; `cpuOffset`: −30 a 30 °C somados à temperatura da CPU mostrada. Valem só para a tela
-(medidor, bandeja, gabinete, `/api/status` e o celular); a segurança de 85 °C, as curvas e a Saúde usam sempre o Tctl. `cpuOptions` traz a leitura
+(medidor, bandeja e gabinete do PC; no `/api/status` vêm em `cpuShown`, um `{id:"cpu:shown", label, value}`, e `virtual:cpu` continua o Tctl puro porque os alertas do celular comparam com ele); a segurança de 85 °C, as curvas e a Saúde usam sempre o Tctl. `cpuOptions` traz a leitura
 de agora de cada opção (`value` é `null` se o sensor não existe), para a pessoa comparar com o Armoury Crate.
 
 `intervalMs`: 250, 500, 1000, 2000 ou 3000. `safetyTemp`: 60 a 100 °C (acima disso todas as ventoinhas vão a 100%).

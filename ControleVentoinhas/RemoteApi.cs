@@ -806,11 +806,13 @@ public sealed partial class RemoteServer
     object CpuOptions()
     {
         static double? R(float? v) => v is float f && !float.IsNaN(f) ? Math.Round(f, 1) : null;
-        return CpuChoice.All.Select(c =>
+        // Os sensores de verdade (sem o "cai no Tctl" da tela): opção que a placa não tem vem com value null.
+        return new[]
         {
-            var (sensor, name) = _hw.ShownCpu(c);
-            return new { id = c, name, value = R(sensor?.Value) };
-        }).ToList();
+            new { id = CpuChoice.Tctl, name = "Tctl", value = R(_hw.CpuTemp?.Value) },
+            new { id = CpuChoice.Ccd, name = "CCD1", value = R(_hw.CpuCcd?.Value) },
+            new { id = CpuChoice.Socket, name = "Soquete", value = R(_hw.CpuSocket?.Value) },
+        };
     }
 
     // ================= Assistente de IA =================

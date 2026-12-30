@@ -59,7 +59,7 @@ public record StatusDto(string App, string Version, string Name, bool SafetyActi
     RecordingDto? Recording = null, HardwareDto? Hardware = null, long? UptimeSec = null,
     CaseSetup? Case = null, RgbLookDto? Rgb = null, ClimaDto? Clima = null,
     ShutdownDto? Shutdown = null, List<NoticeDto>? Notices = null,
-    string? Os = null, string? PcId = null);
+    string? Os = null, string? PcId = null, TempDto? CpuShown = null);
 
 record PairRequest(string? Code, string? Device);
 record NameRequest(string? Name);
@@ -504,10 +504,8 @@ public sealed partial class RemoteServer : IDisposable
             _cfg.Profiles.Select(p => p.Name).ToList(),
             // Virtuais (CPU/GPU/maior/média) + sensores que a thread de hardware está lendo (sem os limites fixos do SSD).
             _hw.Temps.Where(t => !t.IsLimit && (t.Sensor == null || snap.Temps.ContainsKey(t.Id)))
-                .Select(t => t.Id == TempIds.Cpu
-                    // CPU: o celular e a janela do Linux mostram a mesma temperatura que a tela do PC (Configurações › Temperatura da CPU).
-                    ? new TempDto(t.Id, $"Processador (CPU): {snap.CpuShownName}", Clean(snap.CpuDisplay))
-                    : new TempDto(t.Id, t.Label.TrimStart('★', ' '), Clean(snap.ReadTemp(t.Id)))).ToList(),
+                // virtual:cpu fica sempre o Tctl puro (os alertas do celular comparam com ele); o valor da tela vem em CpuShown.
+                .Select(t => new TempDto(t.Id, t.Label.TrimStart('★', ' '), Clean(snap.ReadTemp(t.Id)))).ToList(),
             snap.Fans.Where(f => f.Visible).Select(f =>
             {
                 var s = _cfg.Settings(f.Id);
@@ -523,7 +521,9 @@ public sealed partial class RemoteServer : IDisposable
             _host.Clima.ToDto(),
             ShutdownPlan.Next(_host.Power, _cfg, _host.Sessions.GameRunning),
             Notices.Recent() is { Count: > 0 } n ? n : null,
-            BootSwitch.OsKey, PcIdentity.Id);
+            BootSwitch.OsKey, PcIdentity.Id,
+            // CPU como aparece na tela do PC (Configurações › Temperatura da CPU na tela), com o ajuste.
+            new TempDto("cpu:shown", $"Processador (CPU): {snap.CpuShownName}", Clean(snap.CpuDisplay)));
     }
 
     HardwareDto? _hardware;
