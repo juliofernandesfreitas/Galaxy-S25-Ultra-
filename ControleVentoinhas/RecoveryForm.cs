@@ -47,6 +47,7 @@ internal sealed class RecoveryForm : Form
         _actions.SetFlowBreak(ActionButton("Executar teste", Test), true);
         Line(_status);
         _status.Text = "Selecione uma verificação. Os testes de hardware são apenas de leitura.";
+        ActionButton("Testador completo", () => Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--testador") { UseShellExecute = false }));
         Title("Diagnóstico");
         ActionButton("Abrir registros", () => Process.Start(new ProcessStartInfo(StartupLog.Folder) { UseShellExecute = true })).Enabled = StartupLog.Available;
         ActionButton("Exportar ZIP", Export).Enabled = StartupLog.Available;

@@ -25,7 +25,10 @@ static class Program
             // Evita a caixa Continuar do WinForms com o controle de ventoinhas ainda rodando.
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             StartupLog.Run("WinForms", () => ApplicationConfiguration.Initialize());
-            if (probe) return Recovery.RunProbe(args.First(a => a.StartsWith("--teste=", StringComparison.Ordinal))[8..]);
+            if (probe) return Recovery.RunProbe(args.First(a => a.StartsWith("--teste=", StringComparison.Ordinal))[8..],
+                args.FirstOrDefault(a => a.StartsWith("--detalhe=", StringComparison.Ordinal))?[10..]);
+            // Testador: não pega o mutex nem o hardware, então roda junto com a Central aberta
+            if (args.Contains("--testador")) { using var t = new TestadorForm(); Application.Run(t); return 0; }
             return Run(args);
         }
         catch (Exception ex)

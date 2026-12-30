@@ -81,10 +81,13 @@ internal static class Recovery
         return true;
     }
 
-    internal static int RunProbe(string id)
+    internal static int RunProbe(string id, string? detailFile = null)
     {
-        if (!Probes.ContainsKey(id)) return 2;
-        bool ok = StartupLog.Run("teste." + id, () => Probe(id));
+        if (!Probes.ContainsKey(id) && !Testes.Extra.Any(t => t.Id == id)) return 2;
+        bool ok;
+        try { ok = StartupLog.Run("teste." + id, () => Probes.ContainsKey(id) ? Probe(id) : Testes.Run(id)); }
+        catch (Exception ex) { Testes.Detail.AppendLine($"erro: {ex.GetType().Name}: {ex.Message}"); throw; }
+        finally { if (detailFile != null) try { File.WriteAllText(detailFile, Testes.Detail.ToString()); } catch { } }
         StartupLog.Write(ok ? "TESTE APROVADO" : "TESTE INDISPONIVEL");
         return ok ? 0 : 3;
     }
