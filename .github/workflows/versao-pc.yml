@@ -57,6 +57,16 @@ jobs:
           # Hash do zip: a atualização pela página de Releases (sem a API) confere por ele
           (Get-FileHash "CentralDoPC-v$v.zip" -Algorithm SHA256).Hash.ToLower() | Set-Content -NoNewline "CentralDoPC-v$v.zip.sha256"
 
+      - name: Janela nova para experimentar (placa de vídeo)
+        if: steps.versao.outputs.existe == 'false'
+        shell: pwsh
+        run: |
+          $v = "${{ steps.versao.outputs.versao }}"
+          dotnet publish linux/Janela -c Release -r win-x64 --self-contained -o teste-janela/janela
+          Copy-Item pub/CentralDoPC.exe teste-janela/
+          Set-Content "teste-janela/Abrir janela nova.cmd" '@start "" "%~dp0CentralDoPC.exe" --janela-nova' -Encoding ascii
+          Compress-Archive -Path teste-janela/* -DestinationPath "CentralDoPC-janela-nova-v$v.zip"
+
       - name: Publicar
         if: steps.versao.outputs.existe == 'false'
         shell: pwsh
@@ -64,5 +74,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ steps.versao.outputs.versao }}"
-          gh release create "v$v" "CentralDoPC-v$v.zip" "CentralDoPC-v$v.zip.sha256" --target "${{ github.sha }}" --title "Central do PC $v" `
+          gh release create "v$v" "CentralDoPC-v$v.zip" "CentralDoPC-v$v.zip.sha256" "CentralDoPC-janela-nova-v$v.zip" --target "${{ github.sha }}" --title "Central do PC $v" `
             --latest --notes "Quem já instalou recebe sozinho. Para instalar: baixe o .zip, extraia e abra o CentralDoPC.exe (ele oferece instalar no PC)."

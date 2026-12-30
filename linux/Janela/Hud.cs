@@ -235,10 +235,15 @@ public static class Hud
 
     // ---------- Mensagens rápidas ----------
 
-    /// <summary>Abre um arquivo ou endereço com o programa padrão do Linux.</summary>
+    /// <summary>Abre um arquivo ou endereço com o programa padrão do sistema.</summary>
     public static void Open(string pathOrUrl)
     {
-        try { Process.Start(new ProcessStartInfo("xdg-open", pathOrUrl) { UseShellExecute = false }); } catch { }
+        try
+        {
+            Process.Start(OperatingSystem.IsWindows() ? new ProcessStartInfo(pathOrUrl) { UseShellExecute = true }
+                : new ProcessStartInfo("xdg-open", pathOrUrl) { UseShellExecute = false });
+        }
+        catch { }
     }
 
     public static string F(float? v, string fmt = "0", string none = "—") => v is float f && float.IsFinite(f) ? f.ToString(fmt) : none;
