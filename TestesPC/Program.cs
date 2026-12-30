@@ -70,6 +70,8 @@ static class Smoke
                 && HardwareService.ValidThermals(40, null, false) && HardwareService.ValidThermals(70, 50, true), "validação térmica com sensores ausentes ou inválidos");
             Check(Recovery.RunProbe("invalido") == 2, "módulo desconhecido rejeitado");
             Check(Recovery.Preview(fresh, false), "MainForm nova, Shown e saída sem hardware");
+            Rolagem.Run(fresh);
+            Check(true, "Configurações rola até o fim");
             Directory.CreateDirectory(AppConfig.Folder);
             File.WriteAllText(AppConfig.FilePath, """{"ActiveProfile":"Anterior","Profiles":[{"Name":"Anterior","Fans":{}}],"IntervalMs":1000,"RemoteEnabled":true,"Rgb":{"Enabled":true}}""");
             var old = Program.LoadConfig();

@@ -7,6 +7,12 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.35.3", "data": "2026-12-30", "titulo": "Fim da tela de Configurações de volta",
+          "corrigido": [
+            "Nas Configurações a rolagem parava antes do fim, escondendo a parte \"Sobre\": instalação, \"Atualizar sozinho\", \"Testar tudo\" e backup. A causa era um texto longo em uma linha só."
+          ]
+        },
+        {
           "v": "3.35.2", "data": "2026-12-30", "titulo": "Atualizar sozinho sempre à vista",
           "corrigido": [
             "A caixa \"Atualizar sozinho\" sumia quando a Central rodava sem instalar (do zip ou de uma pasta). Agora ela aparece sempre e, marcada, oferece instalar.",
