@@ -295,8 +295,14 @@ Começar um teste novo e aceitar os riscos continua só no PC (alguém precisa e
 ```json
 { "intervalMs": 1000, "safetyTemp": 85, "safetyHysteresis": 5, "chartMinutes": 5, "showHidden": false,
   "notifyHighTemp": true, "notifyFanStop": true, "theme": "Sistema", "autostart": true,
-  "aiProvider": "Gemini", "aiName": "Gemini · gemini-flash-lite-latest", "aiConfigured": true, "restartNeeded": false }
+  "aiProvider": "Gemini", "aiName": "Gemini · gemini-flash-lite-latest", "aiConfigured": true, "restartNeeded": false,
+  "cpuShown": "tctl", "cpuOffset": 0, "cpuShownNames": ["Tctl (ponto mais quente)", "CCD1 (chip dos núcleos)", "Soquete (sensor da placa)"],
+  "cpuOptions": [{ "id": "tctl", "name": "Tctl", "value": 67.0 }, { "id": "ccd", "name": "CCD1", "value": 61.5 }, { "id": "socket", "name": "Soquete", "value": 45.0 }] }
 ```
+
+`cpuShown` (PC 3.31): `tctl` (padrão), `ccd` ou `socket`; `cpuOffset`: −30 a 30 °C somados à temperatura da CPU mostrada. Valem só para a tela
+(medidor, bandeja, gabinete, `/api/status` e o celular); a segurança de 85 °C, as curvas e a Saúde usam sempre o Tctl. `cpuOptions` traz a leitura
+de agora de cada opção (`value` é `null` se o sensor não existe), para a pessoa comparar com o Armoury Crate.
 
 `intervalMs`: 250, 500, 1000, 2000 ou 3000. `safetyTemp`: 60 a 100 °C (acima disso todas as ventoinhas vão a 100%).
 `safetyHysteresis`: 2 a 20 °C. `chartMinutes`: 1, 5, 10, 30 ou 60. `theme`: `Sistema`, `Claro` ou `Escuro`; vale depois que

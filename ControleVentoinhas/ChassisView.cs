@@ -139,7 +139,7 @@ public class ChassisView : Control
     public static ChassisData Read(HardwareSnapshot snap, HardwareService hw, AppConfig cfg, out List<(string Name, float? Rpm, bool CpuOrGpu)> read)
     {
         var d = new ChassisData();
-        d.CpuT = snap.Cpu; d.GpuT = snap.Gpu;
+        d.CpuT = snap.CpuDisplay; d.GpuT = snap.Gpu;
         d.CpuW = snap.CpuW; d.GpuW = snap.GpuW;
         d.CpuName = Short(hw.CpuTemp?.Hardware.Name, "CPU");
         d.GpuName = Short(hw.GpuTemp?.Hardware.Name, "GPU");

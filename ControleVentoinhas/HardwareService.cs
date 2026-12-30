@@ -99,8 +99,14 @@ public sealed record DiskHealth(string Id, string Name, float? LifePercent, floa
 public sealed class HardwareSnapshot
 {
     public required DateTime Time { get; init; }
+    /// <summary>Tctl (ponto mais quente do processador): usado na segurança, nas curvas e nos testes.</summary>
     public required float? Cpu { get; init; }
     public required float? Gpu { get; init; }
+    /// <summary>Temperatura do processador que aparece na tela (a escolhida em Configurações; sem leitura = Tctl).</summary>
+    public float? CpuShown { get; init; }
+    /// <summary>Nome curto do sensor mostrado: "Tctl", "CCD1" ou "Soquete".</summary>
+    public string CpuShownName { get; init; } = "Tctl";
+    public float? CpuDisplay => CpuShown ?? Cpu;
     public required bool SafetyActive { get; init; }
     public required bool Paused { get; init; }
 #if WINDOWS
@@ -142,6 +148,9 @@ public sealed class ControlPlan
     public required int IntervalMs { get; init; }
     public required float SafetyTemp { get; init; }
     public required float SafetyHysteresis { get; init; }
+    /// <summary>Temperatura da CPU mostrada na tela: auto, tctl, ccd ou socket.</summary>
+    public string CpuShown { get; init; } = CpuChoice.Tctl;
+    public float CpuOffset { get; init; }
     public required string ActiveProfile { get; init; }
     /// <summary>Ajustes do perfil ativo por ventoinha, com a curva já ordenada por temperatura.</summary>
     public required IReadOnlyDictionary<string, FanSettings> Fans { get; init; }
@@ -187,6 +196,8 @@ public sealed class ControlPlan
             IntervalMs = cfg.IntervalMs,
             SafetyTemp = cfg.SafetyTemp,
             SafetyHysteresis = cfg.SafetyHysteresis,
+            CpuShown = CpuChoice.Normalize(cfg.CpuShown),
+            CpuOffset = Math.Clamp(float.IsFinite(cfg.CpuOffset) ? cfg.CpuOffset : 0, -30, 30),
             ActiveProfile = cfg.ActiveProfile,
             Fans = dict,
             Calibrations = cals,
@@ -217,7 +228,14 @@ public sealed class HardwareService : IDisposable
     public string BoardName { get; private set; } = "";
     /// <summary>A placa-mãe foi achada mas o chip que lê as ventoinhas e sensores dela não respondeu.</summary>
     public bool BoardChipMissing { get; private set; }
+    /// <summary>Tctl do processador (ponto mais quente). A segurança e as curvas usam sempre este.</summary>
     public ISensor? CpuTemp { get; private set; }
+    /// <summary>Outras leituras do processador que dá para mostrar na tela (podem não existir).</summary>
+    public ISensor? CpuCcd { get; private set; }
+    public ISensor? CpuSocket { get; private set; }
+    ISensor? _cpuShown;
+    float _cpuOffset;
+    string _cpuShownName = "Tctl";
     public ISensor? GpuTemp { get; private set; }
     /// <summary>Sensores usados no medidor de energia (podem não existir; aí a aba Energia estima pela carga).</summary>
     public ISensor? CpuPower { get; private set; }
@@ -394,6 +412,15 @@ public sealed class HardwareService : IDisposable
         CpuTemp = cpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Temperature && s.Name.Contains("Tctl"))
                ?? cpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Temperature && s.Name.Contains("Package"))
                ?? cpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Temperature);
+        // CCD1 (Tdie): o sensor do chip dos núcleos. Soquete: o sensor da placa-mãe embaixo da CPU,
+        // que é o "CPU" do Armoury Crate / BIOS da ASUS (lê mais baixo e muda mais devagar que o Tctl).
+        CpuCcd = cpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Temperature && s.Name.StartsWith("CCD1", StringComparison.Ordinal))
+              ?? cpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Temperature && s.Name.StartsWith("CCD", StringComparison.Ordinal) && s.Name.Contains("Tdie"));
+        var board = _all.Where(SensorNames.IsBoard).ToList();
+        CpuSocket = board.Where(h => h.HardwareType == HardwareType.EmbeddedController)
+                        .SelectMany(h => h.Sensors).FirstOrDefault(s => s.SensorType == SensorType.Temperature && s.Name == "CPU")
+                 ?? board.SelectMany(h => h.Sensors).FirstOrDefault(s => s.SensorType == SensorType.Temperature
+                        && SensorNames.Friendly(s.Hardware, s).StartsWith("Placa-mãe: Soquete da CPU", StringComparison.Ordinal));
         var gpu = _all.FirstOrDefault(IsGpuHw);
         GpuTemp = gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Temperature && s.Name == "GPU Core")
                ?? gpu?.Sensors.FirstOrDefault(s => s.SensorType == SensorType.Temperature);
@@ -712,6 +739,9 @@ public sealed class HardwareService : IDisposable
     {
         var sensors = new List<ISensor>();
         if (CpuTemp != null) sensors.Add(CpuTemp);
+        (_cpuShown, _cpuShownName) = ShownCpu(plan.CpuShown);
+        _cpuOffset = plan.CpuOffset;
+        if (_cpuShown != null) sensors.Add(_cpuShown);
         if (GpuTemp != null) sensors.Add(GpuTemp);
         foreach (var e in new[] { CpuPower, GpuPower, GpuPowerPct, CpuLoad, GpuLoad, _gpuClock, _gpuMemClock, _gpuMemUsed, _gpuMemTotal })
             if (e != null) sensors.Add(e);
@@ -756,6 +786,8 @@ public sealed class HardwareService : IDisposable
         {
             Time = DateTime.Now,
             Cpu = CpuTemp?.Value,
+            CpuShown = Sane(_cpuShown?.Value) is float shown ? shown + _cpuOffset : CpuTemp?.Value + _cpuOffset,
+            CpuShownName = (Sane(_cpuShown?.Value) != null ? _cpuShownName : "Tctl") + OffsetText(_cpuOffset),
             Gpu = GpuTemp?.Value,
             SafetyActive = _safetyActive || _alertForcing,
             Paused = _paused,
@@ -775,6 +807,20 @@ public sealed class HardwareService : IDisposable
             GpuMemTotalMb = _gpuMemTotal?.Value is float mt && mt > 0 ? mt : null,
         };
     }
+
+    /// <summary>Qual sensor aparece como "CPU" na tela. Sem o sensor pedido, mostra o Tctl.</summary>
+    public (ISensor? Sensor, string Name) ShownCpu(string choice) => CpuChoice.Normalize(choice) switch
+    {
+        CpuChoice.Tctl => (CpuTemp, "Tctl"),
+        CpuChoice.Ccd when CpuCcd != null => (CpuCcd, "CCD1"),
+        CpuChoice.Socket when CpuSocket != null => (CpuSocket, "Soquete"),
+        _ => (CpuTemp, "Tctl"),
+    };
+
+    static string OffsetText(float o) => Math.Abs(o) < 0.05f ? "" : (o > 0 ? " +" : " −") + Math.Abs(o).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Leitura com sentido (o soquete às vezes vem 0 ou -128 quando o chip da placa falha).</summary>
+    static float? Sane(float? v) => v is float f && !float.IsNaN(f) && f is > 5 and < 115 ? f : null;
 
     float? AvgClock()
     {
