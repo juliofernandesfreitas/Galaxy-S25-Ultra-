@@ -142,7 +142,7 @@ public static class VoiceCommands
     static string Summary(StatusDto s)
     {
         var parts = new List<string>();
-        var cpu = s.Temps.FirstOrDefault(x => x.Id == "virtual:cpu" || x.Label.StartsWith("CPU", StringComparison.OrdinalIgnoreCase))?.Value;
+        var cpu = s.CpuDisplay ?? s.Temps.FirstOrDefault(x => x.Id == "virtual:cpu" || x.Label.StartsWith("CPU", StringComparison.OrdinalIgnoreCase))?.Value;
         var gpu = s.Temps.FirstOrDefault(x => x.Id == "virtual:gpu" || x.Label.StartsWith("GPU", StringComparison.OrdinalIgnoreCase))?.Value;
         if (cpu is { } c) parts.Add($"processador a {c:0} graus");
         if (gpu is { } g) parts.Add($"placa de vídeo a {g:0} graus");

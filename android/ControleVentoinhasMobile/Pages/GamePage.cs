@@ -135,7 +135,7 @@ public sealed class GamePage : LivePage
             ? $"{(p!.FpsApp is { Length: > 0 } app ? app.ToUpperInvariant() + " · " : "")}{(p.FrameTimeMs is { } ft ? $"{ft:0.0} ms" : "")}"
             : p == null ? "ATUALIZE O PROGRAMA DO PC PARA VER FPS E USO" : "NENHUM JOGO NA TELA DO PC";
 
-        float? ct = s.Temp("virtual:cpu")?.Value, gt = s.Temp("virtual:gpu")?.Value;
+        float? ct = s.CpuDisplay, gt = s.Temp("virtual:gpu")?.Value;
         _cpuTemp.Set(ct, 100, Ui.Temp(ct), "°C", "CPU temp", Ui.Heat(ct));
         _gpuTemp.Set(gt, 100, Ui.Temp(gt), "°C", "GPU temp", Ui.Heat(gt));
         _cpuLoad.Set(p?.CpuLoad, 100, Ui.Num(p?.CpuLoad), "%", "CPU uso", p?.CpuLoad is null ? Ui.SubText : Ui.Cpu);

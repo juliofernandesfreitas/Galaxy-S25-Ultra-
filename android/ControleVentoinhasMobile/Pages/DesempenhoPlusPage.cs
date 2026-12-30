@@ -229,7 +229,7 @@ public sealed class DesempenhoPlusPage : LivePage
     static IEnumerable<Item> Collect(StatusDto s)
     {
         var p = s.Perf;
-        yield return Chip("cpu", "CPU", p?.CpuLoad, s.Temp("virtual:cpu")?.Value, p?.CpuClockMhz, p?.CpuPowerW, Ui.Cpu);
+        yield return Chip("cpu", "CPU", p?.CpuLoad, s.CpuDisplay, p?.CpuClockMhz, p?.CpuPowerW, Ui.Cpu);
         yield return Chip("gpu", "GPU", p?.GpuLoad, s.Temp("virtual:gpu")?.Value, p?.GpuClockMhz, p?.GpuPowerW, Ui.Gpu);
 
         float? totalGb = ParseGb(s.Hardware?.Ram);
