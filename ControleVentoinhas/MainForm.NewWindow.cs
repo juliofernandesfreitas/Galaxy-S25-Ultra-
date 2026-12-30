@@ -63,7 +63,7 @@ public sealed partial class MainForm
         try
         {
             // Ao lado do programa (zip de teste) ou o pacote da mesma versão, baixado do Release
-            exe = await NewWindowPack.EnsureAsync(t => { if (_updState != null && !_updState.IsDisposed) _updState.Text = t; });
+            exe = await NewWindowPack.EnsureAsync(t => { try { BeginInvoke(() => { if (_updState != null && !_updState.IsDisposed) _updState.Text = t; }); } catch { } });
         }
         catch (Exception ex) { _newWindowBusy = false; WarnNewWindow("A janela nova não abriu: " + ex.Message); return; }
         try

@@ -7,6 +7,13 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.33.3", "data": "2026-12-30", "titulo": "Janela nova: pasta protegida e download com prazo",
+          "corrigido": [
+            "A janela nova baixada fica na pasta protegida da instalação (Arquivos de Programas), não mais no AppData, porque ela abre com os privilégios da Central.",
+            "O download da janela nova tem prazo de 12 minutos e não trava mais a Central durante a extração."
+          ]
+        },
+        {
           "v": "3.33.2", "data": "2026-12-30", "titulo": "Janela nova abre direto da Central",
           "novo": [
             "Configurações › Instalação (e o ícone da bandeja) ganharam \"Janela nova (placa de vídeo)\": a Central baixa sozinha o pacote da janela da mesma versão, confere o SHA-256 e abre. Não precisa mais baixar o zip à mão.",
