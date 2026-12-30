@@ -43,6 +43,16 @@ public sealed partial class MainForm
     {
         _watchUntil = DateTime.UtcNow.AddSeconds(30);
         _hw.ReadAllSensors = true;
+        // Passados os 30 s sem a janela pedir de novo, volta a leitura seletiva (se nada mais exigir todos os sensores)
+        _ = Task.Delay(31_000).ContinueWith(_ =>
+        {
+            try
+            {
+                if (IsDisposed) return;
+                BeginInvoke(() => { if (!Watching) _hw.ReadAllSensors = _sessions.Current != null || _pages["Sensores"].page.Visible; });
+            }
+            catch { }
+        });
     }
 
     async void OpenNewWindow()
@@ -56,6 +66,7 @@ public sealed partial class MainForm
             RemoteServer.LocalTokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
             // Celular desligado: o servidor só atende o próprio PC
             _remote.LoopbackOnly = !_cfg.RemoteEnabled;
+            _remote.LocalClientOpen = NewWindowOpen;
             await _remote.StartAsync();
             if (!_remote.IsRunning) { WarnNewWindow("A janela nova não abriu: " + _remote.LastError); return; }
             var start = new ProcessStartInfo(exe) { UseShellExecute = false };
@@ -65,9 +76,33 @@ public sealed partial class MainForm
         catch (Exception ex) { WarnNewWindow("A janela nova não abriu: " + ex.Message); }
     }
 
+    static string NewWindowExe => Path.Combine(AppContext.BaseDirectory, "janela", "centraldopc.exe");
+
+    /// <summary>Processos da janela nova: acha pelo caminho, porque "Reabrir agora" (troca de tema) troca o processo por outro.</summary>
+    static List<Process> NewWindowProcesses()
+    {
+        var list = new List<Process>();
+        foreach (var p in Process.GetProcessesByName("centraldopc"))
+        {
+            try { if (string.Equals(p.MainModule?.FileName, NewWindowExe, StringComparison.OrdinalIgnoreCase)) { list.Add(p); continue; } } catch { }
+            p.Dispose();
+        }
+        return list;
+    }
+
+    bool NewWindowOpen()
+    {
+        if (_newWindow is { HasExited: false }) return true;
+        var l = NewWindowProcesses();
+        bool any = l.Count > 0;
+        foreach (var p in l) p.Dispose();
+        return any;
+    }
+
     void CloseNewWindow()
     {
         try { if (_newWindow is { HasExited: false }) _newWindow.Kill(); } catch { }
+        foreach (var p in NewWindowProcesses()) { try { p.Kill(); } catch { } p.Dispose(); }
     }
 
     void WarnNewWindow(string text) => MessageBox.Show(this, text, "Central do PC", MessageBoxButtons.OK, MessageBoxIcon.Warning);

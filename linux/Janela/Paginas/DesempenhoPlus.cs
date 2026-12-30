@@ -74,7 +74,7 @@ public sealed class PaginaDesempenhoPlus : Pagina
         var agora = DateTime.UtcNow;
         if (_hist.Count > 0 && (agora - _hist[^1].At).TotalSeconds < 1.9) return;
         _hist.Add((agora, p.CpuLoad, p.GpuLoad, p.RamLoad));
-        if (_hist.Count > 150) _hist.RemoveAt(0);
+        _hist.RemoveAll(x => (agora - x.At).TotalSeconds > 300);   // cinco minutos pelo relógio, qualquer que seja o intervalo dos sensores
     }
 
     public override void Leitura(StatusDto s)
@@ -187,9 +187,20 @@ public sealed class PaginaDesempenhoPlus : Pagina
         _grafico.Series.Clear();
         void Serie(string key, string label, Color cor, IEnumerable<float?> v) =>
             _grafico.Series.Add(new Serie { Key = key, Label = label, Unit = "%", Color = cor, Values = v.ToArray(), Visible = true });
-        Serie("cpu", "CPU", Hud.Cpu, _hist.Select(x => x.Cpu));
-        Serie("gpu", "GPU", Hud.Gpu, _hist.Select(x => x.Gpu));
-        Serie("ram", "RAM", Hud.Slate, _hist.Select(x => x.Ram));
+        // Grade fixa de 2 s pelos horários das leituras: com o sensor em 3 s a linha do tempo continua certa
+        var fim = _hist.Count > 0 ? _hist[^1].At : DateTime.UtcNow;
+        int n = _hist.Count == 0 ? 0 : Math.Clamp((int)((fim - _hist[0].At).TotalSeconds / 2) + 1, 1, 150);
+        var grade = new (DateTime At, float? Cpu, float? Gpu, float? Ram)?[n];
+        int j = 0;
+        for (int k = 0; k < n; k++)
+        {
+            var t = fim.AddSeconds(-2 * (n - 1 - k));
+            while (j + 1 < _hist.Count && _hist[j + 1].At <= t) j++;
+            if (_hist[j].At <= t && (t - _hist[j].At).TotalSeconds <= 4.5) grade[k] = _hist[j];
+        }
+        Serie("cpu", "CPU", Hud.Cpu, grade.Select(x => x?.Cpu));
+        Serie("gpu", "GPU", Hud.Gpu, grade.Select(x => x?.Gpu));
+        Serie("ram", "RAM", Hud.Slate, grade.Select(x => x?.Ram));
         _grafico.Refresh();
     }
 
@@ -233,7 +244,7 @@ public sealed class PaginaDesempenhoPlus : Pagina
     static IEnumerable<Item> Coletar(StatusDto s)
     {
         var p = s.Perf;
-        yield return Chip("cpu", "CPU", p?.CpuLoad, s.Temp("virtual:cpu")?.Value, p?.CpuClockMhz, p?.CpuPowerW, Hud.Cpu);
+        yield return Chip("cpu", "CPU", p?.CpuLoad, s.CpuDisplay, p?.CpuClockMhz, p?.CpuPowerW, Hud.Cpu);
         yield return Chip("gpu", "GPU", p?.GpuLoad, s.Temp("virtual:gpu")?.Value, p?.GpuClockMhz, p?.GpuPowerW, Hud.Gpu);
 
         float? totalGb = Gigas(s.Hardware?.Ram);
