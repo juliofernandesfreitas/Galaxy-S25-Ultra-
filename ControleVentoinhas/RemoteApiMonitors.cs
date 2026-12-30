@@ -57,8 +57,41 @@ public sealed partial class RemoteServer
                 c.Input = code ?? throw Bad("\"input\" precisa ser o código da entrada (ex.: 17) ou o nome (ex.: \"HDMI-1\").");
             }
             if (Has(b, "power", out var pv) && pv.ValueKind != JsonValueKind.Null) c.Power = Str(pv) ?? throw Bad("\"power\" precisa ser \"on\" ou \"off\".");
+            // mode: valor do modo de imagem (0xDC); extras: {"E2": 3} (recurso do fabricante → valor)
+            if (Has(b, "mode", out var mv) && mv.ValueKind == JsonValueKind.Number && NumOf(mv) is double md && md >= 0 && md <= 255 && md == Math.Floor(md)) c.Extras[Vcp.DisplayMode] = (int)md;
+            else if (Has(b, "mode", out mv) && mv.ValueKind != JsonValueKind.Null) throw Bad("\"mode\" precisa ser o número do modo de imagem (veja mode.options).");
+            if (Has(b, "extras", out var ev) && ev.ValueKind == JsonValueKind.Object)
+                foreach (var prop in ev.EnumerateObject())
+                {
+                    int? code = MonitorModel.ParseCode(prop.Name);
+                    if (code is not int cd || cd != Vcp.DisplayMode && (cd < Vcp.VendorFirst || cd > Vcp.VendorLast)) throw Bad($"\"extras\": o recurso \"{prop.Name}\" não é um código do fabricante (E0 a FF) nem DC.");
+                    if (prop.Value.ValueKind != JsonValueKind.Number || NumOf(prop.Value) is not double xd || xd < 0 || xd > 65535 || xd != Math.Floor(xd)) throw Bad($"\"extras\": o valor de \"{prop.Name}\" precisa ser um número inteiro.");
+                    c.Extras[cd] = (int)xd;
+                }
             var e = await FindMonitor(id);
-            var v = await Task.Run(() => MonitorHub.Apply(e, c));
+            // Nomes dados pela pessoa: {"labels": {"E2": "Tempo de resposta", "DC:03": "Cinema"}}; texto vazio apaga.
+            if (Has(b, "labels", out var lv) && lv.ValueKind == JsonValueKind.Object)
+            {
+                var upd = new List<(string, string?)>();
+                foreach (var prop in lv.EnumerateObject())
+                {
+                    var parts = prop.Name.Split(':', 2);
+                    int? code = MonitorModel.ParseCode(parts[0]);
+                    int? val = parts.Length == 2 ? MonitorModel.ParseCode(parts[1]) : null;
+                    if (code is not int cd || cd != Vcp.DisplayMode && (cd < Vcp.VendorFirst || cd > Vcp.VendorLast) || parts.Length == 2 && val == null)
+                        throw Bad($"\"labels\": a chave \"{prop.Name}\" não vale. Use o código (E2) ou código:valor (DC:03).");
+                    string key = cd.ToString("X2") + (val is int vv ? ":" + vv.ToString("X2") : "");
+                    string? text = prop.Value.ValueKind == JsonValueKind.String ? prop.Value.GetString()?.Trim() : null;
+                    if (text is { Length: > 40 }) throw Bad("\"labels\": nome com mais de 40 letras.");
+                    upd.Add((e.Id + ":" + key, text));
+                }
+                await OnUi(() => { foreach (var (k, t) in upd) { if (string.IsNullOrEmpty(t)) _cfg.MonitorLabels.Remove(k); else _cfg.MonitorLabels[k] = t; } _save(); return 0; });
+            }
+            MonitorView v;
+            if (c.HasChange) v = await Task.Run(() => MonitorHub.Apply(e, c));
+            else if (Has(b, "labels", out _)) v = await Task.Run(() => MonitorHub.Read(e));
+            else v = await Task.Run(() => MonitorHub.Apply(e, c));
+            if (c.Extras.Count > 0) Audit(ctx, $"Monitor {e.Name}: " + string.Join(", ", c.Extras.Select(x => x.Key == Vcp.DisplayMode ? "modo de imagem → " + MonitorModel.ModeName(x.Value) : $"ajuste 0x{x.Key:X2} → {x.Value}")), null, 1);
             if (c.Input is int inp) Audit(ctx, $"Monitor {e.Name}: entrada trocada para {MonitorModel.InputName(inp)}", null, 1);
             if (c.Power != null) Audit(ctx, $"Monitor {e.Name}: " + (c.Power.Equals("off", StringComparison.OrdinalIgnoreCase) ? "tela desligada pelo DDC/CI" : "tela ligada pelo DDC/CI"), null, c.Power.Equals("off", StringComparison.OrdinalIgnoreCase) ? 2 : 1);
             return Ok(MonitorJson(v));
@@ -91,7 +124,7 @@ public sealed partial class RemoteServer
             ?? throw NotFound("Esse monitor não está mais na lista. Peça a lista de novo (GET /api/monitors?fresh=1).");
     }
 
-    static object MonitorsJson(MonitorScan scan, List<MonitorView> views) => new
+    object MonitorsJson(MonitorScan scan, List<MonitorView> views) => new
     {
         scanning = false,
         supported = scan.Supported,
@@ -103,7 +136,9 @@ public sealed partial class RemoteServer
         checkedAt = Iso(scan.At),
     };
 
-    static object MonitorJson(MonitorView v)
+    string? MonLabel(string monId, string key) => _cfg.MonitorLabels.TryGetValue(monId + ":" + key, out var l) && !string.IsNullOrWhiteSpace(l) ? l : null;
+
+    object MonitorJson(MonitorView v)
     {
         var m = v.Entry;
         object? Cont(int code) => v.Values.TryGetValue(code, out var r) && r.Max > 0
@@ -131,6 +166,25 @@ public sealed partial class RemoteServer
                     options = v.InputOptions.Select(o => new { value = o.Value, name = o.Name }).ToList(),
                 }
                 : null,
+            // Modo de imagem (0xDC) e ajustes do fabricante (0xE0..0xFF): a Central não sabe o que os códigos do fabricante fazem.
+            // "label" é o nome que a pessoa deu (POST labels); sem ele o app mostra o código.
+            mode = v.Extras.FirstOrDefault(x => x.Code == Vcp.DisplayMode) is { Reading: var mr, Options: var mo } && mr != default
+                ? new
+                {
+                    value = mr.Current,
+                    name = MonLabel(m.Id, "DC:" + mr.Current.ToString("X2")) ?? MonitorModel.ModeName(mr.Current),
+                    optionsKnown = mo.Count > 0,
+                    options = mo.Select(o => new { value = o, name = MonLabel(m.Id, "DC:" + o.ToString("X2")) ?? MonitorModel.ModeName(o) }).ToList(),
+                }
+                : null,
+            extras = v.Extras.Where(x => x.Code != Vcp.DisplayMode).Select(x => new
+            {
+                code = x.Code.ToString("X2"),
+                label = MonLabel(m.Id, x.Code.ToString("X2")),
+                value = x.Reading.Current,
+                max = x.Reading.Max,
+                options = x.Options,
+            }).ToList(),
             power = v.Values.TryGetValue(Vcp.Power, out var p) ? new { state = MonitorModel.PowerName(p.Current), raw = p.Current } : null,
         };
     }

@@ -7,6 +7,13 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.32.0", "data": "2026-12-30", "titulo": "Monitor: modo de imagem e ajustes do fabricante",
+          "novo": [
+            "Monitor pelo celular: a lista traz o modo de imagem (Cinema, Foto, Jogos…) e os ajustes do fabricante (Tempo de Resposta, Adaptive-Sync, Estabilizador de preto…) que o monitor responder.",
+            "Dá para trocar o modo e os ajustes e dar nome a cada um (a Central não sabe o que os códigos do fabricante fazem). Windows e Linux; vale testar no seu LG."
+          ]
+        },
+        {
           "v": "3.31.6", "data": "2026-12-30", "titulo": "Atualização: falha tratada sem travar a próxima abertura",
           "corrigido": [
             "Se a atualização falhar, a Central fecha o registro de partida e solta o mutex antes de avisar, para o atalho abrir na hora e a queda não ser contada como erro."

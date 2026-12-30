@@ -314,6 +314,8 @@ public class AppConfig
     public EnergyPrefs Energy { get; set; } = new();
     /// <summary>Saúde dos discos: o último nível já avisado de cada um (1 = atenção, 2 = crítica), para avisar uma vez só.</summary>
     public Dictionary<string, int> DiskWarned { get; set; } = new();
+    /// <summary>Nomes que a pessoa deu aos modos e ajustes do monitor (3.32): "idDoMonitor:E2" (recurso) e "idDoMonitor:DC:03" (valor). O monitor não diz o que os códigos do fabricante significam.</summary>
+    public Dictionary<string, string> MonitorLabels { get; set; } = new();
     /// <summary>Instalação e atualização automática.</summary>
     public UpdatePrefs Update { get; set; } = new();
     /// <summary>Troca automática de perfil (jogo aberto, noite).</summary>
@@ -394,6 +396,7 @@ public class AppConfig
         Energy ??= new();
         Energy.EnsureDefaults();
         DiskWarned ??= new();
+        MonitorLabels ??= new();
         Update ??= new();
         AutoProfile ??= new();
         BootSwitch ??= new();

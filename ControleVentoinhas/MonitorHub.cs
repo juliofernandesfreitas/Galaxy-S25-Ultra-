@@ -23,6 +23,8 @@ public sealed class MonitorEntry
     public string Name => MonitorModel.DisplayName(Raw);
     /// <summary>Recurso → valores aceitos, como o monitor informou; null se não informou (comum no Linux).</summary>
     public Dictionary<int, List<int>>? Caps { get; init; }
+    /// <summary>Modo de imagem (0xDC) e recursos do fabricante que se tenta ler e mudar.</summary>
+    public int[] ExtraCodes => MonitorModel.ExtraCodes(Caps);
     /// <summary>Última leitura: guarda o máximo dos recursos contínuos e quais o monitor tem. Só mexe com a trava do MonitorHub.</summary>
     internal Dictionary<int, VcpReading> Last = new();
     internal bool Probed;
@@ -36,6 +38,8 @@ public sealed class MonitorView
     public Dictionary<int, VcpReading> Values { get; set; } = new();
     public List<(int Value, string Name)> InputOptions { get; set; } = [];
     public bool InputOptionsKnown { get; set; }
+    /// <summary>Modo de imagem (0xDC) e recursos do fabricante que o monitor respondeu: código → leitura e valores aceitos (vazio se não informou).</summary>
+    public List<(int Code, VcpReading Reading, List<int> Options)> Extras { get; set; } = [];
     /// <summary>O monitor ainda não confirmou a mudança (entrada e energia demoram segundos para valer).</summary>
     public bool Settling { get; set; }
 }
@@ -56,7 +60,10 @@ public sealed class MonitorChange
     public int? Brightness, Contrast, Volume;   // 0 a 100
     public int? Input;                          // código MCCS
     public string? Power;                       // "on" ou "off"
+    /// <summary>Modo de imagem (0xDC) e recursos do fabricante: código → valor bruto.</summary>
+    public Dictionary<int, int> Extras = new();
     public bool Confirm, Force;
+    public bool HasChange => Brightness != null || Contrast != null || Volume != null || Input != null || Power != null || Extras.Count > 0;
 }
 
 public static class MonitorHub
@@ -148,14 +155,23 @@ public static class MonitorHub
     {
         string? err = null;
         Dictionary<int, VcpReading> values;
-        try { values = MonitorBackend.Get(e.Raw.Key, Vcp.All, out err); }
+        try { values = MonitorBackend.Get(e.Raw.Key, [.. Vcp.All, .. e.ExtraCodes], out err); }
         catch (Exception ex) { values = new(); err = ex.Message; }
         e.Probed = true;
         if (values.Count > 0) e.Last = new Dictionary<int, VcpReading>(values);
         var v = new MonitorView { Entry = e, Values = values, Ok = values.Count > 0 };
         if (!v.Ok) v.Error = err ?? "O monitor não respondeu ao DDC/CI. Ligue \"DDC/CI\" no menu do monitor.";
         FillInputs(v);
+        FillExtras(v);
         return v;
+    }
+
+    static void FillExtras(MonitorView v)
+    {
+        var e = v.Entry;
+        foreach (int code in e.ExtraCodes)
+            if (v.Values.TryGetValue(code, out var r))
+                v.Extras.Add((code, r, e.Caps != null && e.Caps.TryGetValue(code, out var o) ? o : []));
     }
 
     static void FillInputs(MonitorView v)
@@ -228,7 +244,18 @@ public static class MonitorHub
                 }
                 sets.Add((Vcp.Power, wantPower.Value));
             }
-            if (sets.Count == 0) throw new MonitorException(400, "Nada para mudar: mande brightness, contrast, volume, input ou power.");
+            foreach (var (code, value) in c.Extras)
+            {
+                bool vendor = code is >= Vcp.VendorFirst and <= Vcp.VendorLast;
+                if (code != Vcp.DisplayMode && !vendor) throw new MonitorException(400, $"O recurso 0x{code:X2} não é um modo de imagem nem um ajuste do fabricante.");
+                if (!last.TryGetValue(code, out var cur)) throw new MonitorException(409, $"Este monitor não respondeu ao recurso 0x{code:X2}; não dá para mudar.");
+                if (vendor && !c.Confirm) throw new MonitorException(400, $"O recurso 0x{code:X2} é do fabricante e a Central não sabe o que ele faz de verdade. Mande {{\"confirm\": true}}.");
+                if (value < 0 || value > 0xFFFF || (cur.Max > 0 && value > cur.Max)) throw new MonitorException(400, $"Valor {value} fora do que o recurso 0x{code:X2} aceita{(cur.Max > 0 ? " (0 a " + cur.Max + ")" : "")}.");
+                if (e.Caps != null && e.Caps.TryGetValue(code, out var allowed) && allowed.Count > 0 && !allowed.Contains(value) && !c.Force)
+                    throw new MonitorException(409, $"Este monitor não listou o valor {value} para o recurso 0x{code:X2}. Aceita: {string.Join(", ", allowed.Select(x => x.ToString(System.Globalization.CultureInfo.InvariantCulture)))}. Mande \"force\": true para tentar mesmo assim.");
+                sets.Add((code, value));
+            }
+            if (sets.Count == 0) throw new MonitorException(400, "Nada para mudar: mande brightness, contrast, volume, input, power, mode ou extras.");
 
             foreach (var (code, value) in sets)
             {
