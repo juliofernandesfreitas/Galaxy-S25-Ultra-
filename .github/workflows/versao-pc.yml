@@ -57,6 +57,17 @@ jobs:
           # Hash do zip: a atualização pela página de Releases (sem a API) confere por ele
           (Get-FileHash "CentralDoPC-v$v.zip" -Algorithm SHA256).Hash.ToLower() | Set-Content -NoNewline "CentralDoPC-v$v.zip.sha256"
 
+      - name: Instalador de arquivo único
+        if: steps.versao.outputs.existe == 'false'
+        continue-on-error: true   # extra: se falhar, o release do programa sai igual
+        shell: pwsh
+        run: |
+          $v = "${{ steps.versao.outputs.versao }}"
+          $zip = (Resolve-Path "CentralDoPC-v$v.zip").Path
+          dotnet publish Instalador/Instalador.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$v "-p:PacoteZip=$zip" -o instalador
+          Move-Item instalador/Instalar-CentralDoPC.exe "Instalar-CentralDoPC-v$v.exe"
+
       - name: Janela nova para experimentar (placa de vídeo)
         if: steps.versao.outputs.existe == 'false'
         shell: pwsh
@@ -66,6 +77,8 @@ jobs:
           Copy-Item pub/CentralDoPC.exe teste-janela/
           Set-Content "teste-janela/Abrir janela nova.cmd" '@start "" "%~dp0CentralDoPC.exe" --janela-nova' -Encoding ascii
           Compress-Archive -Path teste-janela/* -DestinationPath "CentralDoPC-janela-nova-v$v.zip"
+          # O programa baixa este pacote sozinho (Configurações › Instalação › Janela nova) e confere por este hash
+          (Get-FileHash "CentralDoPC-janela-nova-v$v.zip" -Algorithm SHA256).Hash.ToLower() | Set-Content -NoNewline "CentralDoPC-janela-nova-v$v.zip.sha256"
 
       - name: Publicar
         if: steps.versao.outputs.existe == 'false'
@@ -74,5 +87,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ steps.versao.outputs.versao }}"
-          gh release create "v$v" "CentralDoPC-v$v.zip" "CentralDoPC-v$v.zip.sha256" "CentralDoPC-janela-nova-v$v.zip" --target "${{ github.sha }}" --title "Central do PC $v" `
-            --latest --notes "Quem já instalou recebe sozinho. Para instalar: baixe o .zip, extraia e abra o CentralDoPC.exe (ele oferece instalar no PC)."
+          $extra = @(Get-ChildItem "Instalar-CentralDoPC-v$v.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+          gh release create "v$v" "CentralDoPC-v$v.zip" "CentralDoPC-v$v.zip.sha256" "CentralDoPC-janela-nova-v$v.zip" "CentralDoPC-janela-nova-v$v.zip.sha256" $extra --target "${{ github.sha }}" --title "Central do PC $v" `
+            --latest --notes "Quem já instalou recebe sozinho. Para instalar: baixe o Instalar-CentralDoPC e abra (ou baixe o .zip, extraia e abra o CentralDoPC.exe). Janela nova pela placa de vídeo: Configurações › Instalação."

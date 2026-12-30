@@ -1240,6 +1240,9 @@ public partial class MainForm : Form, IRemoteHost
                 if (MessageBox.Show(this, InstallText(Installer.InstalledVersion()), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes) DoInstall();
             };
             instBtns.Controls.Add(install);
+            var gpuWin0 = new NiceButton("Janela nova (placa de vídeo)", NiceButton.Kind.Secondary, Icon2.Search) { Margin = new Padding(0, 0, 8, 0) };
+            gpuWin0.Click += (_, _) => OpenNewWindow();
+            instBtns.Controls.Add(gpuWin0);
             _updState.Text = $"Rodando de {Path.GetDirectoryName(Application.ExecutablePath)}. Instale para ter atalho no Menu Iniciar e na Área de Trabalho e atualização automática.";
         }
         else
@@ -1250,6 +1253,9 @@ public partial class MainForm : Form, IRemoteHost
             autoUpd.Margin = new Padding(0, 7, 0, 0);
             autoUpd.CheckedChanged += (_, _) => { _cfg.Update.Auto = autoUpd.Checked; _saver.Request(); };
             instBtns.Controls.Add(_updBtn); instBtns.Controls.Add(autoUpd);
+            var gpuWin = new NiceButton("Janela nova (placa de vídeo)", NiceButton.Kind.Secondary, Icon2.Search) { Margin = new Padding(8, 0, 0, 0) };
+            gpuWin.Click += (_, _) => OpenNewWindow();
+            instBtns.Controls.Add(gpuWin);
             _updState.Text = $"Instalada em {Installer.InstallDir}." +
                              (_cfg.Update.LastCheck is DateTime lc ? $" Última procura por versão nova: {lc:dd/MM HH:mm}." : "");
             if (Installer.Pending() is Version pv) ShowUpdateReady(pv);
@@ -1315,6 +1321,7 @@ public partial class MainForm : Form, IRemoteHost
                 menu.Items.Add(it);
             }
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Janela nova (placa de vídeo)", null, (_, _) => OpenNewWindow());
             menu.Items.Add(new ToolStripMenuItem(_paused ? "Retomar controle" : "Pausar (devolver à BIOS)", null, (_, _) => SetPaused(!_paused)));
             menu.Items.Add("Sair", null, (_, _) => ExitApp());
         };

@@ -7,6 +7,14 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.33.2", "data": "2026-12-30", "titulo": "Janela nova abre direto da Central",
+          "novo": [
+            "Configurações › Instalação (e o ícone da bandeja) ganharam \"Janela nova (placa de vídeo)\": a Central baixa sozinha o pacote da janela da mesma versão, confere o SHA-256 e abre. Não precisa mais baixar o zip à mão.",
+            "O release traz o Instalar-CentralDoPC, um arquivo só: abra, responda Sim e pronto (sem extrair zip).",
+            "A janela nova fica fora do instalador e da atualização automática: se algo falhar nela, a Central de sempre não é afetada."
+          ]
+        },
+        {
           "v": "3.33.1", "data": "2026-12-30", "titulo": "Janela nova: ajustes da revisão",
           "corrigido": [
             "Ligar ou desligar o acesso do celular não derruba mais a janela nova (nem deixa o celular sem conectar).",
