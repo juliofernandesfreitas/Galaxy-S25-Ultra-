@@ -65,6 +65,9 @@ static class Rolagem
             foreach (Control c in stack.Controls)
                 Console.WriteLine($"ROLAGEM   cartao {c.Bounds} pref={c.PreferredSize} filho={c.Controls[0].Bounds}");
             if (bottom > page.ClientSize.Height) bad.Add($"{size.Width}x{size.Height}: fim em {bottom}, visível até {page.ClientSize.Height}");
+            foreach (Control c in stack.Controls)
+                if (c.Right > stack.Width || c.Controls[0].Right > c.Width)
+                    bad.Add($"{size.Width}x{size.Height}: cartão passa da largura ({c.Right}/{stack.Width}, {c.Controls[0].Right}/{c.Width})");
             if (table.Bottom > about.Height) bad.Add($"{size.Width}x{size.Height}: cartão Sobre corta o conteúdo ({table.Bottom} > {about.Height})");
             page.AutoScrollPosition = Point.Empty;
         }

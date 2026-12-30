@@ -942,8 +942,16 @@ public partial class MainForm : Form, IRemoteHost
         var page = new Panel { BackColor = Theme.Back, AutoScroll = true, Padding = new Padding(16, 14, 16, 18) };
         // Duas colunas como no CyberHUD (cartões em pares); "Sobre" ocupa a largura toda.
         // Se um cartão não couber na metade, ele desce para a própria linha (nada se sobrepõe).
-        var stack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, BackColor = Theme.Back };
+        var stack = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = false, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, BackColor = Theme.Back };
         page.Controls.Add(stack);
+        // A altura é a do último cartão onde ele ficou de verdade. Com AutoSize o WinForms calculava pela largura
+        // do cartão mais largo, e o fim da página (instalação, "Atualizar sozinho") ficava fora da rolagem.
+        stack.Layout += (_, _) =>
+        {
+            int h = 0;
+            foreach (Control c in stack.Controls) h = Math.Max(h, c.Bottom + c.Margin.Bottom);
+            if (stack.Height != h) stack.Height = h;
+        };
         page.Resize += (_, _) =>
         {
             Ui.CenterPadding(page);
@@ -984,10 +992,13 @@ public partial class MainForm : Form, IRemoteHost
         {
             t.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(0, 9, 10, 4), ForeColor = Theme.Text });
             if (hint == null) { c.Margin = new Padding(0, 4, 0, 4); t.Controls.Add(c); return; }
-            var f = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface };
-            c.Margin = new Padding(0, 4, 8, 4);
+            bool below = hint.Length > 50;
+            var f = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), BackColor = Theme.Surface,
+                FlowDirection = below ? FlowDirection.TopDown : FlowDirection.LeftToRight };
+            c.Margin = new Padding(0, 4, 8, below ? 0 : 4);
             f.Controls.Add(c);
-            f.Controls.Add(new Label { Text = hint, AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 9, 0, 0) });
+            f.Controls.Add(new Label { Text = hint, AutoSize = true, MaximumSize = new Size(below ? 560 : 0, 0), ForeColor = Theme.SubText,
+                Margin = new Padding(0, below ? 2 : 9, 0, below ? 4 : 0) });
             t.Controls.Add(f);
         }
         ComboBox Combo(IEnumerable<string> items, int sel)
@@ -1312,6 +1323,17 @@ public partial class MainForm : Form, IRemoteHost
         t8.Controls.Add(shots); t8.SetColumnSpan(shots, 2);
         var shotsHint = new Label { AutoSize = true, ForeColor = Theme.SubText, Margin = new Padding(0, 4, 0, 0), Text = "Também funciona com a tecla F12. As imagens vão para a Área de Trabalho, na pasta CentralDoPC-prints." };
         t8.Controls.Add(shotsHint); t8.SetColumnSpan(shotsHint, 2);
+
+        // Nenhum texto em uma linha só mais largo que a janela: quebra em vez de sair da tela
+        void Wrap(Control root)
+        {
+            foreach (Control c in root.Controls)
+            {
+                if (c is Label or CheckBox && c.AutoSize && c.MaximumSize.Width == 0) c.MaximumSize = new Size(700, 0);
+                Wrap(c);
+            }
+        }
+        Wrap(stack);
 
         // Ordem em pares: Aparência | IA, Segurança | Celular, e Sobre embaixo
         if (t5.Parent is Control aiCard) stack.Controls.SetChildIndex(aiCard, 1);
