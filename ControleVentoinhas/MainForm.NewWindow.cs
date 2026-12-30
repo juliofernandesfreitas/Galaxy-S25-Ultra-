@@ -66,6 +66,12 @@ public sealed partial class MainForm
         });
     }
 
+    void OpenTester()
+    {
+        try { Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--testador") { UseShellExecute = false }); }
+        catch (Exception ex) { MessageBox.Show(this, "O testador não abriu: " + ex.Message, Text); }
+    }
+
     async void OpenNewWindow()
     {
         if (_newWindowBusy) return;

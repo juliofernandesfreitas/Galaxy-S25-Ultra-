@@ -7,6 +7,13 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.35.0", "data": "2026-12-30", "titulo": "Testador: testa tudo e salva um relatório",
+          "novo": [
+            "Botão \"Testar tudo\" (Configurações › Instalação e ícone da bandeja), arquivo \"Testar a Central.cmd\" no zip e botão no Modo seguro: roda todas as verificações automáticas (sensores, monitor, placa de vídeo, servidor, Tailscale, instalação, janela nova e outras) e pergunta o que só você consegue ver.",
+            "Salva um relatório .zip em Documentos › CentralDoPC-Testes. Os testes só leem: não mexem em ventoinha, clock, monitor nem energia."
+          ]
+        },
+        {
           "v": "3.34.0", "data": "2026-12-30", "titulo": "Gabinete 3D na janela nova",
           "novo": [
             "A aba Gabinete (3D, ar, camadas, estilos) agora existe na janela nova do Windows, desenhada pela placa de vídeo. A Central de sempre continua com a dela.",
