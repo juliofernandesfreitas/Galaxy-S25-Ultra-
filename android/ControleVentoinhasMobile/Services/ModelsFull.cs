@@ -410,6 +410,17 @@ public class PcSettingsDto
     /// <summary>Temperatura da CPU na tela: tctl, ccd ou socket (PC 3.31).</summary>
     public string? CpuShown { get; set; }
     public float? CpuOffset { get; set; }
+    /// <summary>Nomes por extenso das opções, na mesma ordem de <see cref="CpuOptions"/> (PC 3.31).</summary>
+    public List<string>? CpuShownNames { get; set; }
+    /// <summary>Leitura de agora de cada opção; Value é null se o sensor não existe.</summary>
+    public List<CpuOptionDto>? CpuOptions { get; set; }
+}
+
+public class CpuOptionDto
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public float? Value { get; set; }
 }
 
 // ---------- Assistente de IA ----------

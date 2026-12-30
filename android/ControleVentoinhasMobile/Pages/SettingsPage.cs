@@ -257,6 +257,12 @@ public sealed class SettingsPage : LivePage
         _pc.Add(Row("Histerese da proteção", $"{s.SafetyHysteresis:0} °C ✎", "Quanto precisa esfriar para sair da proteção.",
             () => Ask("Histerese (°C, 2 a 20)", s.SafetyHysteresis, 2, 20, v => new { safetyHysteresis = v })));
         _pc.Add(Divider());
+        if (s.CpuShown != null)
+        {
+            _pc.Add(Row("Temperatura da CPU na tela", CpuShownText(s) + " ▾", "Só muda o que aparece (medidor, bandeja, celular). A proteção e as curvas usam sempre o Tctl.", PickCpuAsync));
+            _pc.Add(Row("Ajuste da temperatura", $"{(s.CpuOffset ?? 0):+0.#;-0.#;0} °C ✎", "Soma ou subtrai graus da leitura mostrada (−30 a 30), para bater com o Armoury Crate.", AskCpuOffsetAsync));
+            _pc.Add(Divider());
+        }
         _pc.Add(Row("Leitura dos sensores", $"a cada {Interval(s.IntervalMs)} ▾", null, PickIntervalAsync));
         _pc.Add(Row("Gráfico do PC", $"{s.ChartMinutes} min ✎", null,
             () => Ask("Minutos no gráfico do PC (1 a 60)", s.ChartMinutes, 1, 60, v => new { chartMinutes = (int)v })));
@@ -269,6 +275,46 @@ public sealed class SettingsPage : LivePage
         if (s.AiProvider != null || s.AiConfigured != null)
             _pc.Add(Row("Assistente de IA", (s.AiConfigured == true ? s.AiName ?? s.AiProvider ?? "configurado" : "não configurado"), "Escolha e chave da IA ficam no PC.", null));
         _sync = false;
+    }
+
+    static string CpuName(PcSettingsDto s, string id)
+    {
+        var o = s.CpuOptions?.FirstOrDefault(x => x.Id == id);
+        if (o != null && !string.IsNullOrWhiteSpace(o.Name)) return o.Name;
+        return id switch { "ccd" => "CCD1", "socket" => "Soquete", _ => "Tctl" };
+    }
+
+    static string CpuShownText(PcSettingsDto s)
+    {
+        string id = s.CpuShown ?? "tctl";
+        var o = s.CpuOptions?.FirstOrDefault(x => x.Id == id);
+        return CpuName(s, id) + (o?.Value is { } v ? $" ({v:0.#} °C)" : "");
+    }
+
+    async Task PickCpuAsync()
+    {
+        if (_settings is not { } s) return;
+        var opts = s.CpuOptions is { Count: > 0 } l ? l : new List<CpuOptionDto>
+        {
+            new() { Id = "tctl", Name = "Tctl" }, new() { Id = "ccd", Name = "CCD1" }, new() { Id = "socket", Name = "Soquete" },
+        };
+        string Label(CpuOptionDto o) => o.Name + (o.Value is { } v ? $" · {v:0.#} °C agora" : " · sem sensor");
+        var pick = await DisplayActionSheetAsync("Temperatura da CPU na tela", "Cancelar", null, opts.Select(Label).ToArray());
+        var chosen = opts.FirstOrDefault(o => Label(o) == pick);
+        if (chosen == null || chosen.Id == s.CpuShown) return;
+        if (chosen.Value == null && !await DisplayAlertAsync("Sem sensor", $"O PC não leu o sensor {chosen.Name} agora. Mostrar mesmo assim?", "Mostrar", "Cancelar")) return;
+        await SaveAsync(new { cpuShown = chosen.Id });
+    }
+
+    async Task AskCpuOffsetAsync()
+    {
+        if (_settings is not { } s) return;
+        var txt = await DisplayPromptAsync("Ajuste da temperatura", "Graus somados à CPU na tela (−30 a 30). Ex.: -11 ou 2,5",
+            "Salvar", "Cancelar", initialValue: (s.CpuOffset ?? 0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture), keyboard: Keyboard.Default);
+        if (txt == null) return;
+        if (!float.TryParse(txt.Trim().Replace(',', '.').Replace('−', '-'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v))
+        { await Ui.Toast("Número inválido."); return; }
+        await SaveAsync(new { cpuOffset = Math.Clamp(v, -30, 30) });
     }
 
     static string Interval(int ms) => ms < 1000 ? $"{ms} ms" : $"{ms / 1000.0:0.#} s";
