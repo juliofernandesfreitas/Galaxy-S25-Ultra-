@@ -7,6 +7,15 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.33.1", "data": "2026-12-30", "titulo": "Janela nova: ajustes da revisão",
+          "corrigido": [
+            "Ligar ou desligar o acesso do celular não derruba mais a janela nova (nem deixa o celular sem conectar).",
+            "Ao fechar a Central, a janela nova fecha junto, mesmo depois de trocar o tema.",
+            "A leitura de todos os sensores volta ao normal 30 s depois de sair da aba Sensores da janela nova.",
+            "Desempenho Plus (janela): gráfico com a linha do tempo certa em qualquer intervalo dos sensores e a CPU com a escolha e o ajuste da Central."
+          ]
+        },
+        {
           "v": "3.33.0", "data": "2026-12-30", "titulo": "Janela nova pela placa de vídeo (para experimentar) e troca de aba sem tremer",
           "novo": [
             "Janela nova, desenhada pela placa de vídeo (a mesma do Linux), para experimentar no Windows: baixe CentralDoPC-janela-nova no Release, extraia e abra \"Abrir janela nova.cmd\". A Central de sempre continua como está e cuida das ventoinhas; se a janela nova falhar, é só fechá-la.",

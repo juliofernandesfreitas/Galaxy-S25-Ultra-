@@ -193,6 +193,8 @@ public sealed partial class RemoteServer : IDisposable
     public bool IsRunning => _app != null;
     /// <summary>Só aceita conexões do próprio PC (Linux: a janela fala com o serviço mesmo com o celular desligado).</summary>
     public bool LoopbackOnly { get; set; }
+    /// <summary>A janela nova do próprio PC está aberta: desligar o celular só fecha o acesso de fora, o servidor continua para ela.</summary>
+    public Func<bool>? LocalClientOpen { get; set; }
     public int Port { get; private set; }
     public string? LastError { get; private set; }
     public string PairingCode => _code;

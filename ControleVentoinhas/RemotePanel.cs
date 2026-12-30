@@ -97,7 +97,13 @@ public class RemotePanel : FlowLayoutPanel
         _enabled.CheckedChanged += async (_, _) =>
         {
             _cfg.RemoteEnabled = _enabled.Checked; _save();
-            await Run(() => _enabled.Checked ? _server.StartAsync() : _server.StopAsync());
+            bool local = _server.LocalClientOpen?.Invoke() == true;
+            await Run(async () =>
+            {
+                if (_enabled.Checked) { _server.LoopbackOnly = false; if (_server.IsRunning) await _server.RestartAsync(); else await _server.StartAsync(); }
+                else if (local) { _server.LoopbackOnly = true; await _server.RestartAsync(); }   // a janela nova segue ligada, só o celular sai
+                else await _server.StopAsync();
+            });
         };
         _port.ValueChanged += async (_, _) =>
         {
