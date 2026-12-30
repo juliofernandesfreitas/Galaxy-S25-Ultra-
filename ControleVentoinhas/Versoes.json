@@ -7,6 +7,12 @@
       "sub": "Central do PC no Windows e no Linux",
       "versoes": [
         {
+          "v": "3.31.5", "data": "2026-12-30", "titulo": "Aviso quando a atualização não abre",
+          "corrigido": [
+            "Atualização: se a versão nova foi instalada mas não abriu, a Central avisa para abrir pelo atalho; e o aviso de falha não segura mais a vez da instância que reabre a versão antiga."
+          ]
+        },
+        {
           "v": "3.31.4", "data": "2026-12-30", "titulo": "Atualização automática que não instalava",
           "corrigido": [
             "Atualização automática: a troca dos arquivos agora é feita pelo exe baixado, e não pelo exe que está sendo trocado. Depois de renomeado, o exe antigo não conseguia mais carregar partes de si mesmo (erro \"arquivo não encontrado\"), a troca era desfeita e a versão antiga voltava a baixar em loop."

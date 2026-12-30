@@ -93,9 +93,17 @@ static class Program
         StartupLog.Begin();
         if (!BeforeLogin && args.Contains("--aplicar-atualizacao"))
         {
-            bool applied = StartupLog.Run("atualizacao.aplicar", () => Installer.ApplyFromStage(args));
-            if (!applied && !BeforeLogin)
-                MessageBox.Show("Não consegui instalar a versão nova. Abri a que já estava instalada.\n\nO motivo ficou em %LocalAppData%\\CentralDoPC\\Diagnostico.", Title);
+            int applied = StartupLog.Run("atualizacao.aplicar", () => Installer.ApplyFromStage(args));
+            if (applied != 0)
+            {
+                // Solta a vez antes de abrir a versão que já estava instalada e de mostrar o aviso (o aviso pode ficar aberto
+                // por minutos e a instância nova só espera 60 s por este mutex).
+                try { mutex.ReleaseMutex(); } catch { }
+                if (applied == 1) Installer.TryStartUpdated(args.Where(a => a != "--aplicar-atualizacao"));
+                MessageBox.Show(applied == 1
+                    ? "Não consegui instalar a versão nova. Abri a que já estava instalada.\n\nO motivo ficou em %LocalAppData%\\CentralDoPC\\Diagnostico."
+                    : "A Central do PC foi atualizada, mas não consegui abri-la sozinha. Abra pelo atalho do Menu Iniciar.\n\nO motivo ficou em %LocalAppData%\\CentralDoPC\\Diagnostico.", Title);
+            }
             StartupLog.Complete();
             return 0;
         }

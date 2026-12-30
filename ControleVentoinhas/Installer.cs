@@ -156,7 +156,8 @@ public static partial class Installer
     }
 
     /// <summary>Roda no exe baixado (3.31.3+): põe a si mesmo e os arquivos da pasta no lugar do instalado e abre o instalado.</summary>
-    public static bool ApplyFromStage(IEnumerable<string> args)
+    /// <returns>0 = trocou e abriu; 1 = não trocou (abre a versão que já estava instalada, se der); 2 = trocou mas não conseguiu abrir.</returns>
+    public static int ApplyFromStage(IEnumerable<string> args)
     {
         string source = Path.GetDirectoryName(CurrentExe)!;
         try
@@ -170,11 +171,9 @@ public static partial class Installer
             StartupLog.Error("atualizacao.aplicar", ex);
             try { Directory.Delete(StageDir, true); } catch { }
             // Não trocou: abre a versão que já estava instalada para o PC não ficar sem a Central.
-            TryStartUpdated(args.Where(a => a != "--aplicar-atualizacao"));
-            return false;
+            return 1;
         }
-        TryStartUpdated(args.Where(a => a != "--aplicar-atualizacao").Append("--atualizado"));
-        return true;
+        return TryStartUpdated(args.Where(a => a != "--aplicar-atualizacao").Append("--atualizado")) ? 0 : 2;
     }
 
     /// <summary>Apaga a pasta "atualizacao" que sobrou (o exe baixado não consegue apagar a própria pasta enquanto roda).</summary>
