@@ -87,6 +87,9 @@ public sealed class PaginaConfiguracoes : Pagina
     readonly TextBlock _atuTexto = Hud.T("", 12.5, Hud.Text, wrap: true);
     readonly Button _atuBtn = Hud.Btn("Atualizar", Icone.Tipo.Download, primary: true);
     readonly Button _procurarBtn = Hud.Btn("Procurar agora", Icone.Tipo.Atualizar);
+    readonly ToggleSwitch _atuAuto = Hud.Toggle(false, Hud.Sky);
+    Control _atuAutoCampo = null!;
+    bool _atuAutoLendo;
     readonly BarraPct _atuBarra = new() { Color = Hud.Sky, Height = 5, IsVisible = false };
     Func<Task>? _atuAcao;
     bool _atuOcupado;
@@ -306,9 +309,12 @@ public sealed class PaginaConfiguracoes : Pagina
         // ----- Sobre -----
         var github = Hud.Btn("Página do projeto", Icone.Tipo.Download);
         github.Click += (_, _) => Hud.Open("https://github.com/juliofernandesfreitas/Galaxy-S25-Ultra-/releases");
+        // Só no Windows (janela nova): no Linux o campo fica escondido
+        _atuAutoCampo = Hud.Field("Atualizar sozinho", _atuAuto, "Procura a cada 6 horas e instala com o PC parado");
+        _atuAutoCampo.IsVisible = false;
         var sobre = new Cartao(Hud.Col(10,
             Hud.CardTitle("Sobre", "Central do PC para Linux", Hud.Lime),
-            _sobre, _ritmo, new TituloHud("Atualizações", Hud.Sky), _atuTexto, _atuBarra, Hud.Row(8, _atuBtn, _procurarBtn, github),
+            _sobre, _ritmo, new TituloHud("Atualizações", Hud.Sky), _atuAutoCampo, _atuTexto, _atuBarra, Hud.Row(8, _atuBtn, _procurarBtn, github),
             new TituloHud("Drivers que o Linux carregou", Hud.Lime), _drivers, new TituloHud("Para ler tudo", Hud.Warn), _notas), Hud.Lime);
         _atuBtn.IsVisible = false;
         _atuBtn.Click += async (_, _) =>
@@ -317,6 +323,12 @@ public sealed class PaginaConfiguracoes : Pagina
             _atuOcupado = true; _atuBtn.IsEnabled = _procurarBtn.IsEnabled = false;
             try { await _atuAcao(); }
             finally { _atuOcupado = false; _atuBtn.IsEnabled = _procurarBtn.IsEnabled = true; }
+        };
+        _atuAuto.IsCheckedChanged += async (_, _) =>
+        {
+            if (_atuAutoLendo) return;
+            var r = await Acao.Json(api => api.PostAsync<JsonElement>("/api/local/update/auto", new { auto = _atuAuto.IsChecked == true }), "Não consegui mudar a atualização");
+            MostrarAtualizacao(r ?? await Acao.Json(api => api.GetAsync<JsonElement>("/api/local/update"), silencioso: true));
         };
         _procurarBtn.Click += async (_, _) =>
         {
@@ -737,6 +749,19 @@ public sealed class PaginaConfiguracoes : Pagina
             return;
         }
         if (resp is not JsonElement u) { _atuTexto.Text = "Não consegui perguntar ao serviço se há versão nova."; return; }
+        if (u.TryGetProperty("installed", out _))
+        {
+            // Janela nova do Windows: quem procura e instala é a Central (tela atual)
+            _atuAutoLendo = true;
+            _atuAuto.IsChecked = u.B("auto");
+            _atuAutoLendo = false;
+            _atuAutoCampo.IsVisible = true;
+            _procurarBtn.IsVisible = false;
+            _atuTexto.Text = u.B("installed")
+                ? $"Versão {u.S("current")}. Para procurar agora, use a tela atual (Configurações › Instalação)."
+                : $"Versão {u.S("current")}, rodando sem instalar: nada atualiza sozinho. Instale pela tela atual (Configurações › Instalação).";
+            return;
+        }
         string atual = u.S("atual") ?? AppInfo.Version, tipo = u.S("tipo") ?? "outro", pagina = u.S("pagina") ?? $"https://github.com/{Atualizacao.Repo}/releases/latest";
         string? nova = u.S("nova"), erro = u.S("erro");
         string quando = DateTime.TryParse(u.S("procurada"), out var q) ? $" Procurada às {q:HH:mm}." : "";

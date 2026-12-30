@@ -91,6 +91,14 @@ static class Program
                 Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
             return Recovery.Maintenance(["--safe-mode"]);
 
+        // Cópia solta (zip, pasta antiga) com a mesma versão ou mais nova já instalada: abre a instalada, que atualiza sozinha.
+        if (!BeforeLogin && !args.Contains("--reiniciar") && !args.Contains("--janela-nova") && !args.Contains("--da-copia") &&
+            !Installer.IsInstalled && Installer.InstalledVersion() >= Installer.Current)
+        {
+            try { Installer.StartInstalled(args.Append("--da-copia")); return 0; }
+            catch (Exception ex) { StartupLog.Error("copia.abrir-instalada", ex); }
+        }
+
         if (!BeforeLogin && !args.Contains("--minimizado") && !args.Contains("--reiniciar") && !args.Contains("--janela-nova") && !Installer.IsInstalled &&
             Recovery.OfferInstall()) return 0;
 

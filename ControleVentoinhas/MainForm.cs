@@ -161,7 +161,7 @@ public partial class MainForm : Form, IRemoteHost
         // O exe mudou de nome (CentralDoPC.exe): se a inicialização com o Windows está ligada, aponta para o exe atual.
         if (!hw.Preview) Task.Run(() =>
         {
-            try { StartupLog.Run("atalhos", () => { if (Autostart.IsEnabled()) Autostart.Enable(); }); } catch { }
+            try { StartupLog.Run("atalhos", () => { if ((Installer.IsInstalled || Installer.InstalledVersion() == null) && Autostart.IsEnabled()) Autostart.Enable(); }); } catch { }
             // A tarefa "antes do login" também aponta para o exe e para a pasta deste usuário: atualiza depois de atualizar o programa
             try { StartupLog.Run("prelogin", () => { if (!Program.BeforeLogin && PreLogin.IsEnabled()) PreLogin.Enable(); }); } catch { }
         });
@@ -1247,15 +1247,29 @@ public partial class MainForm : Form, IRemoteHost
             tester0.Click += (_, _) => OpenTester();
             instBtns.Controls.Add(tester0);
             _updState.Text = $"Rodando de {Path.GetDirectoryName(Application.ExecutablePath)}. Instale para ter atalho no Menu Iniciar e na Área de Trabalho e atualização automática.";
+            var autoOff = Check("Atualizar sozinho (a Central precisa estar instalada: marque para instalar)", false);
+            autoOff.CheckedChanged += (_, _) =>
+            {
+                if (!autoOff.Checked) return;
+                if (MessageBox.Show(this, "Para atualizar sozinha, a Central precisa estar instalada.\n\n" + InstallText(Installer.InstalledVersion()),
+                        Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                {
+                    _cfg.Update.Auto = true;
+                    _saver.Request();
+                    DoInstall();
+                }
+                autoOff.Checked = false;   // continua nesta cópia: nada atualiza sozinho
+            };
+            inst.Controls.Add(autoOff);
         }
         else
         {
             _updBtn = new NiceButton("Procurar atualização", NiceButton.Kind.Secondary, Icon2.Search) { Margin = new Padding(0, 0, 8, 0) };
             _updBtn.Click += (_, _) => { if (Installer.Pending() != null) ApplyUpdateNow(); else _ = CheckUpdatesAsync(manual: true); };
             var autoUpd = Check("Atualizar sozinho (procura a cada 6 horas e instala com o PC parado)", _cfg.Update.Auto);
-            autoUpd.Margin = new Padding(0, 7, 0, 0);
             autoUpd.CheckedChanged += (_, _) => { _cfg.Update.Auto = autoUpd.Checked; _saver.Request(); };
-            instBtns.Controls.Add(_updBtn); instBtns.Controls.Add(autoUpd);
+            autoUpd.VisibleChanged += (_, _) => autoUpd.Checked = _cfg.Update.Auto;   // a janela nova também muda
+            instBtns.Controls.Add(_updBtn); inst.Controls.Add(autoUpd);
             var gpuWin = new NiceButton("Janela nova (placa de vídeo)", NiceButton.Kind.Secondary, Icon2.Search) { Margin = new Padding(8, 0, 0, 0) };
             gpuWin.Click += (_, _) => OpenNewWindow();
             instBtns.Controls.Add(gpuWin);
